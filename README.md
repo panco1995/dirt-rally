@@ -129,9 +129,19 @@ export_presets.cfg     导出预设（Windows / macOS / Linux），CI 打包靠�
 | job | 什么时候跑 | 做什么 |
 |---|---|---|
 | `gate` | 每次 push / PR | 无头门禁（出生贴合、倒计时驻车、赛道校验、路基挖填、AI 驾驶、比赛流程）+ 无头全量 0 错误 |
-| `gate-full` | 打 `v*` tag / 手动触发 | 完整门禁（多地图 10 种子、AI 硬赛道 6 档、物理限速、安全系数扫描），约 20 分钟 |
-| `build` | `gate` 通过后 | 交叉导出 **Windows / macOS / Linux** 三个平台，打包成 zip/tar.gz 并作为 artifact 上传 |
+| `gate-full` | 打 `v*` tag / 手动勾选打包 | 完整门禁（多地图 10 种子、AI 硬赛道 6 档、物理限速、安全系数扫描），约 20 分钟 |
+| `build` | **只有打 tag**（或手动勾选打包） | 交叉导出 **Windows / macOS / Linux** 三个平台，打包成 zip/tar.gz 并作为 artifact 上传 |
 | `release` | 打 `v*` tag | 把三个平台的包发成 GitHub Release |
+
+**普通 commit 不打包。** 打包要下 1.28 GB 导出模板 + 跑三次跨平台导出，对验证代码正确性
+没有帮助，却让每次 push 都多花十几分钟。所以 `build` 和 `gate-full` 都带条件：
+
+```yaml
+if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.package)
+```
+
+需要验证打包链路时，在 Actions 页面手动触发（workflow_dispatch）并勾上
+「打包三个平台」输入框即可，不用真的打 tag。
 
 ### 关键实现点
 
@@ -146,6 +156,14 @@ export_presets.cfg     导出预设（Windows / macOS / Linux），CI 打包靠�
 - **门禁必须返回非零退出码**。Godot 的 `SceneTree.quit()` 默认返回 0，失败也返回 0 ——
   CI 会一直绿。所以所有进 CI 的门禁在失败时都调 `quit(1)`。
 - **`tools/` 不进包**：`exclude_filter="tools/*"`，测试脚本不随发行版分发。
+- **`release` job 必须 `actions/checkout`**。`gh` CLI 的 release 子命令依赖 git 仓库上下文
+  （`--generate-notes` 要跑 `git log`，还要靠 git remote 定位仓库），没有 `.git` 会报
+  `failed to run git: fatal: not a git repository`。另外 Release 已存在时改走
+  `gh release upload --clobber`，这样重跑同一条 tag 的 workflow 也能跑通。
+- **action 版本锁定在 Node 24**。Node 20 在 2026-09-23 已从 runner 移除，用 v4 会一直报
+  deprecation 警告。对应版本：`checkout@v5` / `cache@v5` / `upload-artifact@v6` /
+  `download-artifact@v7`。`download-artifact@v8` 起了 digest 校验默认报错等 breaking change，
+  这里先不跳。
 
 ### Windows exe 图标
 

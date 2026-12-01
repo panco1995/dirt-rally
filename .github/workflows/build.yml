@@ -1,9 +1,9 @@
 name: 门禁与打包
 
 # 触发时机：
-#   push 到 main / PR        → 跑快速门禁 + 打包三个平台（产物作为 artifact）
-#   打 v* tag                → 额外跑完整门禁，并把产物发布成 GitHub Release
-#   手动触发（workflow_dispatch）→ 同上
+#   push 到 main / PR        → 只跑快速门禁（不打包）
+#   打 v* tag                → 跑完整门禁 + 打包三个平台 + 发布 Release
+#   手动触发（workflow_dispatch）→ 默认只跑门禁；勾选「打包三个平台」才走完整流程
 on:
   push:
     branches: [main]
@@ -11,6 +11,11 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      package:
+        description: "打包三个平台（默认否；打 tag 时会自动打包）"
+        type: boolean
+        default: false
 
 # 同一个分支上的新提交会取消旧构建
 concurrency:
@@ -37,7 +42,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: 下载 Godot 编辑器
         run: |
@@ -93,9 +98,10 @@ jobs:
     name: 完整门禁（多地图 / 硬赛道 / 安全系数）
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    # tag 时自动跑；手动触发时只有勾了「打包三个平台」才跑
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.package)
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: 下载 Godot 编辑器
         run: |
@@ -121,6 +127,9 @@ jobs:
 
   # ─────────────────────────────────────────────────────────────
   # 打包：一次下载导出模板，交叉导出三个桌面平台
+  #   只有「打 tag」或「手动触发并勾选打包」才跑。
+  #   普通 commit / PR 只跑门禁 —— 打包要下 1.28 GB 模板 + 三次导出，
+  #   对验证代码正确性没有帮助，却会让每次 push 都多花十几分钟。
   # ─────────────────────────────────────────────────────────────
   build:
     name: 打包 Windows / macOS / Linux
@@ -128,12 +137,13 @@ jobs:
     runs-on: ubuntu-latest
     # 模板 1.28 GB + macOS universal 打包较慢，默认 40 分钟容易在导出阶段被杀
     timeout-minutes: 60
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.package)
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: 缓存导出模板
         id: templates
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ~/.local/share/godot/export_templates
           key: godot-export-templates-${{ env.GODOT_TEMPLATE_VER }}
@@ -205,7 +215,7 @@ jobs:
           done
 
       - name: 上传 artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: DirtRally-${{ github.sha }}
           path: |
@@ -228,12 +238,12 @@ jobs:
     steps:
       # 必须 checkout：gh CLI 依赖 git 仓库上下文（--generate-notes 要跑 git log），
       # 没有 .git 会报 "failed to run git: fatal: not a git repository"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
       - name: 下载打包产物
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: DirtRally-${{ github.sha }}
           path: dist
