@@ -215,6 +215,18 @@ macOS 预设里的 `texture_format/etc2_astc=true` 是另一回事（导出时�
 app bundle 名取自项目名 `越野狂飙 Dirt Rally`，所以 macOS 包里的 app 目录带中文和空格
 （zip 内部是标准 UTF-8，macOS 自带解压工具正常；Windows/Linux 产物是纯 ASCII 名）。
 
+macOS 的最低系统版本写在 `Info.plist` 的 `LSMinimumSystemVersionByArchitecture` 里
+（按架构分别声明，Godot 4.7 的模板用的是这个键，不是 `LSMinimumSystemVersion`）。
+预设里这两个值必须和引擎的真实门槛一致，否则 macOS 会允许在跑不起来的系统上安装：
+
+```ini
+application/min_macos_version_x86_64="11.00"   # Intel：macOS 11+
+application/min_macos_version_arm64="13.00"    # Apple Silicon：macOS 13+
+```
+
+这是 Godot 4.7 导出插件的默认值（`platform/macos/export/export_plugin.cpp` 里的
+`get_export_options()`）。填低了系统不会拦你，装上之后引擎自己起不来。
+
 ---
 
 ## 赛道可读性设计
