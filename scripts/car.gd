@@ -4,6 +4,7 @@ class_name RallyCar
 ## 车轮外观按引擎的真实接触点摆放，避免轮胎陷入地形。
 
 signal speed_changed(speed: float)
+signal impact(strength: float)   ## 碰撞强度 0~1（撞障碍物 / 硬着陆），用于音效与镜头震动
 
 const DUST_SPEED_THRESHOLD := 5.0
 const WHEEL_RADIUS := 0.42
@@ -15,6 +16,10 @@ const REAR_Z := 1.35
 const WHEEL_ATTACH_Y := WHEEL_RADIUS + WHEEL_REST
 const REST_SAG := 0.09        ## 静态悬架下沉量：车身原点比轮胎接地点低多少
 const STEER_REF_SPEED := 8.0  ## 低于此速度不衰减转向角（低速大角度便于越野掉头）
+const IMPACT_COOLDOWN := 0.22  ## 两次撞击音效的最小间隔（秒）
+const IMPACT_H_SPEED := 6.0    ## 单帧水平速度突变量超过此值(m/s)才判定为撞上障碍
+const IMPACT_H_FULL := 12.0    ## 单帧水平速度突变量达到此值即为满强度
+const IMPACT_V_SPEED := 6.0    ## 落地前垂直速度超过此值(m/s)才判定为硬着陆
 @export var handbrake_brake := 1.4  ## handbrake rear brake force (x max_brake_force)
 @export var handbrake_grip := 1.0   ## handbrake rear friction param (smaller = more slide)
 @export var handbrake_yaw := 1800.0 ## handbrake yaw assist torque
@@ -33,12 +38,16 @@ var steer := 0.0
 var handbrake := false
 
 var speed := 0.0          ## m/s
+var slip_angle := 0.0     ## 车身侧滑角（度）：速度方向与车头方向的夹角，胎噪强度靠它
+var grounded := false     ## 是否有轮胎着地（决定砂砾滚动音是否响）
 var _steer_cur := 0.0
 var _wheels: Array[VehicleWheel3D] = []
 var _wheel_visual: Array[MeshInstance3D] = []
 var _wheel_attach: Array[Vector3] = []
 var _dust: Array[GPUParticles3D] = []
 var _last_speed_report := 0.0
+var _prev_vel := Vector3.ZERO
+var _impact_timer := 0.0
 
 
 func _ready() -> void:
@@ -126,6 +135,40 @@ func _physics_process(delta: float) -> void:
 	if linear_velocity.y < -1.5 and speed > 1.0:
 		apply_torque(Vector3.UP * (-steer) * 3.0)
 
+	# 车身侧滑角：速度方向与车头方向的夹角。
+	# 胎噪强度、甩尾判定都靠它——普通过弯只有 0.3~3.8°，手刹甩尾能到 30° 以上。
+	var fwd := -global_transform.basis.z
+	fwd.y = 0.0
+	var vflat := linear_velocity
+	vflat.y = 0.0
+	if fwd.length_squared() > 0.01 and vflat.length() > 1.5:
+		var f := fwd.normalized()
+		var v := vflat.normalized()
+		slip_angle = rad_to_deg(absf(atan2(f.cross(v).y, f.dot(v))))
+	else:
+		slip_angle = 0.0
+
+	# 是否着地
+	grounded = false
+	for w in _wheels:
+		if w.is_in_contact():
+			grounded = true
+			break
+
+	# 撞击检测。
+	# 水平方向的突然减速 = 真的撞上了东西（岩石 / 轮胎墙 / 别的车）；
+	# 垂直方向的突变 = 压过起伏路面，不算撞击。
+	var dv := linear_velocity - _prev_vel
+	var dh := Vector3(dv.x, 0.0, dv.z).length()
+	if dh > IMPACT_H_SPEED:
+		_emit_impact(clampf((dh - IMPACT_H_SPEED) / (IMPACT_H_FULL - IMPACT_H_SPEED), 0.0, 1.0))
+	# 硬着陆
+	if _prev_vel.y < -IMPACT_V_SPEED and dv.y > IMPACT_V_SPEED * 0.6:
+		_emit_impact(clampf((-_prev_vel.y - IMPACT_V_SPEED) / 8.0, 0.0, 1.0) * 0.8)
+	_prev_vel = linear_velocity
+	if _impact_timer > 0.0:
+		_impact_timer -= delta
+
 	# 扬尘
 	var dusty := speed > DUST_SPEED_THRESHOLD
 	for d in _dust:
@@ -137,6 +180,14 @@ func _physics_process(delta: float) -> void:
 	if absf(speed - _last_speed_report) > 0.4:
 		_last_speed_report = speed
 		speed_changed.emit(speed)
+
+
+## 触发一次撞击（供音效与镜头震动使用），带冷却，避免连续帧重复触发
+func _emit_impact(strength: float) -> void:
+	if strength <= 0.02 or _impact_timer > 0.0:
+		return
+	_impact_timer = IMPACT_COOLDOWN
+	impact.emit(strength)
 
 
 ## 轮胎外观跟随真实接触点：接地时按接触法线摆放，离地时按悬挂自然下垂。

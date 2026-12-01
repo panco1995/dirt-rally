@@ -19,6 +19,7 @@ var ai_cars: Array[RallyCar] = []
 var ai_drivers: Array[AIDriver] = []
 var gates: Array[Area3D] = []
 var audio: EngineAudio
+var sfx: AudioFx
 var _last_checkpoint := Vector3.ZERO
 var _last_yaw := 0.0
 var _player_progress := 0.0
@@ -397,6 +398,13 @@ func _build_hud() -> void:
 	audio.name = "EngineAudio"
 	add_child(audio)
 
+	# 车辆音效层：胎噪 / 砂砾滚动 / 撞击
+	sfx = AudioFx.new()
+	sfx.name = "AudioFx"
+	add_child(sfx)
+	sfx.setup(player)
+	player.impact.connect(_on_player_impact)
+
 
 func _make_race() -> void:
 	race = RaceManager.new()
@@ -437,12 +445,22 @@ func _physics_process(delta: float) -> void:
 	race.update_rankings()
 	if audio:
 		audio.update_engine(player.speed, player.throttle)
+	if sfx:
+		sfx.update_vehicle(player)
 	_update_flip_hint()
 	if _demo_autopilot:
 		_dbg_timer -= delta
 		if _dbg_timer <= 0.0:
 			_dbg_timer = 2.0
 			_print_race_state()
+
+
+## 撞击：放撞击音 + 抖镜头
+func _on_player_impact(strength: float) -> void:
+	if sfx:
+		sfx.play_impact(strength)
+	if camera and camera.debug_view == 0:
+		camera.shake(strength)
 
 
 ## 玩家翻车时给出复位提示（只提示一次，避免刷屏）
