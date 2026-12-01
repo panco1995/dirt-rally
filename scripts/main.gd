@@ -436,6 +436,7 @@ func _start_race() -> void:
 	player.throttle = 0.0
 	player.brake_input = 0.0
 	player.steer = 0.0
+	player.park()
 	race.start_countdown()
 	if hud:
 		hud.push_message("W 油门 · S 刹车 · A/D 转向 · 空格手刹 · R 复位", 4.0, Color(0.9, 0.95, 1.0))
@@ -510,9 +511,21 @@ func _handle_input() -> void:
 		player.brake_input = 0.0
 		player.steer = 0.0
 		player.handbrake = false
+		if race.state == RaceManager.State.COUNTDOWN:
+			# 倒计时必须原地不动：起点在 9.9% 的上坡上，
+			# 不锁住车会沿坡往回溜（实测倒计时 4 s 后退 7.5 m）。
+			if not player.hold_brake:
+				player.park()
+		else:
+			# 比赛结束：车自然滑行减速，停下后自动锁住（避免在坡上慢慢往后溜）
+			player.unpark()
+			player.auto_park = true
 		if race.state == RaceManager.State.FINISHED and Input.is_action_just_pressed("restart_race"):
 			_restart()
 		return
+	if player.hold_brake:
+		player.unpark()
+	player.auto_park = false
 
 	player.throttle = Input.get_action_strength("throttle")
 	player.brake_input = Input.get_action_strength("brake")
@@ -577,6 +590,7 @@ func _on_lap_completed(lap: int, lap_time: float) -> void:
 
 
 func _on_countdown_finished() -> void:
+	player.unpark()
 	for d in ai_drivers:
 		d.active = true
 	if _demo_driver:
@@ -619,6 +633,7 @@ func _restart() -> void:
 		path.surface_normal(start_idx))
 	_last_checkpoint = sp
 	_last_yaw = atan2(-stan.x, -stan.z)
+	player.park()
 	for i in ai_cars.size():
 		var idx := (start_idx + 4 + i * 5) % path.sample_count
 		var ap := path.points[idx]

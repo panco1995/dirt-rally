@@ -18,6 +18,7 @@ var _timer := 0.0
 var laps_done := 0
 var active := false        ## 倒计时结束后才允许起步
 var _stuck_timer := 0.0    ## 低速持续时间，用于触发自动救援
+var _parked := false       ## 车是否已被本驱动驻车（倒计时期间）
 var recoveries := 0        ## 自动救援次数（诊断用）
 var _speed_profile := PackedFloat32Array()   ## 每个赛道采样点的目标速度 (m/s)
 
@@ -96,10 +97,20 @@ func _physics_process(delta: float) -> void:
 	if car == null or path == null:
 		return
 	if not active:
+		# 倒计时 / 未起步：驻车锁住车。
+		# 不能用 brake_input=1.0 —— 低速踩刹车会触发 car.gd 里的「倒车」分支
+		# （engine_force = +700 N/轮），车反而往后挪（实测倒计时 4 s 后退 5.7 m）。
+		# 光靠刹车也锁不住坡道（详见 RallyCar.park 的注释），所以直接物理锁死。
 		car.throttle = 0.0
-		car.brake_input = 1.0
+		car.brake_input = 0.0
 		car.steer = 0.0
+		if not _parked:
+			car.park()
+			_parked = true
 		return
+	if _parked:
+		car.unpark()
+		_parked = false
 
 	_timer -= delta
 	if _timer <= 0.0:

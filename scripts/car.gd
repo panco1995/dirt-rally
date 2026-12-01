@@ -42,6 +42,8 @@ var throttle := 0.0
 var brake_input := 0.0
 var steer := 0.0
 var handbrake := false
+var hold_brake := false        ## 驻车：不给驱动力、不触发倒车、四个轮子抱死
+var auto_park := false         ## 停稳后自动锁住位姿（比赛结束用：自然滑行，停下后不再往坡下滑）
 
 var speed := 0.0          ## m/s
 var slip_angle := 0.0     ## 车身侧滑角（度）：速度方向与车头方向的夹角，胎噪强度靠它
@@ -54,6 +56,9 @@ var _dust: Array[GPUParticles3D] = []
 var _last_speed_report := 0.0
 var _prev_vel := Vector3.ZERO
 var _impact_timer := 0.0
+var _lock_pose := false        ## 是否锁死位姿（倒计时期间；比赛结束时只抱死轮子，让车自然减速）
+var _hold_pos := Vector3.ZERO
+var _hold_basis := Basis()
 
 
 func _ready() -> void:
@@ -96,12 +101,24 @@ func _physics_process(delta: float) -> void:
 
 	# 油门 / 倒车（Godot 的 engine_force 正方向指向车尾，故前进取负）
 	var force := 0.0
-	if throttle > 0.02:
+	if hold_brake:
+		# 驻车：不给驱动力、也不倒车，四个轮子抱死。
+		# 倒计时期间必须用驻车而不是「踩刹车」——
+		# 低速踩刹车会走下面的倒车分支（engine_force = +700 N/轮），
+		# 车会反而往后挪（实测倒计时 4 s 后退 5.7 m）。
+		force = 0.0
+	elif throttle > 0.02:
 		force = -throttle * max_engine_force * (1.0 - 0.30 * sf)
 	elif brake_input > 0.02 and speed < 1.6:
 		force = brake_input * max_engine_force * 0.5
 
 	var brake_force := brake_input * max_brake_force
+	if hold_brake:
+		# 驻车：四个轮子抱死。
+		# 但光靠轮胎摩擦锁不住坡道 —— 10% 坡上重力沿坡分量约 878 N，
+		# Godot 的刹车在低速下还会抖（轮子 ±3 rpm 空转、车身 ±0.19 m/s 前后晃），
+		# 实测仍有 3.4 cm/s 的匀速后溜。所以真正锁车靠的是 park() 的物理锁死。
+		brake_force = max_brake_force
 
 	# 注意：engine_force / brake 只能设一处。
 	# Godot 4 里 VehicleBody3D 的这两个属性会作用到每个轮子，
@@ -183,6 +200,21 @@ func _physics_process(delta: float) -> void:
 	# 轮胎外观与物理步同帧更新：接触信息与车身 transform 属于同一 tick，不会错位
 	_update_wheel_visuals()
 
+	# 停稳后自动锁住位姿：抱死轮子锁不住坡道，车停下后仍会以 3.4 cm/s 慢慢往后溜
+	# （见 park 的注释）。比赛结束时用这个：车先自然滑行减速，停下就不再动。
+	if auto_park and not _lock_pose and speed < 0.6:
+		park()
+
+	# 驻车：锁死位姿。倒计时期间车必须原地不动，
+	# 光靠轮胎摩擦锁不住坡道（见 park() 的注释），所以直接钉住 transform。
+	if _lock_pose:
+		linear_velocity = Vector3.ZERO
+		angular_velocity = Vector3.ZERO
+		global_transform = Transform3D(_hold_basis, _hold_pos)
+		# 速度读数也归零：驻车时物理服务器每步仍会算出约 0.16 m/s 的残余速度，
+		# 不清零的话速度表会在倒计时期间显示 1 km/h。
+		speed = 0.0
+
 	if absf(speed - _last_speed_report) > 0.4:
 		_last_speed_report = speed
 		speed_changed.emit(speed)
@@ -244,6 +276,32 @@ func place_on_ground(xz: Vector3, ground_y: float, yaw: float, ground_normal: Ve
 ## 复位到指定位置与朝向
 func reset_to(pos: Vector3, yaw: float) -> void:
 	reset_to_basis(pos, Basis(Vector3.UP, yaw))
+
+
+## 驻车：把车锁在当前姿态，倒计时 / 比赛结束时原地不动。
+##
+## 为什么不能只靠刹车：
+##   起跑点在 9.9% 的上坡上，重力沿坡分量约 878 N。
+##   实测（--fixed-fps 60，起跑点放车、倒计时 4 s）：
+##     刹车 0 N/轮      → 沿赛道后退 7.438 m（沿坡自由下滑）
+##     刹车 45 N/轮     → 后退 0.084 m
+##     刹车 1600 N/轮   → 后退 0.139 m（制动力越大反而没变好）
+##   45 N 之后没有改善，说明剩下的爬行不是制动力不足，而是 Godot 的刹车
+##   在低速下会抖：轮子 rpm 在 ±3 之间交替、车身 ±0.19 m/s 前后晃，
+##   净效果是 3.4 cm/s 的匀速后溜（倒计时 4 s 后退 14 cm）。
+##   所以倒计时期间直接物理锁死位姿最干净 —— 车本来就该停在起跑线上。
+func park() -> void:
+	hold_brake = true
+	auto_park = false
+	_lock_pose = true
+	_hold_pos = global_position
+	_hold_basis = global_transform.basis
+
+
+## 解除驻车（倒计时结束 → GO!）
+func unpark() -> void:
+	hold_brake = false
+	_lock_pose = false
 
 
 ## 复位到指定位置与完整姿态
