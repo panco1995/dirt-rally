@@ -11,11 +11,11 @@
 /android/
 build/
 
-# 导出配置含本机绝对路径，按需处理：
+# 导出配置：
 #   export.cfg         本机相关，始终忽略
-#   export_presets.cfg 若想全队共享预设，删掉下面这行
+#   export_presets.cfg 已入库 —— GitHub Actions 打包三个平台要靠它，
+#                         预设里只用相对路径，CI 上不依赖任何本机配置
 export.cfg
-export_presets.cfg
 
 # 由 CSV 自动生成的翻译二进制
 *.translation

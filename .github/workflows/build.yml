@@ -1,0 +1,242 @@
+name: 门禁与打包
+
+# 触发时机：
+#   push 到 main / PR        → 跑快速门禁 + 打包三个平台（产物作为 artifact）
+#   打 v* tag                → 额外跑完整门禁，并把产物发布成 GitHub Release
+#   手动触发（workflow_dispatch）→ 同上
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# 同一个分支上的新提交会取消旧构建
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+env:
+  # Godot 版本：改版本号只需要改这三行
+  # GODOT_VERSION 用于下载链接，GODOT_TEMPLATE_VER 是模板目录名（X.Y.Z.stable）
+  GODOT_VERSION: "4.7.2"
+  GODOT_RELEASE: "4.7.2-stable"
+  GODOT_TEMPLATE_VER: "4.7.2.stable"
+  GODOT_URL_BASE: "https://github.com/godotengine/godot/releases/download"
+
+jobs:
+  # ─────────────────────────────────────────────────────────────
+  # 快速门禁：每次 push / PR 都跑（不含模板，编辑器只有 ~78 MB）
+  # ─────────────────────────────────────────────────────────────
+  gate:
+    name: 无头门禁
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 下载 Godot 编辑器
+        run: |
+          set -euo pipefail
+          url="${GODOT_URL_BASE}/${GODOT_RELEASE}/Godot_v${GODOT_RELEASE}_linux.x86_64.zip"
+          curl -fL --retry 3 --retry-delay 2 -o godot.zip "$url"
+          unzip -q godot.zip
+          mv "Godot_v${GODOT_RELEASE}_linux.x86_64" godot
+          chmod +x godot
+          echo "$PWD" >> "$GITHUB_PATH"
+
+      - name: 导入资源
+        # .godot/ 不入库，CI 上必须先导入一次生成导入缓存
+        run: ./godot --headless --import --path .
+
+      - name: 门禁 · 出生贴合 / 倒计时驻车 / 赛道校验 / 路基挖填
+        run: |
+          set -euo pipefail
+          # 物理相关的脚本必须带 --fixed-fps 60，否则帧数换算出的秒数全是错的
+          for t in test_spawn_fit test_countdown_hold; do
+            echo "::group::$t"
+            ./godot --headless --fixed-fps 60 --path . -s "res://tools/$t.gd"
+            echo "::endgroup::"
+          done
+          for t in test_track_speed test_track_bed; do
+            echo "::group::$t"
+            ./godot --headless --path . -s "res://tools/$t.gd"
+            echo "::endgroup::"
+          done
+
+      - name: 门禁 · AI 驾驶 / 比赛流程
+        run: |
+          set -euo pipefail
+          for t in test_ai_drive test_race; do
+            echo "::group::$t"
+            ./godot --headless --fixed-fps 60 --path . -s "res://tools/$t.gd"
+            echo "::endgroup::"
+          done
+
+      - name: 门禁 · 无头全量（0 错误）
+        run: |
+          set -euo pipefail
+          ./godot --headless --quit-after 600 --path . 2>&1 | tee /tmp/headless.log
+          if grep -qE "SCRIPT ERROR|Parse Error|Failed to load script" /tmp/headless.log; then
+            echo "::error::无头全量出现脚本错误，详见上面的日志"
+            exit 1
+          fi
+
+  # ─────────────────────────────────────────────────────────────
+  # 完整门禁：只在打 tag / 手动触发时跑（约 20 分钟，主要是多地图门禁）
+  # ─────────────────────────────────────────────────────────────
+  gate-full:
+    name: 完整门禁（多地图 / 硬赛道 / 安全系数）
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 下载 Godot 编辑器
+        run: |
+          set -euo pipefail
+          url="${GODOT_URL_BASE}/${GODOT_RELEASE}/Godot_v${GODOT_RELEASE}_linux.x86_64.zip"
+          curl -fL --retry 3 --retry-delay 2 -o godot.zip "$url"
+          unzip -q godot.zip
+          mv "Godot_v${GODOT_RELEASE}_linux.x86_64" godot
+          chmod +x godot
+          echo "$PWD" >> "$GITHUB_PATH"
+
+      - name: 导入资源
+        run: ./godot --headless --import --path .
+
+      - name: 门禁 · 多地图 / 硬赛道 / 物理限速 / 安全系数
+        run: |
+          set -euo pipefail
+          for t in test_ai_seeds test_ai_hard_track test_ai_speed test_ai_safety; do
+            echo "::group::$t"
+            ./godot --headless --fixed-fps 60 --path . -s "res://tools/$t.gd"
+            echo "::endgroup::"
+          done
+
+  # ─────────────────────────────────────────────────────────────
+  # 打包：一次下载导出模板，交叉导出三个桌面平台
+  # ─────────────────────────────────────────────────────────────
+  build:
+    name: 打包 Windows / macOS / Linux
+    needs: gate
+    runs-on: ubuntu-latest
+    # 模板 1.28 GB + macOS universal 打包较慢，默认 40 分钟容易在导出阶段被杀
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 缓存导出模板
+        id: templates
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/godot/export_templates
+          key: godot-export-templates-${{ env.GODOT_TEMPLATE_VER }}
+
+      - name: 下载 Godot 编辑器
+        run: |
+          set -euo pipefail
+          url="${GODOT_URL_BASE}/${GODOT_RELEASE}/Godot_v${GODOT_RELEASE}_linux.x86_64.zip"
+          curl -fL --retry 3 --retry-delay 2 -o godot.zip "$url"
+          unzip -q godot.zip
+          mv "Godot_v${GODOT_RELEASE}_linux.x86_64" godot
+          chmod +x godot
+          echo "$PWD" >> "$GITHUB_PATH"
+
+      - name: 安装导出模板
+        if: steps.templates.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          url="${GODOT_URL_BASE}/${GODOT_RELEASE}/Godot_v${GODOT_RELEASE}_export_templates.tpz"
+          curl -fL --retry 3 --retry-delay 2 -o templates.tpz "$url"
+          mkdir -p "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_VER}"
+          unzip -q templates.tpz -d templates_tmp
+          # .tpz 解出来是 templates/ 目录，模板文件直接放进版本目录
+          cp -r templates_tmp/templates/. "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_VER}/"
+          rm -rf templates_tmp templates.tpz
+
+      - name: 导入资源
+        run: ./godot --headless --import --path .
+
+      - name: 导出三个平台
+        run: |
+          set -euo pipefail
+          mkdir -p build/windows build/macos build/linux
+          echo "::group::Windows Desktop"
+          ./godot --headless --path . --export-release "Windows Desktop" build/windows/DirtRally.exe
+          echo "::endgroup::"
+          echo "::group::macOS"
+          ./godot --headless --path . --export-release "macOS" build/macos/DirtRally.zip
+          echo "::endgroup::"
+          echo "::group::Linux"
+          ./godot --headless --path . --export-release "Linux" build/linux/DirtRally.x86_64
+          echo "::endgroup::"
+
+      - name: 打包产物
+        run: |
+          set -euo pipefail
+          # Windows：exe 与 pck 分开两个文件，显式列出来避免 zip 里混入 ./ 之类的条目
+          cd build/windows
+          zip -r -9 "DirtRally-windows-x86_64.zip" DirtRally.exe DirtRally.pck
+          cd ../macos
+          mv DirtRally.zip DirtRally-macos-universal.zip
+          cd ../linux
+          tar czf "DirtRally-linux-x86_64.tar.gz" "DirtRally.x86_64"
+          cd ..
+          ls -lh windows macos linux
+
+      - name: 校验产物
+        run: |
+          set -euo pipefail
+          for f in \
+            build/windows/DirtRally-windows-x86_64.zip \
+            build/macos/DirtRally-macos-universal.zip \
+            build/linux/DirtRally-linux-x86_64.tar.gz ; do
+            if [ ! -s "$f" ]; then
+              echo "::error::产物缺失或为空: $f"
+              exit 1
+            fi
+            echo "OK $f ($(du -h "$f" | cut -f1))"
+          done
+
+      - name: 上传 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DirtRally-${{ github.sha }}
+          path: |
+            build/windows/DirtRally-windows-x86_64.zip
+            build/macos/DirtRally-macos-universal.zip
+            build/linux/DirtRally-linux-x86_64.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  # ─────────────────────────────────────────────────────────────
+  # 打 tag 时发布 GitHub Release
+  # ─────────────────────────────────────────────────────────────
+  release:
+    name: 发布 Release
+    needs: [build, gate-full]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: DirtRally-${{ github.sha }}
+          path: dist
+
+      - name: 创建 Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist_flat
+          find dist -type f \( -name "*.zip" -o -name "*.tar.gz" \) -exec cp {} dist_flat/ \;
+          ls -lh dist_flat
+          gh release create "$GITHUB_REF_NAME" dist_flat/* \
+            --title "越野狂飙 Dirt Rally $GITHUB_REF_NAME" \
+            --generate-notes

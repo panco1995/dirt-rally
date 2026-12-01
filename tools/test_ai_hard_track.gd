@@ -21,6 +21,7 @@ var _rescues := 0
 var _last_rescues := 0
 var _radius := 95.0
 var _seed := 20260901
+var _bad := 0              ## 不合格的半径档数
 
 # 赛道基准半径：越小弯越急、赛道越短
 const RADII := [95.0, 60.0, 45.0, 35.0, 28.0, 22.0]
@@ -103,11 +104,17 @@ func _process(_delta: float) -> bool:
 		print("  半径 %4.0f m  圈长 %5.1f m  |  过线 %d 次  到达度 %5.1f%%  最低速 %5.2f m/s  救援 %d 次  %s" % [
 			_radius, _path.total_length, _laps, reach * 100.0, _min_speed, _rescues,
 			"✓ 通过" if ok else "✗ 跑不完/频繁卡死"])
+		if not ok:
+			_bad += 1
 		_case += 1
 		if _case >= RADII.size():
 			print("")
-			print(">>> 以上全部通过的半径，说明该半径以上的地图 AI 都能跑完")
-			quit()
+			if _bad == 0:
+				print(">>> 以上全部通过的半径，说明该半径以上的地图 AI 都能跑完")
+			else:
+				print(">>> %d / %d 档半径不合格" % [_bad, RADII.size()])
+			# 退出码：CI 靠它判红（Godot 的 quit() 默认返回 0）
+			quit(0 if _bad == 0 else 1)
 			return true
 		_radius = float(RADII[_case])
 		_frame = 1

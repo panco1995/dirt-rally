@@ -114,9 +114,88 @@ scripts/
     prop_factory.gd   道具与路侧设施
     terrain.gdshader  地形分色 shader
 tools/                 回归测试与诊断脚本
+export_presets.cfg     导出预设（Windows / macOS / Linux），CI 打包靠它
+.github/workflows/     CI：门禁 + 三平台打包 + tag 发版
 ```
 
 **代码量**：17 个脚本 + 1 个 shader，共 **3349 行**（不含 tools/，tools 另有 2005 行）。
+
+---
+
+## CI：门禁与三平台打包
+
+`.github/workflows/build.yml`，四个 job：
+
+| job | 什么时候跑 | 做什么 |
+|---|---|---|
+| `gate` | 每次 push / PR | 无头门禁（出生贴合、倒计时驻车、赛道校验、路基挖填、AI 驾驶、比赛流程）+ 无头全量 0 错误 |
+| `gate-full` | 打 `v*` tag / 手动触发 | 完整门禁（多地图 10 种子、AI 硬赛道 6 档、物理限速、安全系数扫描），约 20 分钟 |
+| `build` | `gate` 通过后 | 交叉导出 **Windows / macOS / Linux** 三个平台，打包成 zip/tar.gz 并作为 artifact 上传 |
+| `release` | 打 `v*` tag | 把三个平台的包发成 GitHub Release |
+
+### 关键实现点
+
+- **导出模板只下载一次**。`.tpz` 有 1.28 GB（含所有平台），用 `actions/cache` 按版本号缓存到
+  `~/.local/share/godot/export_templates/4.7.2.stable/`。`gate` / `gate-full` job 不需要模板，
+  只下 78 MB 的编辑器。
+- **改 Godot 版本只改三行**：workflow 顶部的 `GODOT_VERSION` / `GODOT_RELEASE` /
+  `GODOT_TEMPLATE_VER`。
+- **导出预设入库**（`export_presets.cfg`）。预设里只用相对路径，不含任何本机路径，
+  所以 CI 上不依赖本机配置；`.gitignore` 里对应那行已删掉。
+- **交叉导出**：在 Linux runner 上导出三个桌面平台，Godot 的导出模板与宿主平台无关。
+- **门禁必须返回非零退出码**。Godot 的 `SceneTree.quit()` 默认返回 0，失败也返回 0 ——
+  CI 会一直绿。所以所有进 CI 的门禁在失败时都调 `quit(1)`。
+- **`tools/` 不进包**：`exclude_filter="tools/*"`，测试脚本不随发行版分发。
+
+### Windows exe 图标
+
+Windows 预设设了 `application/modify_resources=false` —— 改 exe 资源需要 `rcedit`，
+CI 上不装它导出就会失败。代价是 exe 用的是 Godot 默认图标而不是 `icon.svg`。
+要换成自定义图标：把预设改回 `true`，并在 CI 里下载 rcedit 后写入
+`~/.config/godot/editor_settings-4.7.tres` 的 `export/windows/rcedit`。
+
+### macOS universal 导出：项目设置必须开 ETC2 ASTC
+
+macOS 预设用 `binary_format/architecture="universal"`（同时支持 Intel 和 Apple Silicon）。
+Godot 在这个模式下有一个**硬性前置条件**：项目设置里的「导入 ETC2 ASTC」必须打开，
+否则导出直接失败：
+
+```
+ERROR: Cannot export project with preset "macOS" due to configuration errors:
+禁用 ETC2 ASTC 纹理格式时无法为 universal 和 arm64 进行导出。
+请在"项目设置"中启用（渲染 > 纹理 > VRAM 压缩 > 导入 ETC2 ASTC）。
+```
+
+这个开关**不在导出预设里**，而在 `project.godot` 的 `[rendering]` 段。这里有个坑：
+Godot 的 `project.godot` 里段内属性名要写**相对路径**，写完整 key 会变成双前缀而静默失效：
+
+```ini
+[rendering]
+
+; 段内相对路径 → 完整 key 是 rendering/textures/vram_compression/import_etc2_astc
+textures/vram_compression/import_etc2_astc=true
+```
+
+写成 `rendering/textures/vram_compression/import_etc2_astc=true` 的话，
+`ProjectSettings.has_setting()` 仍然返回 true（引擎注册了默认值），
+但 `get_setting()` 返回的是**引擎默认值 false**，不是文件里写的 true —— 没有任何报错，
+只是导出照样失败。排查时用 `--script` 读一次 `get_setting()` 的**实际值**才看得出来。
+
+macOS 预设里的 `texture_format/etc2_astc=true` 是另一回事（导出时的纹理重压缩格式），
+两个条件要同时满足。
+
+### 三平台产物（本地实测）
+
+用 Godot 4.7.2 导出模板实测，产物结构：
+
+| 平台 | 产物 | 大小 | 结构 |
+|---|---|---|---|
+| Windows x86_64 | `DirtRally-windows-x86_64.zip` | 104 MB | `DirtRally.exe` + `DirtRally.pck`（未内嵌，两个文件） |
+| macOS universal | `DirtRally-macos-universal.zip` | 57 MB | `越野狂飙 Dirt Rally.app`（x86_64 + arm64 双架构，已用 `lipo -archs` 核实） |
+| Linux x86_64 | `DirtRally-linux-x86_64.tar.gz` | 70 MB | `DirtRally.x86_64` 单文件（pck 已内嵌） |
+
+app bundle 名取自项目名 `越野狂飙 Dirt Rally`，所以 macOS 包里的 app 目录带中文和空格
+（zip 内部是标准 UTF-8，macOS 自带解压工具正常；Windows/Linux 产物是纯 ASCII 名）。
 
 ---
 

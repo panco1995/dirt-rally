@@ -190,7 +190,8 @@ func _process(_delta: float) -> bool:
 				print(">>> %d 个随机种子的出生状态全部正常（胎底平齐、无陷地、车能开走）" % SEEDS.size())
 			else:
 				print(">>> %d / %d 个随机种子不合格" % [_bad, SEEDS.size()])
-			quit()
+			# 退出码：CI 靠它判红（Godot 的 quit() 默认返回 0）
+			quit(0 if _bad == 0 else 1)
 			return true
 		_frame = 1
 		_started = false

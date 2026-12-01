@@ -94,11 +94,13 @@ func _process(delta: float) -> bool:
 		for r in _recover_log:
 			print("     救援 @帧%-5d idx=%-4d 当时速度=%.2f" % [
 				int(r["frame"]), int(r["idx"]), float(r["speed"])])
-		if driver.recoveries == 0 and _lap_count >= 1:
+		var ok := driver.recoveries == 0 and _lap_count >= 1
+		if ok:
 			print("  >>> 通过：全程无卡死")
 		else:
 			print("  >>> 有卡死/救援记录")
-		quit()
+		# 退出码：CI 靠它判红（Godot 的 quit() 默认返回 0）
+		quit(0 if ok else 1)
 		return true
 	return false
 

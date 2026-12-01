@@ -146,7 +146,8 @@ func _process(_delta: float) -> bool:
 				print(">>> %d 个随机种子全部通过：随机地图上 AI 都能跑完 1 圈且零救援" % SEEDS.size())
 			else:
 				print(">>> %d / %d 个随机种子不合格（详见上方救援记录）" % [_bad, SEEDS.size()])
-			quit()
+			# 退出码：CI 靠它判红（Godot 的 quit() 默认返回 0）
+			quit(0 if _bad == 0 else 1)
 			return true
 		_seed = int(SEEDS[_case])
 		_frame = 1

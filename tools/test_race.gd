@@ -37,10 +37,11 @@ func _process(_delta: float) -> bool:
 		if race.state == RaceManager.State.FINISHED:
 			print(">>> 完赛流程正常：state=FINISHED")
 			print(">>> 汇总: 总时间=%.1fs 最佳圈=%.2fs 圈数=%d" % [race.race_time, race.best_lap, race.completed_laps])
-			quit()
+			# 退出码：CI 靠它判红（Godot 的 quit() 默认返回 0）
+			quit(0)
 			return true
 		if _frame > 260 + 40 * 40:
 			print(">>> 异常：未进入完赛状态")
-			quit()
+			quit(1)
 			return true
 	return false

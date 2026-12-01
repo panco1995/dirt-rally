@@ -26,6 +26,7 @@ var _min_speed := 999.0
 var _wrap_frames: Array[int] = []   ## 每次越过终点线的帧号
 var _laps_seen := 0          ## 已经记过的过线次数（避免重复计数）
 var _started := false
+var _bad := 0              ## 不合格的安全系数档数
 
 
 func _initialize() -> void:
@@ -136,11 +137,17 @@ func _process(_delta: float) -> bool:
 		print("  %.2f  %6d   %6.1f s   %8.1f°   %7.2f g   %5.2f   %3d   %s" % [
 			sf, _wrap_frames.size(), lap_time, _slip_max, _lat_g_max, _min_speed, rescues,
 			"✓ 安全" if ok else "✗ 打滑/救援"])
+		if not ok:
+			_bad += 1
 		_case += 1
 		if _case >= FACTORS.size():
 			print("")
-			print("  >> 选安全系数：侧滑角 < 15° 且救援 0 次 的最大系数")
-			quit()
+			if _bad == 0:
+				print("  >> 选安全系数：侧滑角 < 15° 且救援 0 次 的最大系数")
+			else:
+				print("  >>> %d / %d 档不合格" % [_bad, FACTORS.size()])
+			# 退出码：CI 靠它判红（Godot 的 quit() 默认返回 0）
+			quit(0 if _bad == 0 else 1)
 			return true
 		_frame = 1
 		_started = false

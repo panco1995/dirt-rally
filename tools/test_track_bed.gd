@@ -75,7 +75,8 @@ func _initialize() -> void:
 	print("")
 	print("=== 汇总 ===")
 	print("  不合格赛道: %d / %d" % [bad, total])
-	quit()
+	# 退出码：CI 靠它判红（Godot 的 quit() 默认返回 0）
+	quit(0 if bad == 0 else 1)
 
 
 func _check(r: Dictionary) -> Array[String]:

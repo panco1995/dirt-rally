@@ -150,4 +150,6 @@ func _report() -> void:
 	print("")
 	var margin := 15.0 / maxf(_slip_max, 0.1)
 	print("  >> 打滑余量 = 15° / 峰值侧滑角 = %.1f 倍（越大越安全，对更复杂的地图越有余量）" % margin)
-	quit()
+	# 退出码：CI 靠它判红（Godot 的 quit() 默认返回 0）
+	var ok := _slip_max < 15.0 and _driver.recoveries == 0
+	quit(0 if ok else 1)
