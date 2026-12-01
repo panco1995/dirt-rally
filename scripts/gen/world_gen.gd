@@ -4,6 +4,8 @@ extends RefCounted
 
 const ROAD_HALF_WIDTH := 4.0      ## 路面平直区半宽
 const ROAD_FEATHER := 15.0        ## 平直区向外过渡到自然地形的距离
+const DIRT_TILE_SCALE := 0.12     ## 路面泥土贴图每米重复的块数（越大纹理越碎）
+const SAND_TILE_SCALE := 0.08     ## 沙地贴图每米重复的块数
 
 
 ## 高度场盒式模糊：只用于计算法线，让着色平滑（碰撞面仍用原始高度）
@@ -134,17 +136,36 @@ static func build_terrain(field: TerrainField, path: TrackPath, lib: MaterialLib
 			var z := -half + float(j)
 			var h := heights[k]
 			verts[k] = Vector3(x, h, z)
-			var hl := smooth[j * res + maxi(i - 1, 0)]
-			var hr := smooth[j * res + mini(i + 1, res - 1)]
-			var hd := smooth[maxi(j - 1, 0) * res + i]
-			var hu := smooth[mini(j + 1, res - 1) * res + i]
-			norms[k] = Vector3(hl - hr, 2.0, hd - hu).normalized()
 			# UV2.x = 到赛道的距离，交给 shader 在沙地/泥土之间平滑过渡
-			path.nearest(x, z)
+			# 赛道空间 UV 要给每个顶点都算出来，而离赛道很远的点
+			# nearest() 的 3×3 哈希邻域查不到，必须扩圈兜底，
+			# 否则这些顶点的 UV 退化成一个点，贴图被拉成大块条纹。
+			path.nearest_full(x, z)
 			var d := path.last_dist
+			# 精确折线投影：横向偏移 + 沿赛道里程（赛道空间 UV 的两个坐标）
+			path.project()
 			cols[k] = _vertex_color(h, d)
-			uvs[k] = Vector2(x, z) * 0.05
-			uv2[k] = Vector2(d, 0.0)
+			# 路面泥土贴图用「赛道空间 UV」：
+			#   UV.x         = 横向偏移（米，带符号）
+			#   (UV.y,UV2.y) = 沿赛道里程的单位圆编码 (cos, sin)
+			# 里程存成 (cos, sin) 而不是直接存米数，是因为闭合赛道在起点/终点处
+			# 里程会从 L 跳回 0：直接存米数的话，那一格插值会把贴图来回刷一遍；
+			# 存成单位圆之后插值走的是「短弧」，接缝自然消失。
+			var ang := TAU * path.last_arc / maxf(path.total_length, 0.001)
+			uvs[k] = Vector2(path.last_lateral, cos(ang))
+			uv2[k] = Vector2(d, sin(ang))
+			# 法线：路面区用「理想路面法线」，其余用模糊高度场的法线。
+			# 赛道横截面被压平成一个平面（_height_at 里 d <= ROAD_HALF_WIDTH 直接取 flat），
+			# 但模糊高度场的法线会把路肩起伏带进路面，
+			# 让路面明暗随位置乱跳（实测离中线 2.5 m 处横向倾角极差 3.8°）。
+			var n_terrain := Vector3(
+				smooth[j * res + maxi(i - 1, 0)] - smooth[j * res + mini(i + 1, res - 1)],
+				2.0,
+				smooth[maxi(j - 1, 0) * res + i] - smooth[mini(j + 1, res - 1) * res + i]).normalized()
+			var n_ideal := path.surface_normal(path.last_index)
+			# 在路面边缘把理想法线平滑过渡回地形法线，避免硬接缝
+			var w_road := 1.0 - smoothstep(ROAD_HALF_WIDTH, ROAD_HALF_WIDTH + 2.5, d)
+			norms[k] = n_terrain.slerp(n_ideal, w_road).normalized()
 
 	for j in res - 1:
 		for i in res - 1:
@@ -164,6 +185,15 @@ static func build_terrain(field: TerrainField, path: TrackPath, lib: MaterialLib
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _surface_arrays(verts, norms, uvs, cols, uv2, idx))
 	mesh.surface_set_material(0, lib.terrain_mat)
+
+	# 泥土与沙地贴图沿赛道平铺：让赛道一圈正好是整数块贴图，
+	# 这样首尾两端的贴图能严丝合缝对上（否则闭合处会有一道错位的接缝）。
+	var len_m := maxf(path.total_length, 0.001)
+	var dirt_tiles := maxi(1, roundi(len_m * DIRT_TILE_SCALE))
+	var sand_tiles := maxi(1, roundi(len_m * SAND_TILE_SCALE))
+	lib.terrain_mat.set_shader_parameter("dirt_scale", float(dirt_tiles) / len_m)
+	lib.terrain_mat.set_shader_parameter("sand_scale", float(sand_tiles) / len_m)
+	lib.terrain_mat.set_shader_parameter("track_length", path.total_length)
 
 	# --- 3) 物理碰撞：高度场（Jolt 对高度场的查询远快于三角网格）---
 	var shape := HeightMapShape3D.new()

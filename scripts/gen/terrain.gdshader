@@ -7,12 +7,20 @@ render_mode diffuse_burley, specular_schlick_ggx;
 //   路肩带                        浅色碎石过渡带
 //   更远处                        黄沙地
 // 距离通过 UV2.x 传入（0=赛道中心，越大越远），避免多面片接缝。
+//
+// 路面泥土与沙地都用「赛道空间 UV」，不是世界坐标投影：
+//   原来用三平面投影（世界 XZ 平面），纹理方向跟着世界轴走。
+//   赛道一圈里切线相对世界 X 轴转了 176°，
+//   于是纹理相对车身会旋转 176°——视觉上就是「材质随位置变化」。
+//   现在改成沿赛道里程 + 横向偏移来采样，纹理始终顺着赛道走；
+//   路面和沙地共用同一个参照系，转弯时整片场景不再相对车身拧动。
 
 uniform sampler2D sand_tex : source_color, filter_linear_mipmap, repeat_enable;
 uniform sampler2D dirt_tex : source_color, filter_linear_mipmap, repeat_enable;
 
 uniform float sand_scale = 0.08;
 uniform float dirt_scale = 0.12;
+uniform float track_length = 564.0;   // 赛道总长（米），用于把单位圆角度还原成里程
 uniform float road_half_width = 4.0;   // 赛道平直区半宽
 uniform float road_fade = 3.4;         // 泥土 -> 沙地 过渡宽度
 uniform float specular_amount = 0.08;
@@ -22,21 +30,43 @@ uniform vec3 edge_color : source_color = vec3(0.96, 0.42, 0.07);       // 赛道
 uniform float edge_width = 1.0;        // 边线宽度（米）
 uniform float edge_strength = 0.88;    // 边线不透明度
 
-vec3 triplanar(sampler2D tex, vec3 p, vec3 n, float scale) {
-	vec3 bw = pow(abs(n), vec3(4.0));
-	bw /= (bw.x + bw.y + bw.z);
-	vec3 cx = texture(tex, p.zy * scale).rgb;
-	vec3 cy = texture(tex, p.xz * scale).rgb;
-	vec3 cz = texture(tex, p.xy * scale).rgb;
-	return cx * bw.x + cy * bw.y + cz * bw.z;
+// 赛道空间采样：沿赛道里程（纵向）+ 横向偏移（横向）。
+//
+// 顶点里存的是里程的单位圆编码 (cos, sin)：
+//   UV.y = cos(TAU * 里程 / 赛道长)
+//   UV2.y = sin(TAU * 里程 / 赛道长)
+// 这样闭合赛道在起点/终点处的里程跳变不会在网格插值里变成"贴图来回刷"。
+//
+// 注意：Godot 的 shader 用户函数里读不到 varying（UV/UV2），
+// 所以 UV / UV2 必须由 fragment() 传进来。
+vec3 track_sample(sampler2D tex, vec2 uv, vec2 uv2, float scale) {
+	// 一圈正好整数块贴图：这样赛道首尾的贴图能严丝合缝对上
+	float tiles = track_length * scale;
+	float ang = atan(uv2.y, uv.y);                  // (-PI, PI]
+	float v = ang * (tiles / TAU);                  // 纵向：贴图块坐标
+	float u = uv.x * scale;                         // 横向：到中心线的米数
+
+	// 手动给 mipmap 梯度：ang 在 ±PI 处会跳变，GPU 自动求导会在那一格算出
+	// 巨大的屏幕空间导数，直接把那一格掉到最小 mip（出现一条模糊亮线）。
+	// 用 (cos, sin) 的导数反解角度导数，跳变处也不会炸。
+	vec2 cs = vec2(uv.y, uv2.y);
+	vec2 dcs_x = dFdx(cs);
+	vec2 dcs_y = dFdy(cs);
+	float inv = 1.0 / max(dot(cs, cs), 1e-6);
+	float dang_x = (cs.x * dcs_x.y - cs.y * dcs_x.x) * inv;
+	float dang_y = (cs.x * dcs_y.y - cs.y * dcs_y.x) * inv;
+	float dv_x = dang_x * (tiles / TAU);
+	float dv_y = dang_y * (tiles / TAU);
+	float du_x = dFdx(u);
+	float du_y = dFdy(u);
+	return textureGrad(tex, vec2(u, v), vec2(du_x, dv_x), vec2(du_y, dv_y)).rgb;
 }
 
 void fragment() {
 	vec3 wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	vec3 wnrm = normalize(mat3(MODEL_MATRIX) * NORMAL);
 
-	vec3 sand = triplanar(sand_tex, wpos, wnrm, sand_scale);
-	vec3 dirt = triplanar(dirt_tex, wpos, wnrm, dirt_scale);
+	vec3 sand = track_sample(sand_tex, UV, UV2, sand_scale);
+	vec3 dirt = track_sample(dirt_tex, UV, UV2, dirt_scale);
 
 	float d = UV2.x;
 

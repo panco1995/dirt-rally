@@ -1,9 +1,15 @@
 extends SceneTree
 ## 导出程序合成的音效为 .wav，方便试听 / 用外部工具分析。
 ## 运行: godot --headless --path . -s res://tools/export_audio.gd
-## 输出: /tmp/sfx_skid.wav  /tmp/sfx_gravel.wav  /tmp/sfx_impact.wav
+## 输出: user:// 目录下（引擎按平台解析的用户数据目录），脚本会打印绝对路径。
+##
+## 原来写死的是 /tmp/ —— 那是 macOS 的路径，Windows 上会直接「打开失败」，
+## 而且退出码还是 0（CI 上不会红，只能本地发现这个脚本是坏的）。
+## user:// 各平台位置：
+##   Windows  %APPDATA%\Godot\app_userdata\<项目名>\
+##   macOS    ~/Library/Application Support/Godot/app_userdata/<项目名>/
 
-const OUT_DIR := "/tmp/"
+const OUT_DIR := "user://"
 
 
 func _initialize() -> void:
@@ -54,4 +60,4 @@ func _export(file_name: String, stream: AudioStreamWAV) -> void:
 	print("  %-18s %5d 帧 (%.2f s)  峰值 %5d (%.1f%%)  RMS %6.1f (%.1f%%)  → %s" % [
 		file_name, frames, float(frames) / float(rate),
 		peak, float(peak) / 32767.0 * 100.0,
-		rms, rms / 32767.0 * 100.0, path])
+		rms, rms / 32767.0 * 100.0, ProjectSettings.globalize_path(path)])

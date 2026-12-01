@@ -31,10 +31,10 @@ var _paints: Dictionary = {}
 
 
 func _init(seed_v: int = 20260901) -> void:
-	sand_tex = TextureGen.sand(256, seed_v)
+	sand_tex = TextureGen.sand(128, seed_v)
 	dirt_tex = TextureGen.dirt_road(256, seed_v + 5)
-	rock_tex = TextureGen.rock(128, seed_v + 11)
-	tire_tex = TextureGen.tire(128, seed_v + 17)
+	rock_tex = TextureGen.rock(64, seed_v + 11)
+	tire_tex = TextureGen.tire(64, seed_v + 17)
 	cactus_tex = TextureGen.cactus_skin(64, seed_v + 23)
 	wood_tex = TextureGen.wood(64, seed_v + 29)
 	dot_tex = TextureGen.soft_dot(64)

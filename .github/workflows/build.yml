@@ -67,7 +67,7 @@ jobs:
             ./godot --headless --fixed-fps 60 --path . -s "res://tools/$t.gd"
             echo "::endgroup::"
           done
-          for t in test_track_speed test_track_bed; do
+          for t in test_track_speed test_track_bed test_road_uv; do
             echo "::group::$t"
             ./godot --headless --path . -s "res://tools/$t.gd"
             echo "::endgroup::"

@@ -14,8 +14,19 @@ var last_dist: float = 1e9
 var last_point: Vector3 = Vector3.ZERO
 var last_index: int = -1
 
+## 折线精确投影的结果（project() 填写）
+var last_lateral: float = 0.0   ## 到赛道中心线的横向偏移（米，带符号）
+var last_arc: float = 0.0       ## 沿赛道的里程（米，0~total_length）
+var last_seg: int = 0           ## 投影落在哪一段折线上
+var last_seg_f: float = 0.0     ## 投影在段内的比例 [0,1]
+var last_flat_y: float = 0.0    ## 投影点的路面高度
+
 var _cell: float = 16.0
+var _seed_cell: float = 8.0   ## 兜底搜索的起点缓存粒度
 var _grid: Dictionary = {}
+var _cell_seed: Dictionary = {}   ## Vector2i -> int（每个格子的最近采样点，作精修起点）
+var _search_best := 1e9
+var _search_best_i := -1
 var _qx := 0.0      ## 最近点查询的 x（供 flat_height() 做精确投影）
 var _qz := 0.0      ## 最近点查询的 z
 var _rng := RandomNumberGenerator.new()
@@ -248,7 +259,13 @@ func surface_normal(index: int) -> Vector3:
 	return Vector3(-g * t.x, 1.0, -g * t.z).normalized()
 
 
-## 在最近采样点附近的两段折线上做精确投影，返回插值后的路面高度。
+## 在最近采样点附近的两段折线上做精确投影。
+##
+## 除了路面高度，还会给出：
+##   last_lateral —— 到赛道中心线的横向偏移（带符号，米）
+##   last_arc     —— 沿赛道的里程（米）
+## 这两个量是「赛道空间 UV」的两个坐标：路面泥土贴图靠它们顺着赛道铺，
+## 而不是顺着世界坐标铺（贴世界坐标时纹理相对车身会随赛道走向旋转）。
 ##
 ## 为什么不能直接用 nearest() 给的 last_point.y：
 ##   压平路面取的是「最近**采样点**的高度」，而采样点是离散的 —— 有纵坡的路段上，
@@ -258,6 +275,57 @@ func surface_normal(index: int) -> Vector3:
 ##   改成在折线上精确投影并沿线插值，路面横截面就是一个平面，没有台阶。
 ##
 ## 必须在 nearest() 之后调用（以 last_index 作为搜索起点）。
+func project() -> void:
+	var i := last_index
+	var n := points.size()
+	if i < 0 or n < 3:
+		last_lateral = 0.0
+		last_arc = 0.0
+		last_seg = 0
+		last_seg_f = 0.0
+		last_flat_y = 0.0
+		return
+	var best_d := 1e9
+	var best_y := points[i].y
+	var best_lat := 0.0
+	var best_seg := i
+	var best_f := 0.0
+	for k in 2:
+		var seg := ((i - 1 + k) % n + n) % n
+		var a := points[seg]
+		var b := points[(seg + 1) % n]
+		var ab := b - a
+		ab.y = 0.0
+		var l2 := ab.length_squared()
+		var f := 0.0
+		if l2 > 0.0001:
+			var ap := Vector3(_qx - a.x, 0.0, _qz - a.z)
+			f = clampf(ap.dot(ab) / l2, 0.0, 1.0)
+		var cx := a.x + ab.x * f
+		var cz := a.z + ab.z * f
+		var d := (cx - _qx) * (cx - _qx) + (cz - _qz) * (cz - _qz)
+		if d < best_d:
+			best_d = d
+			best_y = lerpf(a.y, b.y, f)
+			best_seg = seg
+			best_f = f
+			# 横向偏移：投影点沿赛道法线的有符号距离
+			var dir := Vector3(ab.x, 0.0, ab.z)
+			if dir.length_squared() > 0.0001:
+				dir = dir.normalized()
+				var nrm := Vector3(-dir.z, 0.0, dir.x)
+				best_lat = (Vector3(_qx - cx, 0.0, _qz - cz)).dot(nrm)
+	last_flat_y = best_y
+	last_lateral = best_lat
+	last_seg = best_seg
+	last_seg_f = best_f
+	# 里程：采样点等距，所以段号 + 段内比例 就是沿赛道的弧长
+	var ds := total_length / float(maxi(sample_count, 1))
+	last_arc = (float(best_seg) + best_f) * ds
+
+
+## 精确投影后的路面高度。
+## 只算高度，不算横向偏移与里程 —— 地形高度场每帧要算十万次，能省一半就省一半。
 func flat_height() -> float:
 	var i := last_index
 	var n := points.size()
@@ -265,8 +333,9 @@ func flat_height() -> float:
 		return 0.0
 	var best_d := 1e9
 	var best_y := points[i].y
-	for seg in [i - 1, i]:
-		var a := points[((seg % n) + n) % n]
+	for k in 2:
+		var seg := ((i - 1 + k) % n + n) % n
+		var a := points[seg]
 		var b := points[(seg + 1) % n]
 		var ab := b - a
 		ab.y = 0.0
@@ -286,6 +355,7 @@ func flat_height() -> float:
 
 func _rebuild_grid() -> void:
 	_grid.clear()
+	_near_cache.clear()
 	for i in points.size():
 		var p := points[i]
 		var key := Vector2i(int(floor(p.x / _cell)), int(floor(p.z / _cell)))
@@ -309,24 +379,152 @@ func nearest(x: float, z: float) -> void:
 	var bj := int(floor(z / _cell))
 	var best := 1e9
 	var best_i := -1
-	for dj in range(-1, 2):
-		for di in range(-1, 2):
-			var key := Vector2i(bi + di, bj + dj)
-			if not _grid.has(key):
-				continue
-			var arr: PackedInt32Array = _grid[key]
-			for idx in arr:
-				var p := points[idx]
-				var dx := p.x - x
-				var dz := p.z - z
-				var d2 := dx * dx + dz * dz
-				if d2 < best:
-					best = d2
-					best_i = idx
+	for idx in _neighborhood(bi, bj):
+		var p := points[idx]
+		var dx := p.x - x
+		var dz := p.z - z
+		var d2 := dx * dx + dz * dz
+		if d2 < best:
+			best = d2
+			best_i = idx
 	if best_i >= 0:
 		last_dist = sqrt(best)
 		last_index = best_i
 		last_point = points[best_i]
+
+
+## 取哈希格 (bi,bj) 的 3×3 邻域里所有采样点，顺序和原来逐格扫描完全一致。
+##
+## 同一个格子里的顶点邻域是固定的，缓存下来就不用每次都查 9 次字典：
+## 离赛道远的点邻域里一个采样点都没有，原来那 9 次字典查找纯属白花时间，
+## 而地形生成要为十万个顶点各查一次。
+var _near_cache := {}
+
+
+func _neighborhood(bi: int, bj: int) -> PackedInt32Array:
+	var key := Vector2i(bi, bj)
+	if _near_cache.has(key):
+		return _near_cache[key]
+	var arr := PackedInt32Array()
+	for dj in range(-1, 2):
+		for di in range(-1, 2):
+			var k2 := Vector2i(bi + di, bj + dj)
+			if _grid.has(k2):
+				arr.append_array(_grid[k2])
+	_near_cache[key] = arr
+	return arr
+
+
+## 最近点查询（带兜底展开）。
+##
+## nearest() 只查 3×3 哈希邻域（_cell = 16 m），
+## 离赛道超过约 40 m 的点就查不到（last_index 保持 -1）。
+## 地形生成要给**每个**顶点都算出赛道空间 UV，
+## 查不到时这里向外逐圈扩搜，保证结果既精确又连续。
+##
+## 扩搜按「哈希格子」缓存一次起点，再在起点附近精修：
+## 同一个 16 m 格子里的顶点，最近的采样点最多差十几个，
+## 所以每个顶点只要在 33 个采样点里扫一遍就行。
+## 逐顶点做完整扩搜会让地形生成多花 1 秒以上。
+##
+## 只在世界生成时用；AI / 物理那条路径仍然走 nearest()，
+## 因为那里的点本来就贴着赛道，兜底搜索纯属浪费。
+func nearest_full(x: float, z: float) -> void:
+	nearest(x, z)
+	if last_index >= 0:
+		return
+	var bi := int(floor(x / _cell))
+	var bj := int(floor(z / _cell))
+	# 起点缓存按 8 m 细分：格子越小，「格子起点」与「顶点真正最近点」的偏差越小，
+	# 精修时需要扫的采样点也越少（远近处的总耗时差一倍）
+	var ci := int(floor(x / _seed_cell))
+	var cj := int(floor(z / _seed_cell))
+	var cell := Vector2i(ci, cj)
+	var seed_i := -1
+	if _cell_seed.has(cell):
+		seed_i = int(_cell_seed[cell])
+	else:
+		seed_i = _search_nearest(x, z, bi, bj)
+		_cell_seed[cell] = seed_i
+	if seed_i < 0:
+		return
+	_refine(x, z, seed_i)
+
+
+## 在起点附近的采样点里精修出真正的最近点。
+##
+## 窗口固定 16 个采样点（≈21 m）：同一个 8 m 格子里，
+## 两个顶点各自的最近采样点最多差十几个（赛道最紧弯 R≈18 m，
+## 偏移 d 造成的弧长差约 sqrt(2*d*R)≈20 m）。
+## 这里不能用「弧长半宽 > 最优距离」来提前收工——
+## 闭合赛道会绕回来，弧长远不代表空间上更远，那样窗口会一路翻倍。
+func _refine(x: float, z: float, seed_i: int) -> void:
+	var n := points.size()
+	if seed_i < 0 or n < 3:
+		last_dist = 1e9
+		last_index = -1
+		return
+	var best := 1e9
+	var best_i := seed_i
+	# 索引自己往前走，不要每轮调 posmod()：
+	# 十万顶点 × 33 次的函数调用就是上百毫秒。
+	var idx := seed_i - 16
+	if idx < 0:
+		idx += n
+	for _k in 33:
+		var p := points[idx]
+		var dx := p.x - x
+		var dz := p.z - z
+		var d2 := dx * dx + dz * dz
+		if d2 < best:
+			best = d2
+			best_i = idx
+		idx += 1
+		if idx >= n:
+			idx = 0
+	last_dist = sqrt(best)
+	last_index = best_i
+	last_point = points[best_i]
+
+
+## 向外逐圈扩搜，直到「再往外一圈不可能有更近的点」为止
+func _search_nearest(x: float, z: float, bi: int, bj: int) -> int:
+	_search_best = 1e9
+	_search_best_i = -1
+	var r := 2
+	while r < 64:
+		# 只扫这一圈的方环（4 条边），不要扫整块方阵：
+		# 方阵写法会白扫 3 倍格子。
+		for d in range(-r, r + 1):
+			_try_cell(bi - r, bj + d, x, z)
+			_try_cell(bi + r, bj + d, x, z)
+		for d in range(-r + 1, r):
+			_try_cell(bi + d, bj - r, x, z)
+			_try_cell(bi + d, bj + r, x, z)
+		if _search_best_i >= 0:
+			# 分支定界：下一圈离查询点至少 (r-1)*_cell，
+			# 只要它比当前最优还远，就可以收工了
+			var ring_min := float(r - 1) * _cell
+			if ring_min >= sqrt(_search_best):
+				break
+		r += 1
+	return _search_best_i
+
+
+## 看一个哈希格子里有没有比当前最优更近的采样点
+func _try_cell(gx: int, gz: int, x: float, z: float) -> void:
+	var key := Vector2i(gx, gz)
+	if not _grid.has(key):
+		return
+	var arr: PackedInt32Array = _grid[key]
+	for idx in arr:
+		var p := points[idx]
+		var dx := p.x - x
+		var dz := p.z - z
+		var d2 := dx * dx + dz * dz
+		if d2 < _search_best:
+			_search_best = d2
+			_search_best_i = idx
 
 
 ## 沿线方向的前进向量（XZ 平面）
