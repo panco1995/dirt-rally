@@ -37,11 +37,14 @@ static func height_at(field: TerrainField, path: TrackPath, x: float, z: float) 
 ## Jolt 的高度场碰撞面是逐格三角化的，网格双线性插值在斜坡和台阶处
 ## 会比真实面低几厘米到二十几厘米。车按那个高度放下去就是「出生即陷进地里」，
 ## 悬架压死、车身侧倾、底盘角插进路面 —— 满油门甚至 6000 N 直接推力都推不动。
-static func ground_y_ray(space: PhysicsDirectSpaceState3D, x: float, z: float) -> float:
+static func ground_y_ray(space: PhysicsDirectSpaceState3D, x: float, z: float,
+		exclude: Array[RID] = []) -> float:
 	if space == null:
 		return NAN
 	var q := PhysicsRayQueryParameters3D.create(
 		Vector3(x, 80.0, z), Vector3(x, -80.0, z))
+	# 必须排除车辆自己：射线会先打到车顶，量到的就不是地面了
+	q.exclude = exclude
 	var hit := space.intersect_ray(q)
 	if hit.is_empty():
 		return NAN
@@ -50,8 +53,8 @@ static func ground_y_ray(space: PhysicsDirectSpaceState3D, x: float, z: float) -
 
 ## 放置车辆用的地面高度：优先用射线取真实碰撞面，射线不可用时退回网格插值
 static func place_height(space: PhysicsDirectSpaceState3D, heights: PackedFloat32Array,
-		res: int, world_size: float, x: float, z: float) -> float:
-	var y := ground_y_ray(space, x, z)
+		res: int, world_size: float, x: float, z: float, exclude: Array[RID] = []) -> float:
+	var y := ground_y_ray(space, x, z, exclude)
 	if is_nan(y):
 		y = sample_height(heights, res, world_size, x, z)
 	return y

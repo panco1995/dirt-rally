@@ -34,6 +34,7 @@ func _initialize() -> void:
 	_path = TrackPath.generate(_field, 20260901, 420, 95.0)
 	_world = WorldGen.build_terrain(_field, _path, _lib, 320.0)
 
+	# 这个工具所有用例共用同一张地形（只改安全系数），不存在多案例叠加地形的问题。
 	_body = StaticBody3D.new()
 	var cs := CollisionShape3D.new()
 	cs.shape = _world["shape"]
@@ -55,6 +56,15 @@ func _start_case() -> void:
 	_car.place_on_ground(Vector3(p.x, 0, p.z), gy, atan2(-tan.x, -tan.z), _path.surface_normal(idx))
 	root.add_child(_car)
 
+	# 自检：物理空间里必须只有当前这一张地形。
+	# 历史遗留的坑：切换用例时忘记移除上一张地形，多个种子的高度场会叠在同一个
+	# 空间里，车实际开在最高的那张上 —— 测出来的「卡死」全是假的。
+	var n_bodies := 0
+	for c in root.get_children():
+		if c is StaticBody3D:
+			n_bodies += 1
+	if n_bodies != 1:
+		push_error("物理空间里有 %d 个地形体（应为 1）—— 测试结果不可信！" % n_bodies)
 	_driver = AIDriver.new()
 	_driver.setup(_car, _path)
 	_driver.active = true
