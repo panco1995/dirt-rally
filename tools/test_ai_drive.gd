@@ -31,7 +31,7 @@ func _initialize() -> void:
 	root.add_child(body)
 
 	car = CarFactory.build_car(lib, Color(0.9, 0.22, 0.10), "T")
-	car.grip = 4.2
+	car.grip = 1.0
 	var idx := path.sample_count - 8
 	var p := path.points[idx]
 	var tan := path.tangent_at(idx)
@@ -42,8 +42,8 @@ func _initialize() -> void:
 	driver = AIDriver.new()
 	driver.setup(car, path)
 	driver.active = true
-	driver.max_speed = 19.0
-	driver.min_speed = 9.0
+	driver.max_speed = 24.0
+	driver.min_speed = 10.0
 	root.add_child(driver)
 
 
@@ -71,18 +71,6 @@ func _process(delta: float) -> bool:
 		print("  帧%4d  速度=%5.1f  idx=%3d  救援=%d  圈=%d" % [
 			_frame, car.speed, idx, driver.recoveries, _lap_count])
 
-	# 卡死前后逐帧体检：偏航角误差 / 离中线距离 / 侧倾
-	if _frame >= 840 and _frame <= 1000 and _frame % 10 == 0:
-		path.nearest(car.global_position.x, car.global_position.z)
-		var tan := path.tangent_at(path.last_index)
-		var fwd := -car.global_transform.basis.z
-		fwd.y = 0.0
-		if fwd.length_squared() > 0.0001:
-			fwd = fwd.normalized()
-		var head_err := rad_to_deg(acos(clampf(fwd.dot(tan), -1.0, 1.0)))
-		var tilt := car.global_transform.basis.y.dot(Vector3.UP)
-		print("    帧%4d 速度=%5.2f 偏中线=%5.2f 航向误差=%6.1f° 侧倾cos=%5.2f idx=%3d" % [
-			_frame, car.speed, path.last_dist, head_err, tilt, idx])
 
 	if _frame > 2700:
 		print("=== AI 驾驶稳定性汇总 ===")

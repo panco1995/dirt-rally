@@ -284,7 +284,7 @@ func _build_cars() -> void:
 
 	player = CarFactory.build_car(lib, colors[0], "PlayerCar") as RallyCar
 	player.is_player = true
-	player.grip = 4.2
+	player.grip = 1.0
 	var start_idx := path.sample_count - 8
 	var sp := path.points[start_idx]
 	var stan := path.tangent_at(start_idx)
@@ -297,8 +297,8 @@ func _build_cars() -> void:
 		var demo := AIDriver.new()
 		demo.setup(player, path)
 		# 演示用车比 AI 保守一些，避免高速过弯翻车（真实玩家可用 R 键复位）
-		demo.max_speed = 19.0
-		demo.min_speed = 9.0
+		demo.max_speed = 22.0
+		demo.min_speed = 10.0
 		add_child(demo)
 		_demo_driver = demo
 
@@ -308,13 +308,13 @@ func _build_cars() -> void:
 		var atan := path.tangent_at(idx)
 		var car := CarFactory.build_car(lib, colors[1 + i], "AICar%d" % i) as RallyCar
 		car.is_player = false
-		car.grip = 4.0
+		car.grip = 1.0
 		car.place_on_ground(Vector3(ap.x, 0, ap.z), _ground_y(ap.x, ap.z), atan2(-atan.x, -atan.z))
 		add_child(car)
 		var drv := AIDriver.new()
 		drv.setup(car, path)
-		drv.max_speed = 22.0 + float(i) * 1.0
-		drv.min_speed = 9.0
+		drv.max_speed = 24.0 + float(i) * 1.0
+		drv.min_speed = 10.0
 		add_child(drv)
 		ai_cars.append(car)
 		ai_drivers.append(drv)

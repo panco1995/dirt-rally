@@ -7,6 +7,8 @@ var car: RallyCar
 var _yaw0 := 0.0
 var _fwd0 := Vector3.ZERO
 var _pos0 := Vector3.ZERO
+var _last_pos := Vector3.ZERO
+var _brake_path := 0.0      ## 刹车阶段的实际行驶路程（逐帧累加）
 
 
 func _initialize() -> void:
@@ -51,11 +53,23 @@ func _process(_delta: float) -> bool:
 			car.steer = 0.0
 			car.throttle = 0.0
 			car.brake_input = 1.0
+			# 独立的直线刹车测试：重置到直线状态并给定 20 m/s 初速，指标才可复现
+			car.reset_to(Vector3(0, -RallyCar.REST_SAG, 0), 0.0)
+			car.linear_velocity = Vector3(0.0, 0.0, -20.0)
 			_pos0 = car.global_position
-			print("== 第260帧：全力刹车 ==")
+			_last_pos = car.global_position
+			_brake_path = 0.0
+			print("== 第260帧：直线刹车测试（初速 20 m/s）==  入弯后车速=%.2f m/s" % car.speed)
 		420:
 			var d := car.global_position.distance_to(_pos0)
-			print("== 刹车 160 帧后 ==  速度=%.2f  滑行距离=%.2f m" % [car.speed, d])
+			print("== 刹车 160 帧后 ==  速度=%.2f  刹车路程=%.2f m（直线位移 %.2f m）" % [
+				car.speed, _brake_path, d])
 			quit()
 			return true
+		_:
+			pass
+	# 刹车阶段累计真实行驶路程
+	if _frame > 260:
+		_brake_path += car.global_position.distance_to(_last_pos)
+		_last_pos = car.global_position
 	return false

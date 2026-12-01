@@ -103,7 +103,7 @@ scripts/
 tools/                 回归测试与诊断脚本
 ```
 
-**代码量**：16 个脚本 + 1 个 shader，共 **2643 行**（不含 tools/）。
+**代码量**：16 个脚本 + 1 个 shader，共 **2678 行**（不含 tools/，tools 另有 896 行）。
 
 ---
 
@@ -146,6 +146,75 @@ return lerpf(base, flat, t)   // t=0 在路边却取 base，t=1 在远处却取 
 
 ---
 
+## 驾驶手感调校（阶段五 · 第一项）
+
+这一项不是"调参数调出手感"，而是**先测量、再改**：过程中挖出三个引擎层面的隐性陷阱，
+每一个都足以让手感看起来"怎么调都不对"。
+
+### 陷阱一：Jolt 的 linear_damp 会和项目默认值叠加
+
+`RigidBody3D.linear_damp` 的节点值是**加在项目默认 `physics/3d/default_linear_damp`（0.1）之上**的，不是覆盖。
+实测（900 步后量终速反推有效阻尼 c，v∞ = 1/c）：
+
+| 节点 linear_damp | 实测终速 | 反推有效阻尼 |
+|---|---|---|
+| 0.000 | 7.760 m/s | **0.100**（= 项目默认，节点值被无视） |
+| 0.050 | 5.961 m/s | **0.150** |
+| 0.200 | 3.296 m/s | **0.300** |
+| 0.500 | 1.667 m/s | **0.600** |
+| 2.000 | 0.476 m/s | **2.100** |
+
+赛车原本在 `CarFactory` 里写了 `car.linear_damp = 0.0`，看上去"阻尼已经关了"，实际生效的是 **0.1/s**。
+后果：赛车一直背着一份没预期的线性阻力——实测滑行阻力 `F/(v·m)` 恒等于 **0.100**，
+极速被压在 **91 km/h**，而游戏里 AI 的目标速度是 97 km/h，**永远够不到**。
+
+修复：`project.godot` 把 `physics/3d/default_linear_damp` / `default_angular_damp` 清零，让节点值直接生效；
+赛车显式设 `rolling_damp = 0.004`（约等于泥地滚动阻力 0.014·mg）。
+修复后复测同一组刚体，节点值与有效阻尼**一一对应**（0.05→0.05、0.2→0.2、0.5→0.5、2.0→2.0，
+节点 0.0 → 15 s 后 v=14.95 m/s 即完全无阻尼），规则确认。
+
+### 陷阱二：车身级和轮子级的 engine_force / brake 会叠加
+
+`VehicleBody3D.engine_force` 会作用到所有 `use_as_traction` 的轮子；如果再给每个 `VehicleWheel3D` 单独赋值，
+力被算两遍（实测约 5 倍），刹车时车会被直接顶飞。现在只设轮子级，车身级显式置 0。
+
+### 陷阱三：转向角必须按 1/v² 衰减
+
+稳态转弯里 δ = L·a_lat/v²：速度翻倍时转角要缩到 1/4 才能维持同样的横向加速度。
+早期用线性衰减（1-0.55·sf），16 m/s 轻打方向仍要求 2.8 g，远超轮胎抓地极限，实测必然甩尾
+（侧滑角 35°、速度从 16 掉到 9.9）。改成 1/v² 衰减 + `max_steer_angle` 0.60→0.42 后，
+侧滑角降到 0.3~3.8°，横向 g 稳定在 0.60，不再掉速。
+
+### 最终手感基线（平整场地，`--fixed-fps 60` 实测）
+
+| 指标 | 数值 |
+|---|---|
+| 极速 | **33.2 m/s（120 km/h）** |
+| 0→100 km/h | **6.82 s** |
+| 最大横向加速度 | **1.02 g**（满舵） |
+| 制动减速度 | **11.9 m/s²（1.21 g）**，20 m/s 刹停 16.7 m |
+| 手刹甩尾侧滑角 | **32.2°**（22 m/s）/ 29.2°（16 m/s） |
+| 常规过弯侧滑角 | 0.3° ~ 3.8°（越快越干净） |
+
+**手刹** = 后轮抱死（`handbrake_brake`）+ 偏航力矩辅助（`handbrake_yaw`）。
+偏航力矩扫描（22 m/s 满舵）：
+
+| handbrake_yaw | 侧滑角 | 车速 | 横摆率 | 横向 g |
+|---|---|---|---|---|
+| 1200 | 16.8° | 19.3 | 0.887 rad/s | 1.75 |
+| **1800（采用）** | **32.2°** | **18.1** | **1.206 rad/s** | **2.22** |
+| 2400 | 49.4° | 16.8 | 1.540 rad/s | 2.64 |
+| 3000 | 68.4° | 15.7 | 1.882 rad/s | 3.01 |
+
+> **Jolt 的轮子刹车是非线性且会饱和的**：每轮制动力 0 → 10 → 25 → 50 → 100 N 对应减速度
+> 0.9 → 3.4 → 7.1 → 12.7 → 15.9 m/s²，100 N 以上基本饱和。
+> 所以 `max_brake_force` 定在 **45 N/轮**（约 1.2 g），而不是直觉上的几百上千牛。
+
+> **所有物理测试必须加 `--fixed-fps 60`**：无头模式下 `_process` 频率远高于物理步进频率，
+> 不锁帧就没有"160 帧 = 2.67 秒"这回事，此前所有基线数字都是这么失真的。
+
+---
+
 ## 开发进度
 
 ### 阶段总览
@@ -156,7 +225,7 @@ return lerpf(base, flat, t)   // t=0 在路边却取 base，t=1 在远处却取 
 | **二** | 起跑陷地（悬架压死）、`engine_force` 与转向轴方向、Godot 4.7 音频 API 变更、粒子贴图 alpha | ✅ 完成 |
 | **三** | 渲染瑕疵：岩石尖刺、山脊刀锋、地形硬边高光、旗面发丝线、HUD 倒计时居中 | ✅ 完成 |
 | **四** | **赛道可读性**（本轮）：挖出「地形从未渲染」+「压平插值反向」两个根因，四层色带、路肩标柱、AI 自动救援 | ✅ 完成 |
-| **五** | 驾驶手感精调、圈速平衡、音效层次、更多车辆/赛道变体 | ⬜ 待做 |
+| **五** | 驾驶手感精调、圈速平衡、音效层次、更多车辆/赛道变体 | 🔄 进行中（第一项「驾驶手感」已完成） |
 
 ### 已修复问题清单
 
@@ -176,11 +245,16 @@ return lerpf(base, flat, t)   // t=0 在路边却取 base，t=1 在远处却取 
 | 12 | **赛道和两边没区别** | **地形三角形绕序反了，整片地形被背面剔除** | **修正索引绕序** | **地形正常渲染** |
 | 13 | **车卡在赛道边缘摔死** | **压平插值方向反了，赛道边缘是 1.4 m 悬崖** | **改为 `lerpf(flat, base, t)`** | **AI 45 s 零救援** |
 | 14 | AI 翻车后比赛永远结束不了 | `is_flipped()` 从未被调用 | 加自动救援 | 45 s 跑完 1 圈，救援 0 次 |
+| 15 | **极速只有 91 km/h，AI 的 97 km/h 目标永远够不到** | **Jolt 的 `linear_damp` 节点值叠加在项目默认 0.1 之上，`= 0.0` 无效** | **`project.godot` 默认阻尼清零 + 赛车显式 `rolling_damp=0.004`** | **极速 120 km/h，0→100 用时 6.82 s** |
+| 16 | **高速轻打方向必甩尾、掉速** | **转向角按线性衰减，16 m/s 就要求 2.8 g** | **改 1/v² 衰减，转向上限 0.60→0.42** | **侧滑角 35°→0.3~3.8°，横向 g 稳定 0.60** |
+| 17 | 刹车时车被顶飞 | `engine_force`/`brake` 车身级与轮子级同时赋值，力算两遍 | 只设轮子级，车身级显式置 0 | 制动力线性可控，刹车不再弹起 |
+| 18 | 转向轴两处符号打架 | `steering = _steer_cur` 覆盖了 `-_steer_cur` | 统一为 `steer > 0 = 右转` | `steer=+1` 实测右转 |
+| 19 | 手刹没有甩尾效果 | 只有抱死，没有横向支撑丧失 | 后轮抱死 + 偏航力矩辅助（yaw=1800） | 侧滑角 32.2°，可控漂移 |
 
 ### 待办
 
-- [ ] **驾驶手感**：转向响应曲线、后轮抓地漂移、手刹甩尾的调校
-- [ ] **圈速平衡**：当前单圈约 50 s，3 圈偏短
+- [x] **驾驶手感**：转向响应曲线（1/v² 衰减）、轮胎摩擦系数、手刹甩尾 —— 已完成，见上节
+- [ ] **圈速平衡**：车提速后 AI 单圈约 40 s（3 圈 ≈ 2 分钟），仍偏短
 - [ ] **音效层次**：轮胎摩擦声、碎石撞击、撞车反馈（目前只有引擎音）
 - [ ] **关卡多样性**：多套地形种子 / 赛道布局，随机选取
 - [ ] **车辆选择**：不同底盘参数（轻量越野 / 重型卡车）
@@ -221,23 +295,29 @@ return lerpf(base, flat, t)   // t=0 在路边却取 base，t=1 在远处却取 
 
 全部为无头脚本，`tools/` 目录下：
 
+> ⚠️ **所有物理相关测试都必须加 `--fixed-fps 60`**，否则无头模式下 `_process` 频率与物理步进频率不一致，
+> 帧数换算出来的秒数全是错的。
+
 ```bash
 GODOT=/Applications/Godot.app/Contents/MacOS/Godot
 
+# 操控手感基准：极速 / 加速 / 稳态转弯 / 抓地上限 / 手刹甩尾 / 刹车
+$GODOT --headless --fixed-fps 60 --path . -s res://tools/test_handling.gd
+
 # 车辆物理：速度 / 转向方向 / 刹车距离
-$GODOT --headless --path . -s res://tools/test_vehicle.gd
+$GODOT --headless --fixed-fps 60 --path . -s res://tools/test_vehicle.gd
 
 # 起跑贴合：胎底陷入量、车身离地间隙
-$GODOT --headless --path . -s res://tools/test_spawn.gd
+$GODOT --headless --fixed-fps 60 --path . -s res://tools/test_spawn.gd
 
 # 全程贴合：在真实地形上跑一段，测量轮胎陷入与车身间隙
-$GODOT --headless --path . -s res://tools/test_terrain_fit.gd
+$GODOT --headless --fixed-fps 60 --path . -s res://tools/test_terrain_fit.gd
 
 # 比赛流程：3 圈后能否正常完赛
-$GODOT --headless --path . -s res://tools/test_race.gd
+$GODOT --headless --fixed-fps 60 --path . -s res://tools/test_race.gd
 
 # 轮胎视觉：四个轮子的胎底是否贴合地面
-$GODOT --headless --path . -s res://tools/test_wheel.gd
+$GODOT --headless --fixed-fps 60 --path . -s res://tools/test_wheel.gd
 
 # AI 驾驶稳定性：45 s 跑完一圈，统计卡死与自动救援次数
 $GODOT --headless --fixed-fps 60 --path . -s res://tools/test_ai_drive.gd
@@ -255,11 +335,12 @@ $GODOT --headless --path . -s res://tools/test_uv2.gd
 ### 当前基线
 
 ```
-车辆物理    52 km/h   steer=+1 向右转   刹车滑行 7.04 m
-起跑贴合    胎底陷入 -0.0000   车身底离地 +0.2811   静止速度 0.1（不下落）
-全程贴合    轮胎最大陷入 +0.0486 m   车身最小间隙 +0.0000 m
+车辆物理    135 帧 44 km/h   steer=+1 向右转 ✓   直线刹车 20→1.48 m/s，刹车路程 16.70 m
+起跑贴合    胎底陷入 -0.0000   车身底离地 +0.2750   静止速度 0.1（不下落）
+全程贴合    轮胎最大陷入 +0.0449 m   车身最小间隙 +0.0000 m
 比赛流程    3 圈后 state=FINISHED
-AI 驾驶     45 s 跑完 1 圈   最低速 9.98 m/s   自动救援 0 次
+AI 驾驶     40 s 跑完 1 圈   最低速 5.44 m/s   自动救援 0 次
+操控手感    极速 120 km/h   0→100 6.82 s   最大横向 1.02 g   刹车 1.21 g   手刹甩尾 32.2°
 赛道横截面  泥土 0~4.5 | 橙线 4.5~5.5 | 路肩 5.5~8.0 | 沙地 8.0~   非单调 0 次
 无头全量    0 error / 0 脚本警告
 ```
@@ -276,6 +357,21 @@ ROAD_FEATHER   := 15.0     # 压平区向外过渡到自然地形的距离
 # scripts/car.gd
 WHEEL_RADIUS := 0.42   WHEEL_REST := 0.20   WHEEL_X := 0.92
 FRONT_Z := -1.35       REAR_Z := 1.35       REST_SAG := 0.09
+STEER_REF_SPEED := 8.0    # 转向角按 1/v² 衰减的参考速度
+
+max_engine_force := 1400.0   # 每轮驱动力（4 轮驱动 → 整车 5600 N）
+max_brake_force  := 45.0     # 每轮制动力（Jolt 下 45 N ≈ 1.2 g，更大会饱和）
+max_steer_angle  := 0.42     # 低速最大转角，行驶中按 (8/v)² 缩放
+grip             := 1.0      # 轮胎摩擦系数（= wheel_friction_slip）
+drag             := 3.5      # 空气阻力系数
+rolling_damp     := 0.004    # 线性阻尼（泥地滚动阻力）
+handbrake_yaw    := 1800.0   # 手刹偏航力矩
+handbrake_brake  := 1.4      # 手刹后轮制动力倍率
+handbrake_grip   := 1.0      # 手刹后轮摩擦参数
+
+# project.godot（必须清零，否则节点上的阻尼值会被叠加）
+physics/3d/default_linear_damp  = 0.0
+physics/3d/default_angular_damp = 0.0
 
 # scripts/main.gd
 WORLD_SIZE := 320.0    TOTAL_LAPS := 3    GATE_COUNT := 10    AI_COUNT := 3
@@ -284,3 +380,6 @@ TrackPath.generate(field, SEED, 420, 95.0)   # 420 采样 / 564.2 m
 ```
 
 > ⚠️ `terrain.gdshader` 里的 `road_half_width` 默认值必须与 `WorldGen.ROAD_HALF_WIDTH` 保持一致，改一处要同时改另一处。
+
+> ⚠️ `project.godot` 里 `physics/3d/default_linear_damp` / `default_angular_damp` 必须保持 `0.0`。
+> Jolt 的阻尼是「项目默认 + 节点值」叠加而非覆盖，默认值不为 0 时节点上写 `0.0` 是无效的。

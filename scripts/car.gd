@@ -14,12 +14,18 @@ const FRONT_Z := -1.35
 const REAR_Z := 1.35
 const WHEEL_ATTACH_Y := WHEEL_RADIUS + WHEEL_REST
 const REST_SAG := 0.09        ## 静态悬架下沉量：车身原点比轮胎接地点低多少
+const STEER_REF_SPEED := 8.0  ## 低于此速度不衰减转向角（低速大角度便于越野掉头）
+@export var handbrake_brake := 1.4  ## handbrake rear brake force (x max_brake_force)
+@export var handbrake_grip := 1.0   ## handbrake rear friction param (smaller = more slide)
+@export var handbrake_yaw := 1800.0 ## handbrake yaw assist torque
 
-@export var max_engine_force := 4200.0
-@export var max_brake_force := 1800.0
-@export var max_steer_angle := 0.60
-@export var grip := 4.2
+@export var max_engine_force := 1400.0   ## 每轮驱动力（4 轮驱动 → 整车 5600 N）
+@export var max_brake_force := 45.0      ## 每轮制动力，Jolt 下 10~50 N 就接近饱和
+@export var max_steer_angle := 0.42
+@export var grip := 1.0                 ## 轮胎摩擦系数（1.0 ≈ 泥地）
 @export var is_player := false
+@export var drag := 3.5                 ## 空气阻力系数，给出自然极速
+@export var rolling_damp := 0.004       ## 线性阻尼，模拟泥地滚动阻力
 
 var throttle := 0.0
 var brake_input := 0.0
@@ -36,6 +42,12 @@ var _last_speed_report := 0.0
 
 
 func _ready() -> void:
+	# Jolt 的 linear_damp 节点值是「叠加」在项目默认 physics/3d/default_linear_damp 之上，
+	# 不是覆盖 —— 节点写 0.0 时实际生效的仍是项目默认的 0.1，
+	# 赛车会一直背着一份没预期的线性阻力（实测 F/(v·m) 恒为 0.100，极速被压在 25 m/s）。
+	# project.godot 已把两个默认阻尼清零，这里给一个非零值就能精确控制。
+	# 0.004 对应泥地滚动阻力：35 m/s 时约 0.004×35×900 ≈ 126 N ≈ 0.014·mg。
+	linear_damp = rolling_damp
 	for c in get_children():
 		if c is VehicleWheel3D:
 			var w := c as VehicleWheel3D
@@ -55,10 +67,16 @@ func _physics_process(delta: float) -> void:
 	speed = linear_velocity.length()
 	var sf := clampf(speed / 42.0, 0.0, 1.0)
 
-	# 高速时收窄转向角，避免一撞就翻
-	var steer_max := max_steer_angle * (1.0 - 0.55 * sf)
+	# 转向角随速度按 1/v² 衰减。
+	# 物理依据：稳态转弯里 δ = L·a_lat/v²，速度翻倍时角度要缩到 1/4 才能维持同样的横向加速度。
+	# 早期用线性衰减（1-0.55·sf），16 m/s 轻打方向仍要求 2.8g，远超轮胎抓地极限，
+	# 实测必然甩尾（侧滑角 35°、速度从 16 掉到 9.9）。
+	var vr := STEER_REF_SPEED / maxf(speed, 1.5)
+	var steer_max := max_steer_angle * clampf(vr * vr, 0.0, 1.0)
 	_steer_cur = lerpf(_steer_cur, clampf(steer, -1.0, 1.0) * steer_max, 1.0 - exp(-9.0 * delta))
 	# 引擎转向角正方向为左；本脚本统一约定 steer > 0 = 右转
+	# 车身级 steering 只是给没有单独设置 steering 的轮子兜底，
+	# 真正生效的是下面轮子上的 -_steer_cur，所以这里保持同号，避免两处打架。
 	steering = -_steer_cur
 
 	# 油门 / 倒车（Godot 的 engine_force 正方向指向车尾，故前进取负）
@@ -70,21 +88,39 @@ func _physics_process(delta: float) -> void:
 
 	var brake_force := brake_input * max_brake_force
 
-	steering = _steer_cur
-	engine_force = force
-	brake = brake_force
+	# 注意：engine_force / brake 只能设一处。
+	# Godot 4 里 VehicleBody3D 的这两个属性会作用到每个轮子，
+	# 如果同时再给 VehicleWheel3D 逐个赋值，力会被算两遍（实测 5 倍），
+	# 刹车时车会被直接顶飞。这里只设轮子级，手刹才能单独改后轮。
+	engine_force = 0.0
+	brake = 0.0
 
 	for w in _wheels:
 		w.engine_force = force if w.use_as_traction else 0.0
 		w.steering = -_steer_cur if w.use_as_steering else 0.0
 		var wb := brake_force
 		if handbrake and not w.use_as_steering:
-			wb = maxf(brake_force, max_brake_force * 1.8)
+			# 手刹：后轮抱死 + 后轮抓地骤降 → 车尾失去侧向支撑而甩出去
+			w.wheel_friction_slip = handbrake_grip
+			wb = maxf(brake_force, max_brake_force * handbrake_brake)
+		else:
+			w.wheel_friction_slip = grip
 		w.brake = wb
+
+	# 手刹甩尾：后轮抱死后侧向支撑消失，给一个与转向同向的偏航力矩，
+	# 让车尾可控地甩出去（实测 wheel_friction_slip 数值越小越滑，后轮调低即可失去侧向支撑）。
+	if handbrake and speed > 5.0:
+		var k := clampf((speed - 5.0) / 9.0, 0.0, 1.0)
+		# steer > 0 = 右转，右转对应绕 +Y 的负向旋转
+		apply_torque(Vector3.UP * (-steer) * handbrake_yaw * k)
 
 	# 速度越高下压力越大，抓地更稳
 	if speed > 8.0:
 		apply_central_force(Vector3.DOWN * speed * speed * 0.9)
+
+	# 空气阻力：没有阻力的话车会无限加速，给一个自然极速
+	if speed > 0.5:
+		apply_central_force(-linear_velocity.normalized() * speed * speed * drag)
 
 	# 空中姿态微调（明显下落时），便于翻车自救
 	if linear_velocity.y < -1.5 and speed > 1.0:
