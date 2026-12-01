@@ -223,8 +223,17 @@ jobs:
     needs: [build, gate-full]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      # 必须 checkout：gh CLI 依赖 git 仓库上下文（--generate-notes 要跑 git log），
+      # 没有 .git 会报 "failed to run git: fatal: not a git repository"
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 下载打包产物
+        uses: actions/download-artifact@v4
         with:
           name: DirtRally-${{ github.sha }}
           path: dist
@@ -232,11 +241,19 @@ jobs:
       - name: 创建 Release
         env:
           GH_TOKEN: ${{ github.token }}
+          # 双保险：即使 git remote 异常，gh 也能知道要往哪个仓库发
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           mkdir -p dist_flat
           find dist -type f \( -name "*.zip" -o -name "*.tar.gz" \) -exec cp {} dist_flat/ \;
           ls -lh dist_flat
-          gh release create "$GITHUB_REF_NAME" dist_flat/* \
-            --title "越野狂飙 Dirt Rally $GITHUB_REF_NAME" \
-            --generate-notes
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            # 重跑同一条 tag 时 Release 已存在，改成覆盖上传产物而不是报错
+            echo "Release $GITHUB_REF_NAME 已存在，改为覆盖上传产物"
+            gh release upload "$GITHUB_REF_NAME" dist_flat/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist_flat/* \
+              --title "越野狂飙 Dirt Rally $GITHUB_REF_NAME" \
+              --generate-notes
+          fi
