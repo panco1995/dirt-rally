@@ -228,9 +228,16 @@ func _build_props() -> void:
 	add_child(walls)
 
 
-## 取某点处的地形高度
+## 取某点处的地形高度（网格插值，仅供一般查询）
 func _ground_y(x: float, z: float) -> float:
 	return WorldGen.sample_height(world["heights"], world["res"], WORLD_SIZE, x, z)
+
+
+## 取某点处的「真实碰撞面」高度（放车用）。
+## 网格插值比三角化后的碰撞面低两三百毫米，车按那个高度放会出生即陷地。
+func _place_y(x: float, z: float) -> float:
+	var space := get_world_3d().direct_space_state
+	return WorldGen.place_height(space, world["heights"], world["res"], WORLD_SIZE, x, z)
 
 
 func _build_gates() -> void:
@@ -289,7 +296,8 @@ func _build_cars() -> void:
 	var start_idx := path.sample_count - 8
 	var sp := path.points[start_idx]
 	var stan := path.tangent_at(start_idx)
-	player.place_on_ground(Vector3(sp.x, 0, sp.z), _ground_y(sp.x, sp.z), atan2(-stan.x, -stan.z))
+	player.place_on_ground(Vector3(sp.x, 0, sp.z), _place_y(sp.x, sp.z), atan2(-stan.x, -stan.z),
+		path.surface_normal(start_idx))
 	_last_checkpoint = sp
 	_last_yaw = atan2(-stan.x, -stan.z)
 	add_child(player)
@@ -298,8 +306,8 @@ func _build_cars() -> void:
 		var demo := AIDriver.new()
 		demo.setup(player, path)
 		# 演示用车比 AI 保守一些，避免高速过弯翻车（真实玩家可用 R 键复位）
-		demo.max_speed = 22.0
-		demo.min_speed = 10.0
+		demo.max_speed = 24.0
+		demo.safety_factor = 0.80
 		add_child(demo)
 		_demo_driver = demo
 
@@ -310,12 +318,13 @@ func _build_cars() -> void:
 		var car := CarFactory.build_car(lib, colors[1 + i], "AICar%d" % i) as RallyCar
 		car.is_player = false
 		car.grip = 1.0
-		car.place_on_ground(Vector3(ap.x, 0, ap.z), _ground_y(ap.x, ap.z), atan2(-atan.x, -atan.z))
+		car.place_on_ground(Vector3(ap.x, 0, ap.z), _place_y(ap.x, ap.z), atan2(-atan.x, -atan.z),
+			path.surface_normal(idx))
 		add_child(car)
 		var drv := AIDriver.new()
 		drv.setup(car, path)
-		drv.max_speed = 24.0 + float(i) * 1.0
-		drv.min_speed = 10.0
+		drv.max_speed = 26.0 + float(i) * 1.0
+		drv.safety_factor = 0.85
 		add_child(drv)
 		ai_cars.append(car)
 		ai_drivers.append(drv)
@@ -517,7 +526,8 @@ func _handle_input() -> void:
 
 
 func _reset_to_checkpoint() -> void:
-	player.place_on_ground(Vector3(_last_checkpoint.x, 0, _last_checkpoint.z), _ground_y(_last_checkpoint.x, _last_checkpoint.z), _last_yaw)
+	player.place_on_ground(Vector3(_last_checkpoint.x, 0, _last_checkpoint.z), _place_y(_last_checkpoint.x, _last_checkpoint.z), _last_yaw,
+		path.surface_normal(_player_idx))
 	if hud:
 		hud.push_message("已复位到检查点", 1.2, Color(0.9, 0.95, 1.0))
 
@@ -593,25 +603,27 @@ func _restart() -> void:
 	race.checkpoints_hit = 0
 	race._countdown = 3.999
 	race._lap_running = false
+	var start_idx := path.sample_count - 8
 	for d in ai_drivers:
 		d.active = false
 		d.laps_done = 0
-		d.target_index = 0
+		d.target_index = start_idx
 	if _demo_driver:
 		_demo_driver.active = false
 		_demo_driver.laps_done = 0
-		_demo_driver.target_index = 0
+		_demo_driver.target_index = start_idx
 	_player_idx = 0
-	var start_idx := path.sample_count - 8
 	var sp := path.points[start_idx]
 	var stan := path.tangent_at(start_idx)
-	player.place_on_ground(Vector3(sp.x, 0, sp.z), _ground_y(sp.x, sp.z), atan2(-stan.x, -stan.z))
+	player.place_on_ground(Vector3(sp.x, 0, sp.z), _place_y(sp.x, sp.z), atan2(-stan.x, -stan.z),
+		path.surface_normal(start_idx))
 	_last_checkpoint = sp
 	_last_yaw = atan2(-stan.x, -stan.z)
 	for i in ai_cars.size():
 		var idx := (start_idx + 4 + i * 5) % path.sample_count
 		var ap := path.points[idx]
 		var atan := path.tangent_at(idx)
-		ai_cars[i].place_on_ground(Vector3(ap.x, 0, ap.z), _ground_y(ap.x, ap.z), atan2(-atan.x, -atan.z))
+		ai_cars[i].place_on_ground(Vector3(ap.x, 0, ap.z), _place_y(ap.x, ap.z), atan2(-atan.x, -atan.z),
+			path.surface_normal(idx))
 		ai_drivers[i].target_index = idx
 	race.start_countdown()

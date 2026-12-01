@@ -31,6 +31,32 @@ static func height_at(field: TerrainField, path: TrackPath, x: float, z: float) 
 	return _height_at(field, path, x, z)
 
 
+## 用射线取「真实碰撞面」的高度。
+##
+## 为什么不能直接用 sample_height()：那张高度网格只是角点采样，
+## Jolt 的高度场碰撞面是逐格三角化的，网格双线性插值在斜坡和台阶处
+## 会比真实面低几厘米到二十几厘米。车按那个高度放下去就是「出生即陷进地里」，
+## 悬架压死、车身侧倾、底盘角插进路面 —— 满油门甚至 6000 N 直接推力都推不动。
+static func ground_y_ray(space: PhysicsDirectSpaceState3D, x: float, z: float) -> float:
+	if space == null:
+		return NAN
+	var q := PhysicsRayQueryParameters3D.create(
+		Vector3(x, 80.0, z), Vector3(x, -80.0, z))
+	var hit := space.intersect_ray(q)
+	if hit.is_empty():
+		return NAN
+	return float(hit["position"].y)
+
+
+## 放置车辆用的地面高度：优先用射线取真实碰撞面，射线不可用时退回网格插值
+static func place_height(space: PhysicsDirectSpaceState3D, heights: PackedFloat32Array,
+		res: int, world_size: float, x: float, z: float) -> float:
+	var y := ground_y_ray(space, x, z)
+	if is_nan(y):
+		y = sample_height(heights, res, world_size, x, z)
+	return y
+
+
 ## 单点高度：自然地形 + 赛道压平
 static func _height_at(field: TerrainField, path: TrackPath, x: float, z: float) -> float:
 	var base := field.base_height(x, z)
@@ -38,7 +64,10 @@ static func _height_at(field: TerrainField, path: TrackPath, x: float, z: float)
 	var d := path.last_dist
 	if d > ROAD_FEATHER:
 		return base
-	var flat := path.last_point.y
+	# 路面高度用「折线精确投影 + 沿线插值」，不是最近采样点的离散高度。
+	# 否则有纵坡的路段上，横向偏移会让最近采样点跳索引，路面出现台阶，
+	# 底盘前下角会插进路面把车钉死（详见 TrackPath.flat_height 的注释）。
+	var flat := path.flat_height()
 	if d <= ROAD_HALF_WIDTH:
 		return flat
 	var t := (d - ROAD_HALF_WIDTH) / (ROAD_FEATHER - ROAD_HALF_WIDTH)

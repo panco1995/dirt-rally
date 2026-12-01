@@ -31,13 +31,13 @@ func _initialize() -> void:
 	var start_idx := path.sample_count - 8
 	var sp := path.points[start_idx]
 	var stan := path.tangent_at(start_idx)
-	var gy := WorldGen.sample_height(heights, res, ws, sp.x, sp.z)
+	var gy := WorldGen.place_height(root.get_world_3d().direct_space_state, heights, res, ws, sp.x, sp.z)
 	start_pos = Vector3(sp.x, gy - RallyCar.REST_SAG, sp.z)
 	car = CarFactory.build_car(lib, Color(0.9, 0.2, 0.1), "T")
-	car.place_on_ground(Vector3(sp.x, 0, sp.z), gy, atan2(-stan.x, -stan.z))
+	car.place_on_ground(Vector3(sp.x, 0, sp.z), gy, atan2(-stan.x, -stan.z), path.surface_normal(start_idx))
 	root.add_child(car)
 
-	var ground := WorldGen.sample_height(heights, res, ws, sp.x, sp.z)
+	var ground := WorldGen.place_height(root.get_world_3d().direct_space_state, heights, res, ws, sp.x, sp.z)
 	print("=== 起跑点高度关系 ===")
 	print("路径点 Y            = %.4f" % sp.y)
 	print("真实地形 Y(碰撞面)   = %.4f   差值=%+.4f" % [ground, sp.y - ground])

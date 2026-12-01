@@ -6,6 +6,8 @@ extends RefCounted
 var points: PackedVector3Array = PackedVector3Array()   ## 等距采样点（闭合）
 var sample_count: int = 0
 var total_length: float = 0.0
+var radius_profile := PackedFloat32Array()   ## 每个采样点的局部弯道半径 (m)
+var grade_profile := PackedFloat32Array()    ## 每个采样点的纵向坡度 (dy/ds)
 
 ## 最近点查询结果（避免每次返回 Dictionary 造成大量分配）
 var last_dist: float = 1e9
@@ -14,6 +16,8 @@ var last_index: int = -1
 
 var _cell: float = 16.0
 var _grid: Dictionary = {}
+var _qx := 0.0      ## 最近点查询的 x（供 flat_height() 做精确投影）
+var _qz := 0.0      ## 最近点查询的 z
 var _rng := RandomNumberGenerator.new()
 
 
@@ -27,7 +31,7 @@ static func _catmull(p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, t: floa
 
 
 ## 生成赛道。radius 为环形基准半径。
-static func generate(field: TerrainField, p_seed: int, samples: int = 420, radius: float = 95.0) -> TrackPath:
+static func generate(field: TerrainField, p_seed: int, samples: int = 420, radius: float = 95.0, max_grade: float = DEFAULT_MAX_GRADE) -> TrackPath:
 	var tp := TrackPath.new()
 	tp._rng.seed = p_seed
 	var rng := tp._rng
@@ -80,23 +84,204 @@ static func generate(field: TerrainField, p_seed: int, samples: int = 420, radiu
 		var f := 0.0 if seg <= 0.0001 else (target - cum[j]) / seg
 		out.append(dense[j].lerp(dense[(j + 1) % dense.size()], f))
 
-	# 5) 取地形高度并沿赛道做环形平滑，保证路面平顺
+	# 5) 取地形高度并整形纵向剖面
+	#    直接继承地形起伏的话，实测最大坡度会到 16.9%~29.7%（基准半径 95 m 的 10 张图），
+	#    28% 的坡相当于 15.6 度仰角，是悬崖不是赛道，玩家会直接飞出赛道。
+	#    这里把坡度硬限制在上限内。
+	var ys := PackedFloat32Array()
+	ys.resize(out.size())
 	for i in out.size():
-		out[i].y = field.base_height(out[i].x, out[i].z)
-	for _pass in 3:
-		var ys: Array[float] = []
-		for i in out.size():
-			var s := 0.0
-			for k in range(-5, 6):
-				s += out[(i + k + out.size()) % out.size()].y
-			ys.append(s / 11.0)
-		for i in out.size():
-			out[i].y = ys[i]
+		ys[i] = field.base_height(out[i].x, out[i].z)
+	var ds := length / float(samples)
+	ys = _shape_profile(ys, ds, max_grade)
+	for i in out.size():
+		out[i].y = ys[i]
 
 	tp.points = PackedVector3Array(out)
 	tp.sample_count = out.size()
 	tp._rebuild_grid()
+	tp.build_profiles()
 	return tp
+
+
+## 纵向剖面整形：把坡度限制在 max_grade 以内，同时保住起伏性格。
+##
+## 思路照搬道路设计的竖曲线：
+##   1) 去均值 + 环形盒式模糊：高频起伏是坡度超标的主因，先压掉
+##   2) 迭代削坡（POCS）：只对超出坡度上限的相邻两点做对冲修正，其余起伏原样保留
+##   3) 末尾整体缩放：削坡是「就地削」，环形赛道要求「上坡总高 = 下坡总高」，
+##      小半径赛道（环短、跨越的地形起伏大）几何上就做不到 12%，
+##      只能整体压低起伏幅度 —— 缩放会同比缩小坡度。
+##
+## 为什么第 3 步只做一次、且放在最后：
+##   实测（10 个随机种子）先削坡再缩放，比「削坡→缩放→再平滑→再削坡→再缩放」
+##   的平均挖填量小 15%~30%（0.39~1.06 m vs 0.41~1.44 m），
+##   最大偏离也小（3.89 m vs 4.51 m）—— 路面更贴合自然地形，路基更自然。
+static func _shape_profile(src: PackedFloat32Array, ds: float, max_grade: float) -> PackedFloat32Array:
+	var n := src.size()
+	var y := src.duplicate()
+	# 去均值，避免整形时整体漂移
+	var mean := 0.0
+	for v in y:
+		mean += v
+	mean /= float(maxi(n, 1))
+	for i in n:
+		y[i] -= mean
+	y = _smooth_circular(y, 7, 3)
+	# 削坡只改变局部坡度、不改变起伏总幅度：这是让路面尽量贴合地形的关键
+	y = _limit_grade(y, ds, max_grade, 3000)
+	# 削坡收敛后仍有零点几个百分点的残差，用一次整体缩放精确压到上限
+	y = _scale_to_grade(y, ds, max_grade)
+	for i in n:
+		y[i] += mean
+	return y
+
+
+## 整体缩放剖面，使最大坡度不超过上限
+static func _scale_to_grade(src: PackedFloat32Array, ds: float, max_grade: float) -> PackedFloat32Array:
+	var n := src.size()
+	var max_g := 0.0
+	for i in n:
+		var j := (i + 1) % n
+		max_g = maxf(max_g, absf(src[j] - src[i]) / maxf(ds, 0.0001))
+	if max_g <= max_grade or max_g < 0.0001:
+		return src
+	var k := max_grade / max_g
+	var out := src.duplicate()
+	for i in n:
+		out[i] *= k
+	return out
+
+
+## 环形盒式模糊（radius = 窗口半径，passes = 迭代次数）
+static func _smooth_circular(src: PackedFloat32Array, radius: int, passes: int) -> PackedFloat32Array:
+	var n := src.size()
+	var y := src.duplicate()
+	var width := radius * 2 + 1
+	for _p in passes:
+		var tmp := PackedFloat32Array()
+		tmp.resize(n)
+		for i in n:
+			var s := 0.0
+			for k in range(-radius, radius + 1):
+				s += y[(i + k + n * 2) % n]
+			tmp[i] = s / float(width)
+		y = tmp
+	return y
+
+
+## 迭代削坡：超出坡度上限的相邻两点各让一半，把超出的高度摊给邻居。
+## 逐点对冲 + 反复迭代会收敛到「处处不超坡度」的剖面，且整体高度基本不变。
+static func _limit_grade(src: PackedFloat32Array, ds: float, max_grade: float, iterations: int) -> PackedFloat32Array:
+	var n := src.size()
+	var y := src.duplicate()
+	var max_dy := max_grade * ds
+	for _it in iterations:
+		var worst := 0.0
+		for i in n:
+			var j := (i + 1) % n
+			var dy := y[j] - y[i]
+			var over := absf(dy) - max_dy
+			if over > 0.0:
+				var fix := over * 0.5
+				if dy > 0.0:
+					y[i] += fix
+					y[j] -= fix
+				else:
+					y[i] -= fix
+					y[j] += fix
+				worst = maxf(worst, over)
+		if worst < 0.0002:
+			break
+	return y
+
+
+## 计算局部弯道半径与纵向坡度剖面（AI 物理限速用）。
+##
+## 半径用「切线转角法」：圆弧上切线转过的角 = 弧长 / 半径，对圆弧是精确的，
+## 所以 R = 基准弧长 / Δθ。对直道 Δθ→0，R→∞，正好表示"没有弯"。
+const DEFAULT_MAX_GRADE := 0.10  ## 赛道最大纵坡（10%）。门禁上限是 12%，留一点余量。
+const PROFILE_LOOK_M := 18.0    ## 半径估计的基线弧长（m）
+const PROFILE_SMOOTH := 5       ## 半径剖面平滑窗口半径（采样点）
+
+
+## 建立半径与坡度剖面
+func build_profiles() -> void:
+	var n := points.size()
+	if n < 8:
+		return
+	var ds := total_length / float(n)
+	var k := clampi(int(round(PROFILE_LOOK_M / ds)), 2, n / 3)
+	radius_profile.resize(n)
+	grade_profile.resize(n)
+	for i in n:
+		var t1 := tangent_at(i)
+		var t2 := tangent_at((i + k) % n)
+		# Δθ 夹到 π：弧长超过半圆时切线转角会绕回，估算失效
+		var dth := minf(t1.angle_to(t2), PI)
+		radius_profile[i] = PROFILE_LOOK_M / maxf(dth, 0.0005)
+		var a := points[i]
+		var b := points[(i + 1) % n]
+		grade_profile[i] = (b.y - a.y) / ds
+	# 窗口内取最小半径：偏保守，保证 AI 不会进弯才发现弯更急
+	var smooth := PackedFloat32Array()
+	smooth.resize(n)
+	for i in n:
+		var r := 1e9
+		for j in range(-PROFILE_SMOOTH, PROFILE_SMOOTH + 1):
+			r = minf(r, radius_profile[(i + j + n) % n])
+		smooth[i] = r
+	radius_profile = smooth
+
+
+## 赛道路面在采样点 index 处的法线（出生/复位时让车身对齐路面坡度用）
+## 路面横向是平的（赛道压平只改高度不改横向），纵向坡度直接取剖面值。
+func surface_normal(index: int) -> Vector3:
+	var n := points.size()
+	if n == 0:
+		return Vector3.UP
+	var i := index % n
+	var t := tangent_at(i)
+	var g := 0.0
+	if not grade_profile.is_empty():
+		g = grade_profile[i]
+	return Vector3(-g * t.x, 1.0, -g * t.z).normalized()
+
+
+## 在最近采样点附近的两段折线上做精确投影，返回插值后的路面高度。
+##
+## 为什么不能直接用 nearest() 给的 last_point.y：
+##   压平路面取的是「最近**采样点**的高度」，而采样点是离散的 —— 有纵坡的路段上，
+##   横向偏移会让最近采样点的索引跳变（±1 就是 1.34 m），高度随之跳 1.34 × 坡度。
+##   10% 坡度下横跨车宽 1.84 m 能出现 0.26 m 的台阶，
+##   底盘前下角会插进路面 → 车被钉死（实测连 6000 N 的直接推力都推不动）。
+##   改成在折线上精确投影并沿线插值，路面横截面就是一个平面，没有台阶。
+##
+## 必须在 nearest() 之后调用（以 last_index 作为搜索起点）。
+func flat_height() -> float:
+	var i := last_index
+	var n := points.size()
+	if i < 0 or n < 3:
+		return 0.0
+	var best_d := 1e9
+	var best_y := points[i].y
+	for seg in [i - 1, i]:
+		var a := points[((seg % n) + n) % n]
+		var b := points[(seg + 1) % n]
+		var ab := b - a
+		ab.y = 0.0
+		var l2 := ab.length_squared()
+		var f := 0.0
+		if l2 > 0.0001:
+			var ap := Vector3(_qx - a.x, 0.0, _qz - a.z)
+			f = clampf(ap.dot(ab) / l2, 0.0, 1.0)
+		var cx := a.x + ab.x * f
+		var cz := a.z + ab.z * f
+		var d := (cx - _qx) * (cx - _qx) + (cz - _qz) * (cz - _qz)
+		if d < best_d:
+			best_d = d
+			best_y = lerpf(a.y, b.y, f)
+	return best_y
 
 
 func _rebuild_grid() -> void:
@@ -118,6 +303,8 @@ func _rebuild_grid() -> void:
 func nearest(x: float, z: float) -> void:
 	last_dist = 1e9
 	last_index = -1
+	_qx = x
+	_qz = z
 	var bi := int(floor(x / _cell))
 	var bj := int(floor(z / _cell))
 	var best := 1e9

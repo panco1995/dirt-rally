@@ -32,6 +32,12 @@ const IMPACT_V_SPEED := 6.0    ## 落地前垂直速度超过此值(m/s)才判�
 @export var drag := 3.5                 ## 空气阻力系数，给出自然极速
 @export var rolling_damp := 0.004       ## 线性阻尼，模拟泥地滚动阻力
 
+# --- 车辆物理能力（全部由 tools/test_handling.gd 实测得到，AI 限速要用）---
+@export var max_lateral_accel := 10.0   ## 最大横向加速度 m/s²（实测 1.02 g，含下压力）
+@export var max_brake_decel := 11.9     ## 最大制动减速度 m/s²
+@export var max_accel := 5.5            ## 最大加速度 m/s²
+@export var top_speed := 33.2           ## 极速 m/s（实测 120 km/h）
+
 var throttle := 0.0
 var brake_input := 0.0
 var steer := 0.0
@@ -213,15 +219,38 @@ func _update_wheel_visuals() -> void:
 
 
 ## 放到指定地面高度上（出生/复位时用，避免悬着落下把行程压死）
-func place_on_ground(xz: Vector3, ground_y: float, yaw: float) -> void:
-	reset_to(Vector3(xz.x, ground_y - REST_SAG, xz.z), yaw)
+##
+## ground_normal 是该点的地面法线，用来把车身的俯仰/侧倾对齐路面坡度。
+## 这一步不能省：车若被**水平**放在斜坡上，下坡侧的后轮会埋进地面，
+## 悬挂射线从地面内部发射 → 轮子接触退化 → 传不出驱动力，
+## 表现是「满油门、车也着地、速度恒为 0」，AI 判定卡死后反复复位（实测 10 个随机种子有 6 个中招）。
+func place_on_ground(xz: Vector3, ground_y: float, yaw: float, ground_normal: Vector3 = Vector3.UP) -> void:
+	var up := Vector3.UP
+	if ground_normal.length_squared() > 0.25:
+		up = ground_normal.normalized()
+	# yaw 对应的车头方向（Godot 车头是 -Z）
+	var fwd := Vector3(-sin(yaw), 0.0, -cos(yaw))
+	fwd = fwd - up * fwd.dot(up)
+	if fwd.length_squared() < 0.0001:
+		fwd = Vector3.FORWARD
+	fwd = fwd.normalized()
+	var z_axis := -fwd
+	var x_axis := up.cross(z_axis)
+	# 沿地面法线方向下沉 REST_SAG，让轮胎刚好落在地面上
+	var pos := Vector3(xz.x, ground_y, xz.z) - up * REST_SAG
+	reset_to_basis(pos, Basis(x_axis, up, z_axis))
 
 
 ## 复位到指定位置与朝向
 func reset_to(pos: Vector3, yaw: float) -> void:
+	reset_to_basis(pos, Basis(Vector3.UP, yaw))
+
+
+## 复位到指定位置与完整姿态
+func reset_to_basis(pos: Vector3, basis: Basis) -> void:
 	linear_velocity = Vector3.ZERO
 	angular_velocity = Vector3.ZERO
-	global_transform = Transform3D(Basis(Vector3.UP, yaw), pos)
+	global_transform = Transform3D(basis, pos)
 	_steer_cur = 0.0
 
 

@@ -28,8 +28,8 @@ func _initialize() -> void:
 	var idx := path.sample_count - 8
 	var p := path.points[idx]
 	var tan := path.tangent_at(idx)
-	var gy := WorldGen.sample_height(world["heights"], world["res"], world["world_size"], p.x, p.z)
-	car.place_on_ground(Vector3(p.x, 0, p.z), gy, atan2(-tan.x, -tan.z))
+	var gy := WorldGen.place_height(root.get_world_3d().direct_space_state, world["heights"], world["res"], world["world_size"], p.x, p.z)
+	car.place_on_ground(Vector3(p.x, 0, p.z), gy, atan2(-tan.x, -tan.z), path.surface_normal(idx))
 	root.add_child(car)
 
 
