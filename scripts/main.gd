@@ -1,0 +1,599 @@
+extends Node3D
+## 越野狂飙 —— 主流程：程序化生成世界 -> 组装车辆 -> 比赛流程。
+
+const WORLD_SIZE := 320.0
+const TOTAL_LAPS := 3
+const GATE_COUNT := 10
+const AI_COUNT := 3
+const SEED := 20260901
+
+var lib: MaterialLib
+var field: TerrainField
+var path: TrackPath
+var world: Dictionary = {}
+var race: RaceManager
+var hud: RaceHUD
+var camera: CameraRig
+var player: RallyCar
+var ai_cars: Array[RallyCar] = []
+var ai_drivers: Array[AIDriver] = []
+var gates: Array[Area3D] = []
+var audio: EngineAudio
+var _last_checkpoint := Vector3.ZERO
+var _last_yaw := 0.0
+var _player_progress := 0.0
+var _player_idx := 0
+var _progress_timer := 0.0
+var _loading_label: Label
+var _loading_layer: CanvasLayer
+var _shot_path := ""
+var _shot_delay := 6.0
+var _demo_autopilot := false
+var _close_cam := false
+var _side_cam := false
+var _top_cam := false
+var _dbg_timer := 0.0
+var _no_shadow := false
+var _no_props := false
+var _no_gates := false
+var _pick := Vector2i(-1, -1)
+var _demo_driver: AIDriver = null
+var _flip_hint_shown := false
+
+
+func _ready() -> void:
+	_parse_cmdline()
+	_setup_loading()
+	await _stage("生成材质与贴图…")
+	lib = MaterialLib.new(SEED)
+	await _stage("生成赛道线路…")
+	field = TerrainField.new(SEED)
+	path = TrackPath.generate(field, SEED, 420, 95.0)
+	_make_race()
+	await _stage("雕刻地形…")
+	world = WorldGen.build_terrain(field, path, lib, WORLD_SIZE)
+	await _stage("铺设路面…")
+	_build_terrain()
+	await _stage("摆放障碍与植被…")
+	_build_props()
+	await _stage("搭建检查点…")
+	_build_gates()
+	await _stage("组装赛车…")
+	_build_cars()
+	await _stage("准备就绪")
+	_build_environment()
+	_build_hud()
+	_start_race()
+	if _loading_layer:
+		_loading_layer.queue_free()
+		_loading_layer = null
+	if _pick.x >= 0:
+		_pick_at(_pick)
+	if _shot_path != "":
+		_capture_shot()
+
+
+## 调试：屏幕坐标拾取，看射线打到了什么
+func _pick_at(px: Vector2i) -> void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		print("[pick] 没有相机")
+		return
+	var from := cam.project_ray_origin(Vector2(float(px.x), float(px.y)))
+	var dir := cam.project_ray_normal(Vector2(float(px.x), float(px.y)))
+	var space := get_world_3d().direct_space_state
+	var q := PhysicsRayQueryParameters3D.create(from, from + dir * 2000.0)
+	var hit := space.intersect_ray(q)
+	if hit.is_empty():
+		print("[pick] (%d,%d) 未命中任何东西" % [px.x, px.y])
+		return
+	var col: Object = hit["collider"]
+	var pos: Vector3 = hit["position"]
+	print("[pick] (%d,%d) 命中 %s (%s)  位置=%s  法线=%s  距离=%.1f" % [
+		px.x, px.y, col.get_class(), col.name, str(pos), str(hit["normal"]), from.distance_to(pos)])
+	if col is MeshInstance3D:
+		var mi := col as MeshInstance3D
+		print("       mesh=%s 材质=%s" % [str(mi.mesh), str(mi.get_surface_override_material(0))])
+	elif col is MultiMeshInstance3D:
+		print("       MultiMeshInstance3D")
+	get_tree().quit()
+
+
+## 调试用：延时截图后退出
+func _capture_shot() -> void:
+	await get_tree().create_timer(_shot_delay).timeout
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var img := get_viewport().get_texture().get_image()
+	var err := img.save_png(_shot_path)
+	print("[shot] saved=%s err=%d" % [_shot_path, err])
+	get_tree().quit()
+
+
+# ---------------------------------------------------------------- 构建流程
+
+## 命令行参数：--shot <输出路径> [延迟秒] [--autodrive]
+func _parse_cmdline() -> void:
+	var args := OS.get_cmdline_args()
+	for i in args.size():
+		if args[i] == "--shot":
+			if i + 1 < args.size():
+				_shot_path = args[i + 1]
+			if i + 2 < args.size() and args[i + 2].is_valid_float():
+				_shot_delay = float(args[i + 2])
+			_demo_autopilot = true
+		elif args[i] == "--autodrive":
+			_demo_autopilot = true
+		elif args[i] == "--close":
+			_close_cam = true
+		elif args[i] == "--pick" and i + 1 < args.size():
+			var parts := args[i + 1].split(",")
+			if parts.size() == 2:
+				_pick = Vector2i(int(parts[0]), int(parts[1]))
+		elif args[i] == "--nogates":
+			_no_gates = true
+		elif args[i] == "--noprops":
+			_no_props = true
+		elif args[i] == "--noshadow":
+			_no_shadow = true
+		elif args[i] == "--side":
+			_close_cam = true
+			_side_cam = true
+		elif args[i] == "--top":
+			_top_cam = true
+	if _shot_path != "":
+		print("[shot] 截图模式: %s (延迟 %.1fs)" % [_shot_path, _shot_delay])
+
+
+func _setup_loading() -> void:
+	_loading_layer = CanvasLayer.new()
+	_loading_layer.layer = 10
+	add_child(_loading_layer)
+	var panel := ColorRect.new()
+	panel.color = Color(0.06, 0.07, 0.09, 1.0)
+	panel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_loading_layer.add_child(panel)
+	_loading_label = Label.new()
+	_loading_label.text = "越野狂飙  加载中…"
+	_loading_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_loading_label.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_loading_label.add_theme_font_size_override("font_size", 26)
+	_loading_label.add_theme_color_override("font_color", Color(1.0, 0.78, 0.22))
+	_loading_layer.add_child(_loading_label)
+
+
+func _stage(text: String) -> void:
+	if _loading_label:
+		_loading_label.text = text
+	await get_tree().process_frame
+
+
+func _build_terrain() -> void:
+	var body := StaticBody3D.new()
+	body.name = "Terrain"
+	body.collision_layer = 1
+	body.collision_mask = 1
+	var col := CollisionShape3D.new()
+	col.shape = world["shape"]
+	body.add_child(col)
+	var mi := MeshInstance3D.new()
+	mi.name = "TerrainMesh"
+	mi.mesh = world["mesh"]
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	body.add_child(mi)
+	add_child(body)
+	# 路面已并入地形网格（泥土面），与碰撞高度场完全同面，无需额外的路面带
+
+
+func _build_props() -> void:
+	if _no_props:
+		return
+	var heights: PackedFloat32Array = world["heights"]
+	var res: int = world["res"]
+
+	var rocks := PropFactory.scatter(WORLD_SIZE, heights, res, path,
+		PropFactory.build_rock_mesh(lib, SEED + 1), 240, SEED + 1, Vector2(0.45, 1.5), 12.0, 30.0, 0.22)
+	rocks.name = "Rocks"
+	add_child(rocks)
+
+	var cacti := PropFactory.scatter(WORLD_SIZE, heights, res, path,
+		PropFactory.build_cactus_mesh(lib), 110, SEED + 2, Vector2(0.7, 1.5), 13.0, 22.0, 0.18)
+	cacti.name = "Cacti"
+	add_child(cacti)
+
+	var trees := PropFactory.scatter(WORLD_SIZE, heights, res, path,
+		PropFactory.build_dead_tree_mesh(lib, SEED + 3), 70, SEED + 3, Vector2(0.7, 1.4), 14.0, 24.0, 0.2)
+	trees.name = "Trees"
+	add_child(trees)
+
+	var bushes := PropFactory.scatter(WORLD_SIZE, heights, res, path,
+		PropFactory.build_bush_mesh(lib, SEED + 4), 160, SEED + 4, Vector2(0.6, 1.6), 11.5, 26.0, 0.3)
+	bushes.name = "Bushes"
+	add_child(bushes)
+
+	# 路肩标柱：贴着橙色边线排，给出赛道的垂直边界参照
+	var posts := PropFactory.edge_posts(path, heights, res, WORLD_SIZE, lib, 4.6, 3)
+	posts.name = "EdgePosts"
+	add_child(posts)
+
+	var flags := PropFactory.line_flags(path, heights, res, WORLD_SIZE, lib, 10)
+	flags.name = "Flags"
+	add_child(flags)
+
+	var walls := PropFactory.tire_walls(path, heights, res, WORLD_SIZE, lib)
+	walls.name = "TireWalls"
+	add_child(walls)
+
+
+## 取某点处的地形高度
+func _ground_y(x: float, z: float) -> float:
+	return WorldGen.sample_height(world["heights"], world["res"], WORLD_SIZE, x, z)
+
+
+func _build_gates() -> void:
+	if _no_gates:
+		return
+	var gate_mesh := _build_gate_mesh()
+	var n := path.sample_count
+	var step := n / GATE_COUNT
+	for i in GATE_COUNT:
+		var idx := (i * step) % n
+		var p := path.points[idx]
+		var tan := path.tangent_at(idx)
+		var right := tan.cross(Vector3.UP).normalized()
+		var basis := Basis(right, Vector3.UP, -tan)
+
+		var gate := Area3D.new()
+		gate.name = "Gate%d" % i
+		gate.collision_layer = 0
+		gate.collision_mask = 1
+		gate.monitoring = true
+		gate.global_transform = Transform3D(basis, p)
+		var shape := BoxShape3D.new()
+		shape.size = Vector3(14.0, 7.0, 3.0)
+		var cs := CollisionShape3D.new()
+		cs.shape = shape
+		cs.position = Vector3(0, 2.6, 0)
+		gate.add_child(cs)
+		var mi := MeshInstance3D.new()
+		mi.mesh = gate_mesh
+		gate.add_child(mi)
+		gate.body_entered.connect(_on_gate_entered.bind(i))
+		add_child(gate)
+		gates.append(gate)
+
+
+func _build_gate_mesh() -> ArrayMesh:
+	var b := MeshBuilder.new()
+	for sx: float in [-6.2, 6.2]:
+		b.add_cylinder(Vector3(sx, 0, 0), Vector3(sx, 5.2, 0), 0.16, lib.metal_mat, 8)
+	b.add_box(Vector3(0, 5.4, 0), Vector3(12.6, 1.3, 0.18), lib.banner_mat)
+	b.add_box(Vector3(0, 4.62, 0), Vector3(12.6, 0.16, 0.24), lib.metal_mat)
+	return b.build()
+
+
+func _build_cars() -> void:
+	var colors := [
+		Color(0.90, 0.22, 0.10),
+		Color(0.15, 0.45, 0.90),
+		Color(0.95, 0.75, 0.10),
+		Color(0.35, 0.75, 0.35),
+	]
+
+	player = CarFactory.build_car(lib, colors[0], "PlayerCar") as RallyCar
+	player.is_player = true
+	player.grip = 4.2
+	var start_idx := path.sample_count - 8
+	var sp := path.points[start_idx]
+	var stan := path.tangent_at(start_idx)
+	player.place_on_ground(Vector3(sp.x, 0, sp.z), _ground_y(sp.x, sp.z), atan2(-stan.x, -stan.z))
+	_last_checkpoint = sp
+	_last_yaw = atan2(-stan.x, -stan.z)
+	add_child(player)
+
+	if _demo_autopilot:
+		var demo := AIDriver.new()
+		demo.setup(player, path)
+		# 演示用车比 AI 保守一些，避免高速过弯翻车（真实玩家可用 R 键复位）
+		demo.max_speed = 19.0
+		demo.min_speed = 9.0
+		add_child(demo)
+		_demo_driver = demo
+
+	for i in AI_COUNT:
+		var idx := (start_idx + 4 + i * 5) % path.sample_count
+		var ap := path.points[idx]
+		var atan := path.tangent_at(idx)
+		var car := CarFactory.build_car(lib, colors[1 + i], "AICar%d" % i) as RallyCar
+		car.is_player = false
+		car.grip = 4.0
+		car.place_on_ground(Vector3(ap.x, 0, ap.z), _ground_y(ap.x, ap.z), atan2(-atan.x, -atan.z))
+		add_child(car)
+		var drv := AIDriver.new()
+		drv.setup(car, path)
+		drv.max_speed = 22.0 + float(i) * 1.0
+		drv.min_speed = 9.0
+		add_child(drv)
+		ai_cars.append(car)
+		ai_drivers.append(drv)
+
+	# 参赛名单
+	race.player = player
+	race.racers.clear()
+	race.racers.append({"node": player, "progress": 0.0})
+	for c in ai_cars:
+		race.racers.append({"node": c, "progress": 0.0})
+
+
+func _build_environment() -> void:
+	var sky_mat := ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color = Color(0.22, 0.40, 0.72)
+	sky_mat.sky_horizon_color = Color(0.88, 0.78, 0.60)
+	sky_mat.sky_curve = 0.15
+	sky_mat.ground_horizon_color = Color(0.84, 0.72, 0.54)
+	sky_mat.ground_bottom_color = Color(0.38, 0.31, 0.24)
+	sky_mat.sun_angle_max = 9.0
+	sky_mat.sun_curve = 0.12
+	var sky := Sky.new()
+	sky.sky_material = sky_mat
+
+	var env := Environment.new()
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_energy = 1.1
+	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.fog_enabled = true
+	env.fog_light_color = Color(0.87, 0.79, 0.64)
+	env.fog_density = 0.0022
+	env.fog_sun_scatter = 0.4
+	env.fog_sky_affect = 0.0
+
+	var we := WorldEnvironment.new()
+	we.name = "WorldEnvironment"
+	we.environment = env
+	add_child(we)
+
+	var sun := DirectionalLight3D.new()
+	sun.name = "Sun"
+	sun.rotation_degrees = Vector3(-46, -128, 0)
+	sun.light_color = Color(1.0, 0.95, 0.86)
+	sun.light_energy = 1.15
+	sun.shadow_enabled = not _no_shadow
+	sun.directional_shadow_max_distance = 150.0
+	add_child(sun)
+
+
+func _build_hud() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 5
+	add_child(layer)
+
+	hud = RaceHUD.new()
+	hud.name = "HUD"
+	hud.race = race
+	hud.player = player
+	hud.minimap = world["minimap"]
+	hud.world_size = WORLD_SIZE
+	hud.ai_cars = ai_cars
+	layer.add_child(hud)
+
+	camera = CameraRig.new()
+	camera.name = "Camera"
+	add_child(camera)
+	camera.setup(player)
+	if _close_cam:
+		camera.distance = 4.4
+		camera.height = 2.0
+	if _side_cam:
+		camera.debug_view = 1
+	if _top_cam:
+		camera.debug_view = 2
+		hud.visible = false
+
+	audio = EngineAudio.new()
+	audio.name = "EngineAudio"
+	add_child(audio)
+
+
+func _make_race() -> void:
+	race = RaceManager.new()
+	race.name = "RaceManager"
+	race.total_laps = TOTAL_LAPS
+	race.gate_count = GATE_COUNT
+	add_child(race)
+
+	race.lap_completed.connect(_on_lap_completed)
+	race.checkpoint_passed.connect(_on_checkpoint)
+	race.race_finished.connect(_on_race_finished)
+	race.countdown_finished.connect(_on_countdown_finished)
+
+	race.racers.append({"node": player, "progress": 0.0})
+	for c in ai_cars:
+		race.racers.append({"node": c, "progress": 0.0})
+
+
+func _start_race() -> void:
+	player.throttle = 0.0
+	player.brake_input = 0.0
+	player.steer = 0.0
+	race.start_countdown()
+	if hud:
+		hud.push_message("W 油门 · S 刹车 · A/D 转向 · 空格手刹 · R 复位", 4.0, Color(0.9, 0.95, 1.0))
+
+
+# ---------------------------------------------------------------- 运行时
+
+func _physics_process(delta: float) -> void:
+	if race == null or player == null:
+		return
+	_handle_input()
+	_progress_timer -= delta
+	if _progress_timer <= 0.0:
+		_progress_timer = 0.2
+		_update_progress()
+	race.update_rankings()
+	if audio:
+		audio.update_engine(player.speed, player.throttle)
+	_update_flip_hint()
+	if _demo_autopilot:
+		_dbg_timer -= delta
+		if _dbg_timer <= 0.0:
+			_dbg_timer = 2.0
+			_print_race_state()
+
+
+## 玩家翻车时给出复位提示（只提示一次，避免刷屏）
+func _update_flip_hint() -> void:
+	var flipped := player.is_flipped()
+	if flipped and not _flip_hint_shown:
+		_flip_hint_shown = true
+		if hud:
+			hud.push_message("车辆翻车了，按 R 复位", 2.5, Color(1.0, 0.45, 0.30))
+	elif not flipped:
+		_flip_hint_shown = false
+
+
+func _print_race_state() -> void:
+	var ai0 := 0.0
+	var ai_spd := 0.0
+	var ai_dist := 0.0
+	var ai_idx := 0
+	if ai_drivers.size() > 0:
+		ai0 = ai_drivers[0].progress()
+		var c0: RallyCar = ai_cars[0]
+		ai_spd = c0.speed
+		path.nearest(c0.global_position.x, c0.global_position.z)
+		ai_dist = path.last_dist
+		ai_idx = ai_drivers[0].target_index
+	path.nearest(player.global_position.x, player.global_position.z)
+	print("[race] lap=%d/%d gate=%d hits=%d spd=%.1f | pidx=%d pprog=%.3f (raw idx=%d dist=%.1f) | ai0=%.2f aiidx=%d off=%.1f | rank=%d" % [
+		race.completed_laps, race.total_laps, race.next_gate, race.checkpoints_hit,
+		player.speed, _player_idx, _player_progress, path.last_index, path.last_dist,
+		ai0, ai_idx, ai_dist, race.player_rank])
+
+
+func _handle_input() -> void:
+	if _demo_autopilot:
+		return
+	if race.state == RaceManager.State.COUNTDOWN or race.state == RaceManager.State.FINISHED:
+		player.throttle = 0.0
+		player.brake_input = 0.0
+		player.steer = 0.0
+		player.handbrake = false
+		if race.state == RaceManager.State.FINISHED and Input.is_action_just_pressed("restart_race"):
+			_restart()
+		return
+
+	player.throttle = Input.get_action_strength("throttle")
+	player.brake_input = Input.get_action_strength("brake")
+	player.steer = Input.get_axis("steer_left", "steer_right")
+	player.handbrake = Input.is_action_pressed("handbrake")
+
+	if Input.is_action_just_pressed("reset_car"):
+		_reset_to_checkpoint()
+	if Input.is_action_just_pressed("toggle_hud") and hud:
+		hud.visible = not hud.visible
+
+
+func _reset_to_checkpoint() -> void:
+	player.place_on_ground(Vector3(_last_checkpoint.x, 0, _last_checkpoint.z), _ground_y(_last_checkpoint.x, _last_checkpoint.z), _last_yaw)
+	if hud:
+		hud.push_message("已复位到检查点", 1.2, Color(0.9, 0.95, 1.0))
+
+
+func _update_progress() -> void:
+	# 玩家沿赛道的单调进度（用于名次比较）
+	path.nearest(player.global_position.x, player.global_position.z)
+	var idx := path.last_index
+	if idx >= 0:
+		var n := path.sample_count
+		var d := (idx - _player_idx + n) % n
+		if d < n / 2:
+			_player_idx = idx
+		_player_progress = float(_player_idx) / float(n)
+	race.racers[0]["progress"] = _player_progress + float(race.completed_laps)
+	for i in ai_drivers.size():
+		race.racers[i + 1]["progress"] = ai_drivers[i].progress()
+	if hud and race.next_gate < gates.size():
+		var g := gates[race.next_gate]
+		hud.next_gate_pos = g.global_position
+		hud.show_next_gate = true
+
+
+func _on_gate_entered(body: Node, index: int) -> void:
+	if race == null:
+		return
+	race.notify_gate(index, body)
+
+
+func _on_checkpoint(count: int, total: int) -> void:
+	# 记录最近通过的检查点，用于 R 键复位
+	var passed := (race.next_gate - 1 + GATE_COUNT) % GATE_COUNT
+	var g := gates[passed]
+	if g:
+		_last_checkpoint = g.global_position
+		var idx := (passed * (path.sample_count / GATE_COUNT)) % path.sample_count
+		var tan := path.tangent_at(idx)
+		_last_yaw = atan2(-tan.x, -tan.z)
+
+
+func _on_lap_completed(lap: int, lap_time: float) -> void:
+	if hud:
+		hud.push_message("完成第 %d 圈  %s" % [lap, RaceManager.format_time(lap_time)], 2.5)
+	if race.best_lap == lap_time:
+		if hud:
+			hud.push_message("新纪录！", 2.0, Color(0.4, 1.0, 0.5))
+
+
+func _on_countdown_finished() -> void:
+	for d in ai_drivers:
+		d.active = true
+	if _demo_driver:
+		_demo_driver.active = true
+	if hud:
+		hud.push_message("GO!", 1.0, Color(0.4, 1.0, 0.45))
+
+
+func _on_race_finished(summary: Dictionary) -> void:
+	if hud:
+		hud.push_message("完赛！总用时 %s · 名次 P%d" % [
+			RaceManager.format_time(float(summary["total_time"])),
+			int(summary["rank"])], 5.0, Color(1.0, 0.85, 0.3))
+		hud.push_message("按 Enter 重新开始", 5.0, Color(0.85, 0.9, 1.0))
+
+
+func _restart() -> void:
+	race.state = RaceManager.State.COUNTDOWN
+	race.race_time = 0.0
+	race.lap_time = 0.0
+	race.best_lap = 0.0
+	race.completed_laps = 0
+	race.next_gate = 0
+	race.checkpoints_hit = 0
+	race._countdown = 3.999
+	race._lap_running = false
+	for d in ai_drivers:
+		d.active = false
+		d.laps_done = 0
+		d.target_index = 0
+	if _demo_driver:
+		_demo_driver.active = false
+		_demo_driver.laps_done = 0
+		_demo_driver.target_index = 0
+	_player_idx = 0
+	var start_idx := path.sample_count - 8
+	var sp := path.points[start_idx]
+	var stan := path.tangent_at(start_idx)
+	player.place_on_ground(Vector3(sp.x, 0, sp.z), _ground_y(sp.x, sp.z), atan2(-stan.x, -stan.z))
+	_last_checkpoint = sp
+	_last_yaw = atan2(-stan.x, -stan.z)
+	for i in ai_cars.size():
+		var idx := (start_idx + 4 + i * 5) % path.sample_count
+		var ap := path.points[idx]
+		var atan := path.tangent_at(idx)
+		ai_cars[i].place_on_ground(Vector3(ap.x, 0, ap.z), _ground_y(ap.x, ap.z), atan2(-atan.x, -atan.z))
+		ai_drivers[i].target_index = idx
+	race.start_countdown()

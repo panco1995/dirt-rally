@@ -1,0 +1,171 @@
+class_name MeshBuilder
+extends RefCounted
+## 程序化网格拼装器：把盒体/圆柱/球体等基本体累积成带材质分组的 ArrayMesh。
+
+class Surface:
+	var mat: Material
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var inds := PackedInt32Array()
+
+var _surfaces: Array[Surface] = []
+
+
+func _surf_for(mat: Material) -> Surface:
+	for s in _surfaces:
+		if s.mat == mat:
+			return s
+	var s := Surface.new()
+	s.mat = mat
+	_surfaces.append(s)
+	return s
+
+
+func _vert(s: Surface, p: Vector3, n: Vector3, uv: Vector2) -> void:
+	s.verts.append(p)
+	s.norms.append(n)
+	s.uvs.append(uv)
+
+
+func _tri(s: Surface, a: Vector3, b: Vector3, c: Vector3, outward: Vector3, uvs: Array) -> void:
+	# 保证法线朝外
+	var n := (b - a).cross(c - a)
+	if outward != Vector3.ZERO and n.dot(outward) < 0.0:
+		var tmp := b
+		b = c
+		c = tmp
+		n = -n
+	if n.length_squared() < 1e-12:
+		return
+	n = n.normalized()
+	var i := s.verts.size()
+	_vert(s, a, n, uvs[0])
+	_vert(s, b, n, uvs[1])
+	_vert(s, c, n, uvs[2])
+	s.inds.append(i)
+	s.inds.append(i + 1)
+	s.inds.append(i + 2)
+
+
+## 长方体
+func add_box(center: Vector3, size: Vector3, mat: Material, basis: Basis = Basis.IDENTITY) -> void:
+	var s := _surf_for(mat)
+	var h := size * 0.5
+	# 每项: 法线, 切向u, 切向v, 法线半长, u半长, v半长
+	var faces := [
+		[Vector3(0, 0, 1), Vector3(1, 0, 0), Vector3(0, 1, 0), h.z, h.x, h.y],
+		[Vector3(0, 0, -1), Vector3(-1, 0, 0), Vector3(0, 1, 0), h.z, h.x, h.y],
+		[Vector3(1, 0, 0), Vector3(0, 0, -1), Vector3(0, 1, 0), h.x, h.z, h.y],
+		[Vector3(-1, 0, 0), Vector3(0, 0, 1), Vector3(0, 1, 0), h.x, h.z, h.y],
+		[Vector3(0, 1, 0), Vector3(1, 0, 0), Vector3(0, 0, -1), h.y, h.x, h.z],
+		[Vector3(0, -1, 0), Vector3(1, 0, 0), Vector3(0, 0, 1), h.y, h.x, h.z],
+	]
+	var uvc := [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)]
+	for f in faces:
+		var n: Vector3 = f[0]
+		var u: Vector3 = f[1]
+		var v: Vector3 = f[2]
+		var hn: float = f[3]
+		var hu: float = f[4]
+		var hv: float = f[5]
+		var corners: Array[Vector3] = [
+			center + basis * (n * hn - u * hu - v * hv),
+			center + basis * (n * hn + u * hu - v * hv),
+			center + basis * (n * hn + u * hu + v * hv),
+			center + basis * (n * hn - u * hu + v * hv),
+		]
+		_tri(s, corners[0], corners[1], corners[2], n, [uvc[0], uvc[1], uvc[2]])
+		_tri(s, corners[0], corners[2], corners[3], n, [uvc[0], uvc[2], uvc[3]])
+
+
+## 圆柱（radius_top = -1 表示与 radius 相同，0 表示锥体尖端）
+func add_cylinder(a: Vector3, b: Vector3, radius: float, mat: Material, segments: int = 12, cap: bool = true, radius_top: float = -1.0) -> void:
+	var s := _surf_for(mat)
+	var dir := b - a
+	var length := dir.length()
+	if length < 0.0001:
+		return
+	var axis := dir / length
+	var rt := radius if radius_top < 0.0 else radius_top
+	var up := Vector3.UP
+	if absf(axis.dot(up)) > 0.98:
+		up = Vector3.RIGHT
+	var right := up.cross(axis).normalized()
+	var up2 := axis.cross(right).normalized()
+	var ring_a: Array[Vector3] = []
+	var ring_b: Array[Vector3] = []
+	var norm_a: Array[Vector3] = []
+	var norm_b: Array[Vector3] = []
+	for i in segments:
+		var ang := TAU * float(i) / float(segments)
+		var radial := right * cos(ang) + up2 * sin(ang)
+		ring_a.append(a + radial * radius)
+		ring_b.append(b + radial * rt)
+		norm_a.append(radial)
+		norm_b.append(radial)
+	for i in segments:
+		var j := (i + 1) % segments
+		var u0 := float(i) / float(segments)
+		var u1 := float(j) / float(segments)
+		_tri(s, ring_a[i], ring_b[i], ring_b[j], (norm_a[i] + norm_a[j]).normalized(), [Vector2(u0, 0), Vector2(u0, 1), Vector2(u1, 1)])
+		_tri(s, ring_a[i], ring_b[j], ring_a[j], (norm_a[i] + norm_a[j]).normalized(), [Vector2(u0, 0), Vector2(u1, 1), Vector2(u1, 0)])
+	if cap:
+		_vert(s, a, -axis, Vector2(0.5, 0.5))
+		for i in segments:
+			var j := (i + 1) % segments
+			_tri(s, a, ring_a[j], ring_a[i], -axis, [Vector2(0.5, 0.5), Vector2(0.5, 0.5), Vector2(0.5, 0.5)])
+		_vert(s, b, axis, Vector2(0.5, 0.5))
+		for i in segments:
+			var j := (i + 1) % segments
+			_tri(s, b, ring_b[i], ring_b[j], axis, [Vector2(0.5, 0.5), Vector2(0.5, 0.5), Vector2(0.5, 0.5)])
+
+
+## 低多边形球体（岩石），用连续位移场做随机形变
+## 注意：不能用逐顶点随机半径，那会让相邻三角形互相撕开产生细长尖刺
+func add_sphere(center: Vector3, radius: float, mat: Material, rings: int = 7, segments: int = 10, rng: RandomNumberGenerator = null, jitter: float = 0.0) -> void:
+	var s := _surf_for(mat)
+	var seed_off := 0.0
+	if rng != null:
+		seed_off = rng.randf_range(0.0, 100.0)
+	var grid: Array = []
+	for r in rings + 1:
+		var row: Array = []
+		var phi := PI * float(r) / float(rings)
+		for g in segments + 1:
+			var theta := TAU * float(g) / float(segments)
+			var n := Vector3(cos(theta) * sin(phi), cos(phi), sin(theta) * sin(phi))
+			var rad := radius
+			if jitter > 0.0:
+				# 连续函数：相邻顶点位移相近，形状是一整块起伏的石头
+				var d := sin(n.x * 3.3 + seed_off) * cos(n.y * 2.9 + seed_off * 1.7) * cos(n.z * 3.7 + seed_off * 0.6)
+				rad = radius * (1.0 + d * jitter)
+			row.append(center + n * rad)
+		grid.append(row)
+	for r in rings:
+		for g in segments:
+			var p0: Vector3 = grid[r][g]
+			var p1: Vector3 = grid[r][g + 1]
+			var p2: Vector3 = grid[r + 1][g + 1]
+			var p3: Vector3 = grid[r + 1][g]
+			var c := (p0 + p1 + p2 + p3) * 0.25
+			var out := (c - center).normalized()
+			_tri(s, p0, p1, p2, out, [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1)])
+			_tri(s, p0, p2, p3, out, [Vector2(0, 0), Vector2(1, 1), Vector2(0, 1)])
+
+
+## 收尾：生成 ArrayMesh
+func build() -> ArrayMesh:
+	var mesh := ArrayMesh.new()
+	for s in _surfaces:
+		if s.verts.is_empty():
+			continue
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = s.verts
+		arrays[Mesh.ARRAY_NORMAL] = s.norms
+		arrays[Mesh.ARRAY_TEX_UV] = s.uvs
+		arrays[Mesh.ARRAY_INDEX] = s.inds
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		mesh.surface_set_material(mesh.get_surface_count() - 1, s.mat)
+	return mesh

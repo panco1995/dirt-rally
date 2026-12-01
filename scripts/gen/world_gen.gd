@@ -1,0 +1,199 @@
+class_name WorldGen
+extends RefCounted
+## 世界生成：地形网格 / 高度场碰撞 / 赛道带 / 小地图贴图，全部代码生成。
+
+const ROAD_HALF_WIDTH := 4.0      ## 路面平直区半宽
+const ROAD_FEATHER := 15.0        ## 平直区向外过渡到自然地形的距离
+
+
+## 高度场盒式模糊：只用于计算法线，让着色平滑（碰撞面仍用原始高度）
+static func _blur_heights(heights: PackedFloat32Array, res: int, radius: int) -> PackedFloat32Array:
+	var out := heights.duplicate()
+	for _pass in 2:
+		var tmp := out.duplicate()
+		for j in res:
+			for i in res:
+				var sum := 0.0
+				var cnt := 0
+				for dj in range(-radius, radius + 1):
+					for di in range(-radius, radius + 1):
+						var jj := clampi(j + dj, 0, res - 1)
+						var ii := clampi(i + di, 0, res - 1)
+						sum += out[jj * res + ii]
+						cnt += 1
+				tmp[j * res + i] = sum / float(cnt)
+		out = tmp
+	return out
+
+
+## 某点的最终地形高度（含赛道压平），供外部查询
+static func height_at(field: TerrainField, path: TrackPath, x: float, z: float) -> float:
+	return _height_at(field, path, x, z)
+
+
+## 单点高度：自然地形 + 赛道压平
+static func _height_at(field: TerrainField, path: TrackPath, x: float, z: float) -> float:
+	var base := field.base_height(x, z)
+	path.nearest(x, z)
+	var d := path.last_dist
+	if d > ROAD_FEATHER:
+		return base
+	var flat := path.last_point.y
+	if d <= ROAD_HALF_WIDTH:
+		return flat
+	var t := (d - ROAD_HALF_WIDTH) / (ROAD_FEATHER - ROAD_HALF_WIDTH)
+	t = t * t * (3.0 - 2.0 * t)
+	# 注意方向：t=0 是赛道边缘（= flat），t=1 是过渡带末端（= base）。
+	# 写成 lerpf(base, flat, t) 会在路边留下 1 米多高的垂直悬崖，车会卡死在坎上。
+	return lerpf(flat, base, t)
+
+
+## 顶点色：只做明暗/色偏微调，主色交给沙地贴图
+static func _vertex_color(h: float, road_dist: float) -> Color:
+	var t := clampf((h + 12.0) / 46.0, 0.0, 1.0)
+	var low := Color(0.98, 0.92, 0.84)
+	var high := Color(0.80, 0.82, 0.90)
+	return low.lerp(high, t * t)
+
+
+## 打包一个面的顶点数组
+static func _surface_arrays(verts: PackedVector3Array, norms: PackedVector3Array, uvs: PackedVector2Array, cols: PackedColorArray, uv2: PackedVector2Array, idx: PackedInt32Array) -> Array:
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = norms
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_COLOR] = cols
+	arrays[Mesh.ARRAY_TEX_UV2] = uv2
+	arrays[Mesh.ARRAY_INDEX] = idx
+	return arrays
+
+
+## 主入口：返回 {mesh, shape, heights, res, world_size, minimap}
+static func build_terrain(field: TerrainField, path: TrackPath, lib: MaterialLib, world_size: float) -> Dictionary:
+	var half := world_size * 0.5
+	var res := int(world_size) + 1
+
+	# --- 1) 高度场（1 米精度），同时用于渲染网格与物理碰撞 ---
+	var heights := PackedFloat32Array()
+	heights.resize(res * res)
+	for j in res:
+		var z := -half + float(j)
+		for i in res:
+			heights[j * res + i] = _height_at(field, path, -half + float(i), z)
+
+	# --- 2) 顶点数据（法线用平滑后的高度场，避免 1 米尺度的陡面产生硬边高光条纹）---
+	var smooth := _blur_heights(heights, res, 2)
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var cols := PackedColorArray()
+	var uv2 := PackedVector2Array()
+	var idx := PackedInt32Array()
+	verts.resize(res * res)
+	norms.resize(res * res)
+	uvs.resize(res * res)
+	cols.resize(res * res)
+	uv2.resize(res * res)
+	for j in res:
+		for i in res:
+			var k := j * res + i
+			var x := -half + float(i)
+			var z := -half + float(j)
+			var h := heights[k]
+			verts[k] = Vector3(x, h, z)
+			var hl := smooth[j * res + maxi(i - 1, 0)]
+			var hr := smooth[j * res + mini(i + 1, res - 1)]
+			var hd := smooth[maxi(j - 1, 0) * res + i]
+			var hu := smooth[mini(j + 1, res - 1) * res + i]
+			norms[k] = Vector3(hl - hr, 2.0, hd - hu).normalized()
+			# UV2.x = 到赛道的距离，交给 shader 在沙地/泥土之间平滑过渡
+			path.nearest(x, z)
+			var d := path.last_dist
+			cols[k] = _vertex_color(h, d)
+			uvs[k] = Vector2(x, z) * 0.05
+			uv2[k] = Vector2(d, 0.0)
+
+	for j in res - 1:
+		for i in res - 1:
+			var a := j * res + i
+			var b := a + 1
+			var c := a + res + 1
+			var e := a + res
+			# 绕序必须是：法线 (v1-v0)x(v2-v0) 背对相机（朝下），
+			# 否则 Godot 的顺时针正面剔除会把整片地形剔掉，从上方只能看到天空。
+			idx.append(a)
+			idx.append(b)
+			idx.append(c)
+			idx.append(a)
+			idx.append(c)
+			idx.append(e)
+
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _surface_arrays(verts, norms, uvs, cols, uv2, idx))
+	mesh.surface_set_material(0, lib.terrain_mat)
+
+	# --- 3) 物理碰撞：高度场（Jolt 对高度场的查询远快于三角网格）---
+	var shape := HeightMapShape3D.new()
+	shape.map_width = res
+	shape.map_depth = res
+	shape.map_data = heights
+
+	return {
+		"mesh": mesh,
+		"shape": shape,
+		"heights": heights,
+		"res": res,
+		"world_size": world_size,
+		"half": half,
+		"minimap": _build_minimap(heights, res, path, world_size),
+	}
+
+
+## 从高度场采样高度（世界坐标）
+static func sample_height(heights: PackedFloat32Array, res: int, world_size: float, x: float, z: float) -> float:
+	var half := world_size * 0.5
+	var fi := clampf(x + half, 0.0, float(res - 1))
+	var fj := clampf(z + half, 0.0, float(res - 1))
+	var i := int(fi)
+	var j := int(fj)
+	var i2 := mini(i + 1, res - 1)
+	var j2 := mini(j + 1, res - 1)
+	var tx := fi - float(i)
+	var tz := fj - float(j)
+	var h00 := heights[j * res + i]
+	var h10 := heights[j * res + i2]
+	var h01 := heights[j2 * res + i]
+	var h11 := heights[j2 * res + i2]
+	return lerpf(lerpf(h00, h10, tx), lerpf(h01, h11, tx), tz)
+
+
+## 小地图贴图：由高度场着色，叠加赛道
+static func _build_minimap(heights: PackedFloat32Array, res: int, path: TrackPath, world_size: float) -> ImageTexture:
+	var size := 192
+	var img := Image.create_empty(size, size, false, Image.FORMAT_RGB8)
+	var half := world_size * 0.5
+	for py in size:
+		for px in size:
+			var wx := (float(px) / float(size) * world_size) - half
+			var wz := (float(py) / float(size) * world_size) - half
+			var h := sample_height(heights, res, world_size, wx, wz)
+			var t := clampf((h + 12.0) / 46.0, 0.0, 1.0)
+			var col := Color(0.42, 0.36, 0.26).lerp(Color(0.86, 0.78, 0.60), t)
+			img.set_pixel(px, py, col)
+	# 赛道
+	var n := path.points.size()
+	for i in n:
+		var p := path.points[i]
+		var cx := int((p.x + half) / world_size * float(size))
+		var cy := int((p.z + half) / world_size * float(size))
+		for dy in range(-2, 3):
+			for dx in range(-2, 3):
+				var qx := cx + dx
+				var qy := cy + dy
+				if qx < 0 or qy < 0 or qx >= size or qy >= size:
+					continue
+				if absi(dx) + absi(dy) > 3:
+					continue
+				img.set_pixel(qx, qy, Color(0.30, 0.21, 0.13))
+	return ImageTexture.create_from_image(img)
