@@ -34,9 +34,7 @@ window/stretch/aspect="expand"
 
 [rendering]
 
-; Enable ETC2 ASTC texture import so macOS universal builds can be exported
-; (Godot refuses universal/arm64 export while this import option is off).
-textures/vram_compression/import_etc2_astc=true
 rendering_device/driver.windows="d3d12"
 renderer/rendering_method="mobile"
+textures/vram_compression/import_etc2_astc=true
 anti_aliasing/quality/msaa_3d=2
