@@ -64,28 +64,46 @@ jobs:
           # 物理相关的脚本必须带 --fixed-fps 60，否则帧数换算出的秒数全是错的
           for t in test_spawn_fit test_countdown_hold; do
             echo "::group::$t"
-            ./godot --headless --fixed-fps 60 --path . -s "res://tools/$t.gd"
+            ./godot --headless --fixed-fps 60 --path . -s "res://tools/$t.gd" 2>&1 | tee "/tmp/$t.log"
+            # Godot 的 quit() 失败时也返回 0；脚本**编译失败**更是直接返回 0，
+            # 所以不能只看退出码，必须自己扫一遍日志。
+            if grep -qE "SCRIPT ERROR|Parse Error|Failed to load script" "/tmp/$t.log"; then
+              echo "::error::$t 出现脚本错误，详见上面的日志"
+              exit 1
+            fi
             echo "::endgroup::"
           done
           for t in test_track_speed test_track_bed test_road_uv; do
             echo "::group::$t"
-            ./godot --headless --path . -s "res://tools/$t.gd"
+            ./godot --headless --path . -s "res://tools/$t.gd" 2>&1 | tee "/tmp/$t.log"
+            if grep -qE "SCRIPT ERROR|Parse Error|Failed to load script" "/tmp/$t.log"; then
+              echo "::error::$t 出现脚本错误，详见上面的日志"
+              exit 1
+            fi
             echo "::endgroup::"
           done
 
-      - name: 门禁 · AI 驾驶 / 比赛流程 / 道具碰撞
+      - name: 门禁 · AI 驾驶 / 比赛流程 / 道具碰撞 / 主菜单
         run: |
           set -euo pipefail
-          for t in test_ai_drive test_race test_prop_collision; do
+          for t in test_ai_drive test_race test_prop_collision test_menu test_menu_flow; do
             echo "::group::$t"
-            ./godot --headless --fixed-fps 60 --path . -s "res://tools/$t.gd"
+            ./godot --headless --fixed-fps 60 --path . -s "res://tools/$t.gd" 2>&1 | tee "/tmp/$t.log"
+            # Godot 的 quit() 失败时也返回 0；脚本**编译失败**更是直接返回 0，
+            # 所以不能只看退出码，必须自己扫一遍日志。
+            if grep -qE "SCRIPT ERROR|Parse Error|Failed to load script" "/tmp/$t.log"; then
+              echo "::error::$t 出现脚本错误，详见上面的日志"
+              exit 1
+            fi
             echo "::endgroup::"
           done
 
       - name: 门禁 · 无头全量（0 错误）
         run: |
           set -euo pipefail
-          ./godot --headless --quit-after 600 --path . 2>&1 | tee /tmp/headless.log
+          # --nomenu：跳过主菜单直接进游戏。不加的话程序会停在主菜单上，
+          # 世界根本不会生成，这个门禁就只剩「菜单没报错」这一条覆盖了。
+          ./godot --headless --quit-after 600 --path . --nomenu 2>&1 | tee /tmp/headless.log
           if grep -qE "SCRIPT ERROR|Parse Error|Failed to load script" /tmp/headless.log; then
             echo "::error::无头全量出现脚本错误，详见上面的日志"
             exit 1
@@ -121,7 +139,13 @@ jobs:
           set -euo pipefail
           for t in test_ai_seeds test_ai_hard_track test_ai_speed test_ai_safety; do
             echo "::group::$t"
-            ./godot --headless --fixed-fps 60 --path . -s "res://tools/$t.gd"
+            ./godot --headless --fixed-fps 60 --path . -s "res://tools/$t.gd" 2>&1 | tee "/tmp/$t.log"
+            # Godot 的 quit() 失败时也返回 0；脚本**编译失败**更是直接返回 0，
+            # 所以不能只看退出码，必须自己扫一遍日志。
+            if grep -qE "SCRIPT ERROR|Parse Error|Failed to load script" "/tmp/$t.log"; then
+              echo "::error::$t 出现脚本错误，详见上面的日志"
+              exit 1
+            fi
             echo "::endgroup::"
           done
 
