@@ -70,22 +70,84 @@ static func build_edge_post_mesh(lib: MaterialLib) -> ArrayMesh:
 	return b.build()
 
 
+## 油桶：竖立的圆柱 + 两道加强箍
+static func build_oil_drum_mesh(lib: MaterialLib, seed_v: int) -> ArrayMesh:
+	var b := MeshBuilder.new()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_v
+	# 高度和鼓包位置各带一点随机 —— 网格是按类共享的（MultiMesh 一份网格挂 N 个实例），
+	# 所以这里随机出来的是「这一批油桶」的统一高度；同一簇内部的差异靠实例缩放 + 顶点色。
+	var h := rng.randf_range(0.82, 0.96)
+	b.add_cylinder(Vector3.ZERO, Vector3(0, h, 0), 0.29, lib.drum_mat, 12, true)
+	for i in 2:
+		var y := h * (0.34 + float(i) * 0.36)
+		b.add_cylinder(Vector3(0, y - 0.03, 0), Vector3(0, y + 0.03, 0), 0.305, lib.rust_mat, 12, true)
+	# 顶部倒角，避免看起来像一根纯圆柱
+	b.add_cylinder(Vector3(0, h - 0.02, 0), Vector3(0, h + 0.04, 0), 0.24, lib.drum_mat, 12, true)
+	return b.build()
+
+
+## 废车壳：斜插在地里的车厢残骸（低多边形，远看是一团锈色剪影）
+static func build_wreck_mesh(lib: MaterialLib, seed_v: int) -> ArrayMesh:
+	var b := MeshBuilder.new()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_v
+	var tilt := Basis(Vector3.RIGHT, rng.randf_range(0.12, 0.35)) * Basis(Vector3.UP, rng.randf_range(0.0, TAU))
+	# 主车厢：一侧埋进地里，所以整体下沉
+	b.add_box(Vector3(0, 0.52, 0), Vector3(1.72, 0.78, 3.30), lib.rust_mat, tilt)
+	# 只剩一半的车顶
+	b.add_box(Vector3(0, 0.95, 0.45), Vector3(1.52, 0.30, 1.40), lib.rust_mat, tilt)
+	# 一个还立着的轮子
+	b.add_cylinder(Vector3(-0.92, 0.34, -1.10), Vector3(-0.62, 0.34, -1.10), 0.34, lib.tire_mat, 12, true)
+	# 折断的防滚架残段
+	b.add_cylinder(Vector3(0.55, 0.86, 1.10), Vector3(0.55, 1.34, 1.36), 0.045, lib.metal_mat, 6)
+	return b.build()
+
+
+## 弯道提示牌：两根木桩 + 白底橙边的牌面。
+## 牌面法线垂直于赛道切线（由 corner_boards 的 yaw 决定），司机正面看得到；
+## 立在急弯外侧，告诉玩家「前面要拐了」。
+static func build_arrow_board_mesh(lib: MaterialLib) -> ArrayMesh:
+	var b := MeshBuilder.new()
+	# 两根木桩
+	for sx: float in [-0.42, 0.42]:
+		b.add_cylinder(Vector3(sx, 0, 0), Vector3(sx, 1.55, 0), 0.055, lib.wood_mat, 6)
+	# 牌面：白底 + 顶部一条橙色横条（代替箭头，几何简单且远看够醒目）
+	b.add_box(Vector3(0, 1.30, 0), Vector3(1.20, 0.62, 0.06), lib.board_mat)
+	b.add_box(Vector3(0, 1.52, 0), Vector3(1.20, 0.18, 0.07), lib.marker_mat)
+	b.add_box(Vector3(0, 1.08, 0), Vector3(1.20, 0.10, 0.07), lib.marker_mat)
+	return b.build()
+
+
+## 木栅栏：一段两桩一横杆
+static func build_fence_mesh(lib: MaterialLib) -> ArrayMesh:
+	var b := MeshBuilder.new()
+	for sx: float in [-1.1, 1.1]:
+		b.add_cylinder(Vector3(sx, 0, 0), Vector3(sx, 1.05, 0), 0.06, lib.wood_mat, 6, true, 0.05)
+	b.add_box(Vector3(0, 0.86, 0), Vector3(2.30, 0.10, 0.05), lib.wood_mat)
+	b.add_box(Vector3(0, 0.48, 0), Vector3(2.30, 0.09, 0.05), lib.wood_mat)
+	return b.build()
+
+
 ## ─────────────────────────── 道具碰撞 ───────────────────────────
 ##
 ## 之前所有道具都是纯视觉的 MultiMeshInstance3D，车撞上去直接穿过去，
 ## 轮胎墙这种「外围护栏」更是形同虚设。这里给硬物补上碰撞体。
 ##
-## 形状用简化的球 / 圆柱，不抄网格 —— 网格是低面数变形体，
+## 形状用简化的球 / 圆柱 / 盒，不抄网格 —— 网格是低面数变形体，
 ## 照抄既不准确又贵。碰撞体略小于视觉（看起来还没碰到就撞上会很别扭）。
 
 const SHAPE_SPHERE := "sphere"
 const SHAPE_CYLINDER := "cylinder"
+const SHAPE_BOX := "box"
 
 ## 各类道具的碰撞形状。
-## radius / height 是**未缩放**的基础尺寸（会乘上实例缩放）；
+## radius / height / size 是**未缩放**的基础尺寸（会乘上实例缩放）；
 ## offset 是形状中心相对实例原点的局部偏移（未缩放空间）。
 ## 数值取自对应 build_*_mesh() 里网格的真实尺寸。
+## 岩石、巨石共用同一套网格生成函数，只是 seed 与缩放不同
 const SHAPE_ROCK := {"kind": SHAPE_SPHERE, "radius": 0.85, "height": 0.0, "offset": Vector3.ZERO}
+const SHAPE_BOULDER := {"kind": SHAPE_SPHERE, "radius": 0.88, "height": 0.0, "offset": Vector3.ZERO}
 ## 仙人掌主干（侧枝不参与碰撞）
 const SHAPE_CACTUS := {"kind": SHAPE_CYLINDER, "radius": 0.26, "height": 2.50, "offset": Vector3(0.0, 1.25, 0.0)}
 ## 枯木主干
@@ -98,6 +160,15 @@ const SHAPE_POST := {"kind": SHAPE_CYLINDER, "radius": 0.09, "height": 1.55, "of
 const SHAPE_FLAG := {"kind": SHAPE_CYLINDER, "radius": 0.06, "height": 2.20, "offset": Vector3(0.0, 1.10, 0.0)}
 ## 轮胎墙：3 层轮胎，整体 0.17~1.03 m
 const SHAPE_TIRE := {"kind": SHAPE_CYLINDER, "radius": 0.46, "height": 0.86, "offset": Vector3(0.0, 0.60, 0.0)}
+## 油桶：视觉半径 0.29，碰撞略微收窄到 0.27
+const SHAPE_DRUM := {"kind": SHAPE_CYLINDER, "radius": 0.27, "height": 0.92, "offset": Vector3(0.0, 0.46, 0.0)}
+## 废车壳：细长的盒子。用圆柱近似会在车身两侧凭空多出两块看不见的墙，
+## 玩家贴着残骸擦过去会被"空气"挡住 —— 这种细长物体必须用盒。
+const SHAPE_WRECK := {"kind": SHAPE_BOX, "size": Vector3(1.62, 1.30, 3.10), "offset": Vector3(0.0, 0.62, 0.0)}
+## 弯道提示牌：牌面 + 木桩整体一个扁盒，厚度方向比视觉略厚
+const SHAPE_BOARD := {"kind": SHAPE_BOX, "size": Vector3(1.16, 1.62, 0.14), "offset": Vector3(0.0, 0.81, 0.0)}
+## 木栅栏：横杆跨度 2.3 m 的扁盒，挡住车但不会在两端多出一圈
+const SHAPE_FENCE := {"kind": SHAPE_BOX, "size": Vector3(2.24, 1.02, 0.13), "offset": Vector3(0.0, 0.51, 0.0)}
 
 
 ## 为一批道具实例生成碰撞体。
@@ -123,6 +194,7 @@ static func make_collision_body(body_name: String, xforms: Array, spec: Dictiona
 	var kind: String = spec.get("kind", SHAPE_SPHERE)
 	var radius: float = spec.get("radius", 1.0)
 	var height: float = spec.get("height", 0.0)
+	var size: Vector3 = spec.get("size", Vector3.ONE)
 	var offset: Vector3 = spec.get("offset", Vector3.ZERO)
 	for i in xforms.size():
 		var xf: Transform3D = xforms[i]
@@ -135,6 +207,10 @@ static func make_collision_body(body_name: String, xforms: Array, spec: Dictiona
 			cyl.radius = radius * maxf(sx, sz)
 			cyl.height = height * sy
 			cs.shape = cyl
+		elif kind == SHAPE_BOX:
+			var bx := BoxShape3D.new()
+			bx.size = Vector3(size.x * sx, size.y * sy, size.z * sz)
+			cs.shape = bx
 		else:
 			var sph := SphereShape3D.new()
 			sph.radius = radius * (sx + sz) * 0.5
@@ -167,7 +243,14 @@ static func make_multimesh(mesh: ArrayMesh, xforms: Array, cols: Array = []) -> 
 ## 在世界范围内随机撒道具，避开赛道。
 ## 返回 {xforms, cols} 而不是直接返回 MultiMeshInstance3D ——
 ## 碰撞体要用同一批实例变换，视觉和物理必须来自同一份数据，不能各生成一遍。
-static func scatter(world_size: float, heights: PackedFloat32Array, res: int, path: TrackPath, count: int, seed_v: int, scale_range: Vector2, min_track_dist: float, max_height: float, color_vary: float) -> Dictionary:
+##
+## zone: 可选分区谓词 zone(x, z, h, track_dist) -> bool。
+##   只靠 min_track_dist / max_height 两个杠杆没法表达「只撒在河床里」这种分区，
+##   加一个谓词之后，同一套撒点逻辑就能按生物群系/地貌筛点。
+##
+## sink: 每个实例往下埋多少（乘缩放）。岩石/灌木埋 0.38 才像长在地里，
+##   但油桶这种直立的圆柱埋那么深就只剩一个盖了，所以做成参数。
+static func scatter(world_size: float, heights: PackedFloat32Array, res: int, path: TrackPath, count: int, seed_v: int, scale_range: Vector2, min_track_dist: float, max_height: float, color_vary: float, zone: Callable = Callable(), sink: float = 0.38) -> Dictionary:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_v
 	var half := world_size * 0.5
@@ -184,10 +267,12 @@ static func scatter(world_size: float, heights: PackedFloat32Array, res: int, pa
 		var h := WorldGen.sample_height(heights, res, world_size, x, z)
 		if h > max_height:
 			continue
+		if zone.is_valid() and not bool(zone.call(x, z, h, path.last_dist)):
+			continue
 		var s := rng.randf_range(scale_range.x, scale_range.y)
 		var yaw := rng.randf_range(0.0, TAU)
 		var basis := Basis(Vector3.UP, yaw).scaled(Vector3(s, s * rng.randf_range(0.85, 1.2), s))
-		xforms.append(Transform3D(basis, Vector3(x, h - 0.38 * s, z)))
+		xforms.append(Transform3D(basis, Vector3(x, h - sink * s, z)))
 		var c := Color(1, 1, 1)
 		if color_vary > 0.0:
 			var t := rng.randf_range(1.0 - color_vary, 1.0 + color_vary)
@@ -196,49 +281,198 @@ static func scatter(world_size: float, heights: PackedFloat32Array, res: int, pa
 	return {"xforms": xforms, "cols": cols}
 
 
-## 赛道两侧的路肩标柱
-## offset: 离赛道中线的距离（米）；spacing: 每隔几个采样点放一根
-static func edge_posts(path: TrackPath, heights: PackedFloat32Array, res: int, world_size: float, lib: MaterialLib, offset: float = 4.6, spacing: int = 3) -> Dictionary:
+## 沿赛道按里程摆一串道具（路肩标柱 / 旗帜 / 轮胎墙 / 木栅栏共用）。
+##   offset      离中心线的横向距离（米）
+##   spacing     每隔几个采样点放一个
+##   both_sides  两侧都放；只放单侧时用 side（-1 左 / +1 右）
+##   yaw_follow  朝向是否跟着赛道切线（轮胎墙是圆的，可以不跟）
+##   sink        往下埋多少（斜坡上防止悬空）
+static func along_path(path: TrackPath, heights: PackedFloat32Array, res: int, world_size: float, offset: float, spacing: int, yaw_follow: bool = true, both_sides: bool = true, side: float = 1.0, sink: float = 0.0) -> Dictionary:
 	var xforms: Array[Transform3D] = []
 	var n := path.points.size()
+	var sides: Array[float] = []
+	if both_sides:
+		sides.append(-1.0)
+		sides.append(1.0)
+	else:
+		sides.append(side)
 	for i in range(0, n, spacing):
 		var p := path.points[i]
 		var tan := path.tangent_at(i)
 		var right := tan.cross(Vector3.UP).normalized()
 		var yaw := atan2(tan.x, tan.z)
-		for side_f: float in [-1.0, 1.0]:
+		for side_f in sides:
 			var q := p + right * (offset * side_f)
 			var h := WorldGen.sample_height(heights, res, world_size, q.x, q.z)
-			# 埋进地里一点，避免斜坡上出现悬空
-			xforms.append(Transform3D(Basis(Vector3.UP, yaw), Vector3(q.x, h - 0.12, q.z)))
+			var basis := Basis(Vector3.UP, yaw) if yaw_follow else Basis.IDENTITY
+			xforms.append(Transform3D(basis, Vector3(q.x, h - sink, q.z)))
 	return {"xforms": xforms, "cols": []}
 
 
-## 赛道两侧的旗帜
-static func line_flags(path: TrackPath, heights: PackedFloat32Array, res: int, world_size: float, lib: MaterialLib, spacing: int = 10) -> Dictionary:
+## 弯道提示牌：只立在急弯外侧，一个弯一块。
+##
+## 为什么按「弯道半径」而不是等间距：等间距的牌子和赛道走向无关，玩家读不出信息；
+## 立在急弯外侧、只在真正需要减速的地方出现，才算是一个「提示」。
+##
+## 为什么用「局部极小值」而不是「间隔够远就放」：
+##   radius_profile 是窗口取最小（±5 采样点），所以一个弯会连续几十个点都低于阈值。
+##   按间隔取点，一个弯里只能取到零星几块，而且位置和弯心无关。
+##   取局部极小值 = 每个弯恰好一块，正好立在弯心外侧。
+##   min_radius  半径大于这个值就不算急弯
+##   look        局部极小的比较窗口（采样点）
+##   lead        提前多少个采样点立牌（司机要提前看到，不能立在弯心）
+static func corner_boards(path: TrackPath, heights: PackedFloat32Array, res: int, world_size: float, offset: float = 12.0, min_radius: float = 62.0, look: int = 18, lead: int = 8) -> Dictionary:
 	var xforms: Array[Transform3D] = []
 	var n := path.points.size()
-	for i in range(0, n, spacing):
-		var p := path.points[i]
-		var tan := path.tangent_at(i)
+	if path.radius_profile.size() != n or n == 0:
+		return {"xforms": xforms, "cols": []}
+	for i in n:
+		var r := path.radius_profile[i]
+		if r > min_radius:
+			continue
+		# 局部极小：左右窗口内没有更小的半径，才算这个弯的弯心
+		var is_apex := true
+		for j in range(1, look + 1):
+			if path.radius_profile[(i - j + n) % n] < r or path.radius_profile[(i + j) % n] < r:
+				is_apex = false
+				break
+		if not is_apex:
+			continue
+		# 立牌点往前挪一段：司机在弯心之前就该看到提示
+		var k := (i - lead + n) % n
+		var tan := path.tangent_at(k)
+		var ahead := path.tangent_at((k + 8) % n)
 		var right := tan.cross(Vector3.UP).normalized()
-		for side_f: float in [-1.0, 1.0]:
-			var q := p + right * (8.2 * side_f)
-			var h := WorldGen.sample_height(heights, res, world_size, q.x, q.z)
-			xforms.append(Transform3D(Basis(Vector3.UP, atan2(tan.x, tan.z)), Vector3(q.x, h, q.z)))
+		# 赛道往 right 那边拐 → 牌子立在反方向的外侧
+		var turn := (ahead - tan).dot(right)
+		var side := -1.0 if turn > 0.0 else 1.0
+		var q := path.points[k] + right * (offset * side)
+		var h := WorldGen.sample_height(heights, res, world_size, q.x, q.z)
+		# +90°：牌面法线从「顺着赛道」转成「横着赛道」，司机正面看得到
+		var yaw := atan2(tan.x, tan.z) + PI * 0.5
+		xforms.append(Transform3D(Basis(Vector3.UP, yaw), Vector3(q.x, h, q.z)))
 	return {"xforms": xforms, "cols": []}
 
 
-## 赛道外侧的轮胎墙（两侧对称，作为外围护栏）
-static func tire_walls(path: TrackPath, heights: PackedFloat32Array, res: int, world_size: float, lib: MaterialLib) -> Dictionary:
-	var xforms: Array[Transform3D] = []
-	var n := path.points.size()
-	for i in range(0, n, 14):
-		var p := path.points[i]
-		var tan := path.tangent_at(i)
-		var right := tan.cross(Vector3.UP).normalized()
-		for side_f: float in [-1.0, 1.0]:
-			var q := p + right * (9.8 * side_f)
-			var h := WorldGen.sample_height(heights, res, world_size, q.x, q.z)
-			xforms.append(Transform3D(Basis.IDENTITY, Vector3(q.x, h, q.z)))
-	return {"xforms": xforms, "cols": []}
+## ───────────────────── 道具类型表（表驱动） ─────────────────────
+##
+## 以前 main.gd 里每类道具都各写一遍五步样板：
+##   scatter → build_*_mesh → make_multimesh → add_child → make_collision_body
+## 外加一句 prop_spots[...] = ...。加第 6 类就得整段复制，而且**漏掉 prop_spots
+## 那一条，碰撞门禁就再也找不到这类道具**（headless 下读不回 MultiMesh 的变换）。
+##
+## 现在每类道具只描述「怎么建网格 / 怎么撒点 / 用什么碰撞形状」，
+## main.gd 统一走一个循环：视觉、碰撞、prop_spots 三者自动保持一致。
+##
+## 新增一类道具 = 写一个 build_*_mesh() + 在这里加一行。
+static func prop_types(lib: MaterialLib, seed_v: int, world_size: float, heights: PackedFloat32Array, res: int, path: TrackPath) -> Array:
+	var ws := world_size
+	var hs := heights
+	var rs := res
+	var pt := path
+	return [
+		{
+			"name": "Rocks",
+			"label": "岩石",
+			"mesh": func() -> ArrayMesh: return build_rock_mesh(lib, seed_v + 1),
+			"shape": SHAPE_ROCK,
+			"place": func() -> Dictionary:
+				return scatter(ws, hs, rs, pt, 240, seed_v + 1, Vector2(0.45, 1.5), 12.0, 30.0, 0.22),
+		},
+		{
+			"name": "Cacti",
+			"label": "仙人掌",
+			"mesh": func() -> ArrayMesh: return build_cactus_mesh(lib),
+			"shape": SHAPE_CACTUS,
+			"place": func() -> Dictionary:
+				return scatter(ws, hs, rs, pt, 110, seed_v + 2, Vector2(0.7, 1.5), 13.0, 22.0, 0.18),
+		},
+		{
+			"name": "Trees",
+			"label": "枯木",
+			"mesh": func() -> ArrayMesh: return build_dead_tree_mesh(lib, seed_v + 3),
+			"shape": SHAPE_TREE,
+			"place": func() -> Dictionary:
+				return scatter(ws, hs, rs, pt, 70, seed_v + 3, Vector2(0.7, 1.4), 14.0, 24.0, 0.2),
+		},
+		{
+			"name": "Bushes",
+			"label": "灌木",
+			"mesh": func() -> ArrayMesh: return build_bush_mesh(lib, seed_v + 4),
+			"shape": SHAPE_BUSH,
+			"place": func() -> Dictionary:
+				return scatter(ws, hs, rs, pt, 160, seed_v + 4, Vector2(0.6, 1.6), 11.5, 26.0, 0.3),
+		},
+		# 巨石：同一个造型函数换一套 seed + 更大缩放，远看和「岩石」不是同一批东西，
+		# 但只多一个 draw call。想让场景不那么「复制粘贴」，这是最便宜的一档。
+		{
+			"name": "Boulders",
+			"label": "巨石",
+			"mesh": func() -> ArrayMesh: return build_rock_mesh(lib, seed_v + 7),
+			"shape": SHAPE_BOULDER,
+			"place": func() -> Dictionary:
+				return scatter(ws, hs, rs, pt, 55, seed_v + 7, Vector2(1.5, 2.6), 15.0, 30.0, 0.22, Callable(), 0.30),
+		},
+		# 油桶堆：成组的工业垃圾，给空地一点「被使用过」的痕迹
+		{
+			"name": "OilDrums",
+			"label": "油桶",
+			"mesh": func() -> ArrayMesh: return build_oil_drum_mesh(lib, seed_v + 5),
+			"shape": SHAPE_DRUM,
+			"place": func() -> Dictionary:
+				return scatter(ws, hs, rs, pt, 90, seed_v + 5, Vector2(0.9, 1.15), 12.5, 26.0, 0.16, Callable(), 0.06),
+		},
+		# 废车壳：沙漠里最显眼的地标物，数量少但体型大
+		{
+			"name": "Wrecks",
+			"label": "废车壳",
+			"mesh": func() -> ArrayMesh: return build_wreck_mesh(lib, seed_v + 6),
+			"shape": SHAPE_WRECK,
+			"place": func() -> Dictionary:
+				return scatter(ws, hs, rs, pt, 26, seed_v + 6, Vector2(0.9, 1.2), 16.0, 28.0, 0.18, Callable(), 0.16),
+		},
+		# 木栅栏：赛道外侧的稀疏边界，比轮胎墙便宜也更好看
+		{
+			"name": "Fences",
+			"label": "木栅栏",
+			"mesh": func() -> ArrayMesh: return build_fence_mesh(lib),
+			"shape": SHAPE_FENCE,
+			"place": func() -> Dictionary:
+				return along_path(pt, hs, rs, ws, 13.5, 9, true, true, 1.0, 0.10),
+		},
+		# 弯道提示牌：只立在急弯外侧。横向 12 m 落在路肩带之外、
+		# 轮胎墙（9.8 m）与木栅栏（13.5 m）之间，不会挡住冲出赛道的车。
+		{
+			"name": "ArrowBoards",
+			"label": "弯道提示牌",
+			"mesh": func() -> ArrayMesh: return build_arrow_board_mesh(lib),
+			"shape": SHAPE_BOARD,
+			"place": func() -> Dictionary:
+				return corner_boards(pt, hs, rs, ws, 12.0, 62.0, 18, 8),
+		},
+		# 路肩标柱：贴着橙色边线排，给出赛道的垂直边界参照
+		{
+			"name": "EdgePosts",
+			"label": "路肩标柱",
+			"mesh": func() -> ArrayMesh: return build_edge_post_mesh(lib),
+			"shape": SHAPE_POST,
+			"place": func() -> Dictionary:
+				return along_path(pt, hs, rs, ws, 4.6, 3, true, true, 1.0, 0.12),
+		},
+		{
+			"name": "Flags",
+			"label": "旗帜",
+			"mesh": func() -> ArrayMesh: return build_flag_mesh(lib),
+			"shape": SHAPE_FLAG,
+			"place": func() -> Dictionary:
+				return along_path(pt, hs, rs, ws, 8.2, 10),
+		},
+		{
+			"name": "TireWalls",
+			"label": "轮胎墙",
+			"mesh": func() -> ArrayMesh: return build_tire_stack_mesh(lib),
+			"shape": SHAPE_TIRE,
+			"place": func() -> Dictionary:
+				return along_path(pt, hs, rs, ws, 9.8, 14, false),
+		},
+	]

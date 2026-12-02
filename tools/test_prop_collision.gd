@@ -15,20 +15,25 @@ extends SceneTree
 ##
 ## 跑法: godot --headless --fixed-fps 60 --path . -s res://tools/test_prop_collision.gd
 
-## 每种道具取第 0 个实例做撞击目标
-const CASES := [
-	{"node": "Rocks", "label": "岩石"},
-	{"node": "Cacti", "label": "仙人掌"},
-	{"node": "Trees", "label": "枯木"},
-	{"node": "Bushes", "label": "灌木"},
-	{"node": "TireWalls", "label": "轮胎墙"},
-]
+## 覆盖哪些道具：**从 main.prop_spots 自动取**，不再硬编码。
+##
+## 以前这里是一份手写清单（岩石 / 仙人掌 / 枯木 / 灌木 / 轮胎墙）。问题是
+## 新增一类道具时没人记得回来加一行，于是"新道具没有碰撞体"这个缺陷
+## 永远不会被判红 —— 门禁的覆盖面取决于有人记得改它，那就不是门禁。
+## 现在 main 建了哪些道具，这里就测哪些。
+const LABELS := {
+	"Rocks": "岩石", "Boulders": "巨石", "Cacti": "仙人掌", "Trees": "枯木", "Bushes": "灌木",
+	"OilDrums": "油桶", "Wrecks": "废车壳", "Fences": "木栅栏",
+	"ArrowBoards": "弯道提示牌", "EdgePosts": "路肩标柱", "Flags": "旗帜",
+	"TireWalls": "轮胎墙",
+}
 
 const SPEED := 25.0        ## 撞击盒初速 m/s（约 90 km/h，够快才能暴露穿透）
 const START_BACK := 8.0    ## 出发点离目标多少米
 const FRAMES := 200        ## 每个用例跑多少帧（3.3 s）
 const DIR := Vector3(1.0, 0.0, 0.0)  ## 撞击方向（固定水平方向）
 
+var _cases: Array = []
 var _main: Node3D
 var _ready_done := false
 var _case := 0
@@ -88,6 +93,7 @@ func _process(_delta: float) -> bool:
 		if not _mask_checked:
 			_mask_checked = true
 			_check_car_mask()
+			_cases = _collect_cases()
 		_start_case()
 		return false
 
@@ -100,6 +106,35 @@ func _process(_delta: float) -> bool:
 	if _frame >= FRAMES:
 		return _finish_case(false)
 	return false
+
+
+## 从 main 实际生成的道具里取用例清单。
+##
+## 判据：只要 main 往 prop_spots 里登记了，就说明这类道具真实存在于地图上，
+## 它就必须可被撞到。反过来，如果某类道具在 prop_spots 里但 xforms 为空
+## （撒点条件太苛刻，一个都没撒出来），也判红 —— 那说明配置写错了。
+func _collect_cases() -> Array:
+	var out: Array = []
+	var spots: Dictionary = _main.get("prop_spots")
+	var names: Array = spots.keys()
+	names.sort()
+	for nm: String in names:
+		out.append({"node": nm, "label": LABELS.get(nm, nm)})
+	if out.is_empty():
+		print("  ✗ prop_spots 是空的 —— 一条道具都没生成")
+		_bad += 1
+
+	# 反向检查：类型表里登记、但一条实例都没撒出来的，也要判红。
+	# 这类问题不会让碰撞门禁本身报错（没有实例就没东西可撞），
+	# 但地图上确实少了一整类道具 —— 通常是撒点条件写得太苛刻（数量/间距/高度）。
+	var declared: Array = _main.get("prop_types_seen")
+	for nm: String in declared:
+		if not spots.has(nm):
+			_bad += 1
+			print("  ✗ %s 登记在类型表里，但一个实例都没撒出来 —— 撒点条件太苛刻" % LABELS.get(nm, nm))
+	if not declared.is_empty():
+		print("  类型表 %d 类 / 实际生成 %d 类" % [declared.size(), out.size()])
+	return out
 
 
 ## 车必须能撞到道具层。
@@ -121,7 +156,7 @@ func _check_car_mask() -> void:
 
 ## 搭一个撞击盒，冲向目标道具
 func _start_case() -> void:
-	var spec: Dictionary = CASES[_case]
+	var spec: Dictionary = _cases[_case]
 	# 道具位置从 main.prop_spots 拿，不能读 MultiMesh：
 	# headless 下 Dummy 渲染服务器不存实例变换，get_instance_transform 恒返回单位变换。
 	var spots: Array = _main.get("prop_spots").get(spec["node"], [])
@@ -178,7 +213,7 @@ func _check_contacts() -> void:
 
 
 func _finish_case(ok: bool) -> bool:
-	var spec: Dictionary = CASES[_case]
+	var spec: Dictionary = _cases[_case]
 	if ok:
 		print("  %-8s ✓ 有碰撞体（撞上时离目标 %.1f m）" % [spec["label"], _hit_dist])
 	else:
@@ -197,10 +232,10 @@ func _finish_case(ok: bool) -> bool:
 	_case += 1
 	_frame = 0
 	_case_started = false
-	if _case >= CASES.size():
+	if _case >= _cases.size():
 		print("")
 		if _bad == 0:
-			print(">>> %d 类道具全部有碰撞体，车撞上去会被挡住；车的 mask 也含道具层" % CASES.size())
+			print(">>> %d 类道具全部有碰撞体，车撞上去会被挡住；车的 mask 也含道具层" % _cases.size())
 		else:
 			print(">>> 门禁不合格项: %d（道具没有碰撞体 / 车的 mask 不含道具层）" % _bad)
 		# 退出码：CI 靠它判红（Godot 的 quit() 默认返回 0）

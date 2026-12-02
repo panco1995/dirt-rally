@@ -26,6 +26,9 @@ var banner_mat: StandardMaterial3D
 var marker_mat: StandardMaterial3D
 var post_body_mat: StandardMaterial3D
 var dust_mat: StandardMaterial3D
+var drum_mat: StandardMaterial3D     ## 油桶：锈红铁皮
+var rust_mat: StandardMaterial3D    ## 废车壳：发暗的锈蚀钢板
+var board_mat: StandardMaterial3D   ## 弯道提示牌的白底
 
 var _paints: Dictionary = {}
 
@@ -125,6 +128,26 @@ func _init(seed_v: int = 20260901) -> void:
 	dust_mat.vertex_color_use_as_albedo = true
 	dust_mat.disable_receive_shadows = true
 	dust_mat.no_depth_test = false
+
+	# 油桶：锈红铁皮 + 一点粗糙度差异，远看是一团深色圆柱
+	drum_mat = StandardMaterial3D.new()
+	drum_mat.albedo_color = Color(0.55, 0.24, 0.13)
+	drum_mat.roughness = 0.78
+	drum_mat.metallic = 0.35
+
+	# 废车壳：暗铁灰，金属度压低 —— 锈蚀的钢板不该反光
+	rust_mat = StandardMaterial3D.new()
+	rust_mat.albedo_texture = rock_tex
+	rust_mat.albedo_color = Color(0.62, 0.44, 0.34)
+	rust_mat.roughness = 0.92
+	rust_mat.metallic = 0.15
+
+	# 弯道提示牌：白底，和橙色边线/标柱区分开
+	board_mat = StandardMaterial3D.new()
+	board_mat.albedo_color = Color(0.93, 0.92, 0.88)
+	board_mat.roughness = 0.6
+	board_mat.metallic = 0.0
+	board_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 
 
 ## 车漆（按颜色缓存）

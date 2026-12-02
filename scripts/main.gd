@@ -47,6 +47,9 @@ var _pick := Vector2i(-1, -1)
 ##   （Dummy 渲染服务器不存变换数据，get_instance_transform 恒返回单位变换），
 ##   所以道具碰撞门禁不能靠读 MultiMesh 来定位道具。
 var prop_spots: Dictionary = {}
+## 类型表里登记了的所有道具名（含一个实例都没撒出来的）。
+## 门禁用它交叉检查：登记了就**必须**在地图上存在，一条都没有就是配置写错了。
+var prop_types_seen: Array[String] = []
 var _demo_driver: AIDriver = null
 var _flip_hint_shown := false
 var _menu: GameMenu = null
@@ -115,6 +118,8 @@ func _build_world() -> void:
 	gates.clear()
 	ai_cars.clear()
 	ai_drivers.clear()
+	prop_spots.clear()
+	prop_types_seen.clear()
 	# 加载页两种路径都要有：从主菜单进来时它盖在主菜单上面，
 	# 直接起（--nomenu）时它就是唯一的界面。
 	_setup_loading()
@@ -256,6 +261,8 @@ func _teardown_world() -> void:
 	gates.clear()
 	ai_cars.clear()
 	ai_drivers.clear()
+	prop_spots.clear()
+	prop_types_seen.clear()
 	_demo_driver = null
 	_flip_hint_shown = false
 	_player_idx = 0
@@ -424,66 +431,23 @@ func _build_props() -> void:
 
 	# 道具的视觉（MultiMesh）与碰撞体来自同一批实例变换 ——
 	# 之前道具只有视觉没有碰撞，车撞上去直接穿过去，轮胎墙这种护栏形同虚设。
-	var rocks := PropFactory.scatter(WORLD_SIZE, heights, res, path,
-		240, SEED + 1, Vector2(0.45, 1.5), 12.0, 30.0, 0.22)
-	var rocks_mi := PropFactory.make_multimesh(PropFactory.build_rock_mesh(lib, SEED + 1),
-		rocks["xforms"], rocks["cols"])
-	rocks_mi.name = "Rocks"
-	add_child(rocks_mi)
-	add_child(PropFactory.make_collision_body("RockColliders", rocks["xforms"], PropFactory.SHAPE_ROCK))
-	prop_spots["Rocks"] = rocks["xforms"]
-
-	var cacti := PropFactory.scatter(WORLD_SIZE, heights, res, path,
-		110, SEED + 2, Vector2(0.7, 1.5), 13.0, 22.0, 0.18)
-	var cacti_mi := PropFactory.make_multimesh(PropFactory.build_cactus_mesh(lib),
-		cacti["xforms"], cacti["cols"])
-	cacti_mi.name = "Cacti"
-	add_child(cacti_mi)
-	add_child(PropFactory.make_collision_body("CactusColliders", cacti["xforms"], PropFactory.SHAPE_CACTUS))
-	prop_spots["Cacti"] = cacti["xforms"]
-
-	var trees := PropFactory.scatter(WORLD_SIZE, heights, res, path,
-		70, SEED + 3, Vector2(0.7, 1.4), 14.0, 24.0, 0.2)
-	var trees_mi := PropFactory.make_multimesh(PropFactory.build_dead_tree_mesh(lib, SEED + 3),
-		trees["xforms"], trees["cols"])
-	trees_mi.name = "Trees"
-	add_child(trees_mi)
-	add_child(PropFactory.make_collision_body("TreeColliders", trees["xforms"], PropFactory.SHAPE_TREE))
-	prop_spots["Trees"] = trees["xforms"]
-
-	var bushes := PropFactory.scatter(WORLD_SIZE, heights, res, path,
-		160, SEED + 4, Vector2(0.6, 1.6), 11.5, 26.0, 0.3)
-	var bushes_mi := PropFactory.make_multimesh(PropFactory.build_bush_mesh(lib, SEED + 4),
-		bushes["xforms"], bushes["cols"])
-	bushes_mi.name = "Bushes"
-	add_child(bushes_mi)
-	add_child(PropFactory.make_collision_body("BushColliders", bushes["xforms"], PropFactory.SHAPE_BUSH))
-	prop_spots["Bushes"] = bushes["xforms"]
-
-	# 路肩标柱：贴着橙色边线排，给出赛道的垂直边界参照
-	var posts := PropFactory.edge_posts(path, heights, res, WORLD_SIZE, lib, 4.6, 3)
-	var posts_mi := PropFactory.make_multimesh(PropFactory.build_edge_post_mesh(lib),
-		posts["xforms"], posts["cols"])
-	posts_mi.name = "EdgePosts"
-	add_child(posts_mi)
-	add_child(PropFactory.make_collision_body("PostColliders", posts["xforms"], PropFactory.SHAPE_POST))
-	prop_spots["EdgePosts"] = posts["xforms"]
-
-	var flags := PropFactory.line_flags(path, heights, res, WORLD_SIZE, lib, 10)
-	var flags_mi := PropFactory.make_multimesh(PropFactory.build_flag_mesh(lib),
-		flags["xforms"], flags["cols"])
-	flags_mi.name = "Flags"
-	add_child(flags_mi)
-	add_child(PropFactory.make_collision_body("FlagColliders", flags["xforms"], PropFactory.SHAPE_FLAG))
-	prop_spots["Flags"] = flags["xforms"]
-
-	var walls := PropFactory.tire_walls(path, heights, res, WORLD_SIZE, lib)
-	var walls_mi := PropFactory.make_multimesh(PropFactory.build_tire_stack_mesh(lib),
-		walls["xforms"], walls["cols"])
-	walls_mi.name = "TireWalls"
-	add_child(walls_mi)
-	add_child(PropFactory.make_collision_body("TireWallColliders", walls["xforms"], PropFactory.SHAPE_TIRE))
-	prop_spots["TireWalls"] = walls["xforms"]
+	#
+	# 这里只遍历类型表：加一类道具只改 PropFactory.prop_types()，不碰这个函数。
+	# 视觉 / 碰撞 / prop_spots 三者由同一份变换生成，不可能再漏掉某一条
+	# （以前漏掉 prop_spots 的话，碰撞门禁就找不到这类道具）。
+	for spec: Dictionary in PropFactory.prop_types(lib, SEED, WORLD_SIZE, heights, res, path):
+		var nm: String = spec["name"]
+		prop_types_seen.append(nm)
+		var spots: Dictionary = (spec["place"] as Callable).call()
+		var xforms: Array = spots["xforms"]
+		if xforms.is_empty():
+			continue
+		var mesh: ArrayMesh = (spec["mesh"] as Callable).call()
+		var mi := PropFactory.make_multimesh(mesh, xforms, spots["cols"])
+		mi.name = nm
+		add_child(mi)
+		add_child(PropFactory.make_collision_body(nm + "Colliders", xforms, spec["shape"]))
+		prop_spots[nm] = xforms
 
 
 ## 取某点处的地形高度（网格插值，仅供一般查询）

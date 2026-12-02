@@ -58,7 +58,8 @@ DIAGS := \
 	bench_handling \
 	diag_terrain_fit \
 	diag_track_bands \
-	diag_track_profile
+	diag_track_profile \
+	diag_props
 
 # ─────────────────────────────────────────────────────────────
 # 内部实现
@@ -250,6 +251,12 @@ diag_track_bands:
 diag_track_profile:
 	@mkdir -p $(LOG_DIR)
 	@$(GODOT) --headless --path . -s res://tools/diag_track_profile.gd 2>&1 | tee $(LOG_DIR)/diag_track_profile.log
+
+# 道具布点诊断：每类生成多少 / 离赛道多远 / 有没有互相穿插 / 有没有悬空。
+# 碰撞门禁只验「撞得到」，验不了「摆得对不对」，这个脚本补上那一半。
+diag_props:
+	@mkdir -p $(LOG_DIR)
+	@$(GODOT) --headless --fixed-fps 60 --path . -s res://tools/diag_props.gd 2>&1 | tee $(LOG_DIR)/diag_props.log
 
 # ─────────────────────────────────────────────────────────────
 # 开发
