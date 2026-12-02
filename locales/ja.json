@@ -53,7 +53,7 @@
   "hud.rank": "順位",
   "hud.lap_done": "%d 周  %s",
   "hud.new_best": "ベスト更新！",
-  "hud.flipped": "転倒 · R で復帰",
+  "hud.flipped": "R で復帰",
   "hud.reset_done": "復帰しました",
   "load.title": "ダートラリー  読み込み…",
   "load.textures": "テクスチャ…",
