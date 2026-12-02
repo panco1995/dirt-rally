@@ -36,6 +36,14 @@ func push_message(text: String, duration: float = 2.0, color: Color = ACCENT) ->
 		_messages.pop_front()
 
 
+## 清掉所有临时提示。
+##
+## 暂停菜单要用：提示文字画在屏幕正中偏下，而暂停菜单也居中 ——
+## 不清掉的话「W 油门 · S 刹车 …」会从半透明的按钮后面透出来，两层字叠在一起。
+func clear_messages() -> void:
+	_messages.clear()
+
+
 func _process(delta: float) -> void:
 	for i in range(_messages.size() - 1, -1, -1):
 		_messages[i]["time"] = float(_messages[i]["time"]) - delta

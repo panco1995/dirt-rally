@@ -1,0 +1,88 @@
+class_name MenuTheme
+extends RefCounted
+## 菜单外观的公共部分：字体、配色、按钮样式。
+##
+## 主菜单（GameMenu）和暂停菜单（PauseMenu）共用这一套 —— 两个菜单长得不一样
+## 会很别扭，暂停菜单看上去应该是从主菜单里「长出来」的，而不是另一个游戏。
+##
+## 全部是静态的：这里只管样式，不持有任何状态。
+
+## 强调色：标题、focus、正在捕获按键的格子
+const ACCENT := Color(1.0, 0.78, 0.22)
+## 正文色
+const TEXT := Color(0.94, 0.94, 0.91)
+## 次要文字色（副标题、表头）
+const TEXT_DIM := Color(0.62, 0.63, 0.66)
+
+
+## 菜单字体：中文优先，找不到就一路退回系统默认。
+static func make_font() -> SystemFont:
+	var f := SystemFont.new()
+	f.font_names = PackedStringArray(["PingFang SC", "Hiragino Sans GB", "Microsoft YaHe",
+		"Noto Sans CJK SC", "Helvetica Neue", "sans-serif"])
+	f.font_weight = 500
+	return f
+
+
+## 按钮 / 标签的通用主题。
+static func build_theme() -> Theme:
+	var t := Theme.new()
+	var font := make_font()
+	t.set_font("font", "Button", font)
+	t.set_font("font", "Label", font)
+	t.set_font_size("font_size", "Button", 26)
+	t.set_font_size("font_size", "Label", 20)
+
+	var normal := StyleBoxFlat.new()
+	normal.bg_color = Color(1, 1, 1, 0.05)
+	normal.set_content_margin_all(12)
+	normal.set_corner_radius_all(4)
+	normal.border_width_bottom = 2
+	normal.border_color = Color(1, 1, 1, 0.10)
+
+	var hover := normal.duplicate() as StyleBoxFlat
+	hover.bg_color = Color(ACCENT.r, ACCENT.g, ACCENT.b, 0.16)
+	hover.border_color = ACCENT
+
+	var pressed := normal.duplicate() as StyleBoxFlat
+	pressed.bg_color = Color(ACCENT.r, ACCENT.g, ACCENT.b, 0.30)
+	pressed.border_color = ACCENT
+
+	var disabled := normal.duplicate() as StyleBoxFlat
+	disabled.bg_color = Color(1, 1, 1, 0.02)
+	disabled.border_color = Color(1, 1, 1, 0.05)
+
+	# focus 不画左侧竖条。
+	# 早先 focus 是「左侧 4px 橙边」，而每页打开时都会自动聚焦第一项，
+	# 于是每页第一项左边都杵着一根黄条，看着像列表被划了一道，非常干扰。
+	# 现在 focus 只剩一层极淡的底色 + 纯白字体，所有按钮统一走这一套样式。
+	var focus := StyleBoxFlat.new()
+	focus.bg_color = Color(1, 1, 1, 0.08)
+	focus.set_content_margin_all(12)
+	focus.set_corner_radius_all(4)
+
+	t.set_stylebox("normal", "Button", normal)
+	t.set_stylebox("hover", "Button", hover)
+	t.set_stylebox("pressed", "Button", pressed)
+	t.set_stylebox("disabled", "Button", disabled)
+	t.set_stylebox("focus", "Button", focus)
+	t.set_color("font_color", "Button", TEXT)
+	t.set_color("font_hover_color", "Button", Color(1, 1, 1))
+	t.set_color("font_focus_color", "Button", Color(1, 1, 1))
+	t.set_color("font_disabled_color", "Button", TEXT_DIM)
+	return t
+
+
+## 选项按钮的统一样式：固定宽度、整行居中、文字居中。
+##
+## 「按钮占满整行 + 文字靠左」看着空旷又别扭，所以这里固定宽度并居中。
+## 两个菜单都走这一套，外观才不会走样。
+static func make_option_button(text: String, width: float, font_size: int = 26, height: float = 52.0) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	b.add_theme_font_size_override("font_size", font_size)
+	b.custom_minimum_size = Vector2(width, height)
+	b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	b.focus_mode = Control.FOCUS_ALL
+	return b

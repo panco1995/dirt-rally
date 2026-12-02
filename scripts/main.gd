@@ -47,12 +47,15 @@ var prop_spots: Dictionary = {}
 var _demo_driver: AIDriver = null
 var _flip_hint_shown := false
 var _menu: GameMenu = null
+var _menu_layer: CanvasLayer = null   ## 主菜单那一层：拆世界时要留着它
+var _pause_menu: PauseMenu = null     ## 暂停菜单（游戏中按 Esc 弹出）
 var _skip_menu := false        ## 测试 / 调试直连：跳过主菜单直接进游戏
 var _no_menu := false          ## --nomenu：显式跳过主菜单（无头全量门禁用）
 var _force_menu := false       ## --menu：即使有 --shot 也显示菜单（用来截菜单图）
 var _menu_page := ""           ## --menupage <页名>：菜单直接打开某一页（截图 / 调试用）
 var _menu_capture := ""       ## --menucapture <动作>：进控制页并直接开始捕获该动作的按键
 var _menu_capture_slot := 0   ## --menucapture 的槽位（0 = 绑定1，1 = 绑定2）
+var _open_pause := false      ## --pause：世界建好就把暂停菜单弹出来（调试 / 截图用）
 var _selection: Dictionary = {} ## 菜单里选好的模式 / 车 / 地图 / 难度
 
 
@@ -60,6 +63,9 @@ func _ready() -> void:
 	_parse_cmdline()
 	if _skip_menu:
 		await _build_world()
+		_enable_pause()
+		if _open_pause and _pause_menu:
+			_pause_menu.open()
 	else:
 		_setup_menu()
 	if _pick.x >= 0:
@@ -73,6 +79,7 @@ func _setup_menu() -> void:
 	var layer := CanvasLayer.new()
 	layer.layer = 20
 	add_child(layer)
+	_menu_layer = layer
 	_menu = GameMenu.new()
 	_menu.name = "GameMenu"
 	layer.add_child(_menu)
@@ -93,10 +100,16 @@ func _on_menu_start(config: Dictionary) -> void:
 	await _build_world()
 	if _menu:
 		_menu.visible = false
+	_enable_pause()
 
 
 ## 构建世界并开赛（菜单路径与测试直连共用）
 func _build_world() -> void:
+	# 从主菜单再开一局时，上一局的世界已经被拆掉了，但几个数组里可能还留着
+	# 已释放的节点引用 —— 不清的话检查点会变成 20 个、AI 会变成 6 台。
+	gates.clear()
+	ai_cars.clear()
+	ai_drivers.clear()
 	if _skip_menu:
 		_setup_loading()
 	await _stage("生成材质与贴图…")
@@ -119,9 +132,104 @@ func _build_world() -> void:
 	_build_environment()
 	_build_hud()
 	_start_race()
+	_setup_pause_menu()
 	if _loading_layer:
 		_loading_layer.queue_free()
 		_loading_layer = null
+
+
+# ---------------------------------------------------------------- 暂停菜单
+
+## 建暂停菜单（游戏中按 Esc 弹出）。
+##
+## 放在世界生成完之后：菜单本身跟世界没关系，但玩家在加载的间隙按 Esc
+## 不该弹出一个「暂停」——那时候比赛还没开始，暂停没有意义。
+func _setup_pause_menu() -> void:
+	if _pause_menu != null:
+		return
+	var layer := CanvasLayer.new()
+	# 比主菜单（20）高，也比 HUD（5）高：暂停菜单是当下最上层的东西。
+	layer.layer = 30
+	add_child(layer)
+	_pause_menu = PauseMenu.new()
+	_pause_menu.name = "PauseMenu"
+	layer.add_child(_pause_menu)
+	_pause_menu.resume_requested.connect(_on_pause_resume)
+	_pause_menu.restart_requested.connect(_on_pause_restart)
+	_pause_menu.main_menu_requested.connect(_on_pause_main_menu)
+	_pause_menu.quit_requested.connect(_on_pause_quit)
+	_pause_menu.opened.connect(_on_pause_opened)
+
+
+## 允许 Esc 打开暂停菜单。主菜单还开着的时候不能开 ——
+## 那时候主菜单自己就要处理 Esc（返回上一层）。
+func _enable_pause() -> void:
+	if _pause_menu:
+		_pause_menu.can_open = true
+
+
+## 暂停菜单 · 继续
+func _on_pause_resume() -> void:
+	if _pause_menu:
+		_pause_menu.close()
+
+
+## 暂停菜单弹出来之前先把 HUD 的临时提示清掉：
+## 提示文字画在屏幕正中偏下，暂停菜单也居中，两层字叠在一起很难看。
+func _on_pause_opened() -> void:
+	if hud:
+		hud.clear_messages()
+
+
+## 暂停菜单 · 重新开始：把这一局从头来一遍（车回到起点，倒计时重来）
+func _on_pause_restart() -> void:
+	if _pause_menu:
+		_pause_menu.close()
+	_restart()
+
+
+## 暂停菜单 · 返回主菜单：把整个世界拆掉，主菜单重新露出来
+func _on_pause_main_menu() -> void:
+	_teardown_world()
+	if _menu:
+		# 上一局开赛时 set_loading(true) 把按钮全禁用了，这里放开
+		_menu.set_loading(false)
+		_menu.visible = true
+		_menu.goto_page("main")
+
+
+## 暂停菜单 · 退出游戏
+func _on_pause_quit() -> void:
+	get_tree().quit()
+
+
+## 把整个玩法世界拆掉：地形、道具、检查点、车辆、AI、HUD、相机、音效、环境光 ——
+## 这些都是 main 的直接子节点，只有主菜单那一层要留下。
+##
+## 用的是 queue_free 而不是 free：这里是在输入回调里触发的，
+## 立刻释放节点可能撞上正在处理的物理回调。
+func _teardown_world() -> void:
+	get_tree().paused = false
+	for c in get_children():
+		if _menu_layer != null and c == _menu_layer:
+			continue
+		c.queue_free()
+	# 引用全部作废：这些节点这一帧之后才真正释放，
+	# 但数组里的引用再留着，下一局 _build_world 就会往里追加。
+	gates.clear()
+	ai_cars.clear()
+	ai_drivers.clear()
+	_demo_driver = null
+	_flip_hint_shown = false
+	_player_idx = 0
+	hud = null
+	camera = null
+	audio = null
+	sfx = null
+	race = null
+	player = null
+	world = {}
+	_pause_menu = null
 
 
 ## 调试：屏幕坐标拾取，看射线打到了什么
@@ -218,6 +326,9 @@ func _parse_cmdline() -> void:
 				_menu_capture_slot = int(args[i + 1])
 				i += 1
 			_force_menu = true
+		elif args[i] == "--pause":
+			# 调试 / 截图用：世界建好就把暂停菜单弹出来
+			_open_pause = true
 	# 无头脚本模式（-s / --script）、显式 --nomenu 与调试模式（--shot / --autodrive / --pick）
 	# 都直接进游戏，不弹菜单 —— 否则无头测试会卡在菜单上。
 	_skip_menu = (_no_menu or _has_script_arg() or _demo_autopilot or _pick.x >= 0) and not _force_menu
@@ -547,6 +658,8 @@ func _start_race() -> void:
 	race.start_countdown()
 	if hud:
 		hud.push_message("W 油门 · S 刹车 · A/D 转向 · 空格手刹 · R 复位", 4.0, Color(0.9, 0.95, 1.0))
+		# 暂停菜单是 Esc 唤起的，不提示一下没人知道
+		hud.push_message("Esc 暂停菜单", 4.0, Color(0.9, 0.95, 1.0))
 
 
 # ---------------------------------------------------------------- 运行时

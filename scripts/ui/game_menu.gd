@@ -12,6 +12,20 @@ extends Control
 
 signal start_game(config: Dictionary)
 signal quit_game()
+## 覆盖模式下玩家从设置页退出了（暂停菜单据此把设置收起来）
+signal dismissed()
+
+
+## 覆盖模式：这套菜单被当成「暂停菜单里的设置」用，而不是独立的主菜单。
+##
+## 和普通主菜单的差别只有三处：
+##   * 背景是一层压暗，游戏画面透在后面（普通主菜单是不透明的渐变）
+##   * 一进来就停在「设置」页
+##   * 从「设置」页再按「返回」不是退回主菜单，而是发 dismissed ——
+##     暂停菜单要据此把设置收起来、回到暂停菜单
+##
+## 页面、按钮、改键、难度这些逻辑跟主菜单完全共用，不复制第二套。
+var overlay := false
 
 enum Page { MAIN, MODE, CAR, MAP, SETTINGS, CONTROLS, DIFFICULTY }
 
@@ -23,9 +37,11 @@ const CONTENT_WIDTH := 440.0
 ## 动作名列的宽度，让绑定列对齐成一张表
 const NAME_COL_WIDTH := 180.0
 
-const ACCENT := Color(1.0, 0.78, 0.22)
-const TEXT := Color(0.94, 0.94, 0.91)
-const TEXT_DIM := Color(0.62, 0.63, 0.66)
+## 配色与字体样式都在 MenuTheme 里 —— 暂停菜单用的是同一套，
+## 两个菜单长得不一样会很别扭。
+const ACCENT := MenuTheme.ACCENT
+const TEXT := MenuTheme.TEXT
+const TEXT_DIM := MenuTheme.TEXT_DIM
 const PANEL_BG := Color(0.05, 0.06, 0.08, 0.72)
 
 ## 游戏模式。时间赛标为未实现，菜单里不可选。
@@ -86,7 +102,15 @@ func _ready() -> void:
 	_gi = _find_input()
 	_build_theme()
 	_build_ui()
-	_show_page(Page.MAIN)
+	if overlay:
+		# 覆盖模式：栈底压着 MAIN（页面还是照样建），但只停在「设置」页。
+		# 从设置页「返回」时 _pop() 会发现只剩两层并发 dismissed，
+		# 所以永远不会退回主菜单。
+		var stack: Array[int] = [Page.MAIN, Page.SETTINGS]
+		_stack = stack
+		_show_page(Page.SETTINGS)
+	else:
+		_show_page(Page.MAIN)
 
 
 # ---------------------------------------------------------------- 构建
@@ -103,75 +127,40 @@ func _find_input() -> InputBindings:
 
 
 func _build_theme() -> void:
-	_font = SystemFont.new()
-	_font.font_names = PackedStringArray(["PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
-		"Noto Sans CJK SC", "Helvetica Neue", "sans-serif"])
-	_font.font_weight = 500
-
-	var t := Theme.new()
-	t.set_font("font", "Button", _font)
-	t.set_font("font", "Label", _font)
-	t.set_font_size("font_size", "Button", 26)
-	t.set_font_size("font_size", "Label", 20)
-
-	var normal := StyleBoxFlat.new()
-	normal.bg_color = Color(1, 1, 1, 0.05)
-	normal.set_content_margin_all(12)
-	normal.set_corner_radius_all(4)
-	normal.border_width_bottom = 2
-	normal.border_color = Color(1, 1, 1, 0.10)
-
-	var hover := normal.duplicate() as StyleBoxFlat
-	hover.bg_color = Color(ACCENT.r, ACCENT.g, ACCENT.b, 0.16)
-	hover.border_color = ACCENT
-
-	var pressed := normal.duplicate() as StyleBoxFlat
-	pressed.bg_color = Color(ACCENT.r, ACCENT.g, ACCENT.b, 0.30)
-	pressed.border_color = ACCENT
-
-	var disabled := normal.duplicate() as StyleBoxFlat
-	disabled.bg_color = Color(1, 1, 1, 0.02)
-	disabled.border_color = Color(1, 1, 1, 0.05)
-
-	# 焦点不再画左侧竖条。
-	# 之前 focus 是「左侧 4px 橙边」，而每页打开时 _focus_first 会自动聚焦第一项，
-	# 于是每页第一项左边都杵着一根黄条，看着像列表被划了一道，非常干扰。
-	# 现在 focus 只剩一层极淡的底色 + 纯白字体，所有按钮统一走这一套样式，
-	# 没有任何一个按钮单独画竖条。
-	var focus := StyleBoxFlat.new()
-	focus.bg_color = Color(1, 1, 1, 0.08)
-	focus.set_content_margin_all(12)
-	focus.set_corner_radius_all(4)
-
-	t.set_stylebox("normal", "Button", normal)
-	t.set_stylebox("hover", "Button", hover)
-	t.set_stylebox("pressed", "Button", pressed)
-	t.set_stylebox("disabled", "Button", disabled)
-	t.set_stylebox("focus", "Button", focus)
-	t.set_color("font_color", "Button", TEXT)
-	t.set_color("font_hover_color", "Button", Color(1, 1, 1))
-	t.set_color("font_focus_color", "Button", Color(1, 1, 1))
-	t.set_color("font_disabled_color", "Button", TEXT_DIM)
-	theme = t
+	# 样式在 MenuTheme 里（主菜单和暂停菜单共用同一套）。
+	# 这里只留一份字体引用，_font 留着是为了别处要用同一份字体。
+	_font = MenuTheme.make_font()
+	theme = MenuTheme.build_theme()
 
 
 func _build_ui() -> void:
-	# 背景：竖向渐变（夜色天空 → 沙地）
-	var grad := Gradient.new()
-	grad.set_color(0, Color(0.05, 0.07, 0.13))
-	grad.set_color(1, Color(0.22, 0.15, 0.10))
-	var tex := GradientTexture2D.new()
-	tex.gradient = grad
-	tex.width = 8
-	tex.height = 256
-	tex.fill_from = Vector2(0, 0)
-	tex.fill_to = Vector2(0, 1)
-	var bg := TextureRect.new()
-	bg.texture = tex
-	bg.stretch_mode = TextureRect.STRETCH_SCALE
-	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(bg)
+	if overlay:
+		# 覆盖模式：一层压暗，游戏画面透在后面。
+		# 不画主菜单那张渐变图 —— 它是不透明的，会把整个游戏挡死。
+		# 压得比暂停菜单（0.55）更暗：设置页的按钮是半透明的，
+		# 背后要是太亮，字和画面就糊在一起了。
+		var dim := ColorRect.new()
+		dim.color = Color(0.02, 0.03, 0.05, 0.88)
+		dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		dim.mouse_filter = Control.MOUSE_FILTER_STOP
+		add_child(dim)
+	else:
+		# 背景：竖向渐变（夜色天空 → 沙地）
+		var grad := Gradient.new()
+		grad.set_color(0, Color(0.05, 0.07, 0.13))
+		grad.set_color(1, Color(0.22, 0.15, 0.10))
+		var tex := GradientTexture2D.new()
+		tex.gradient = grad
+		tex.width = 8
+		tex.height = 256
+		tex.fill_from = Vector2(0, 0)
+		tex.fill_to = Vector2(0, 1)
+		var bg := TextureRect.new()
+		bg.texture = tex
+		bg.stretch_mode = TextureRect.STRETCH_SCALE
+		bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(bg)
 
 	_root_box = VBoxContainer.new()
 	_root_box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -325,17 +314,15 @@ func _build_page(page: int, page_title: String, options: Array, big: bool = fals
 
 
 func _make_option_button(o: Dictionary) -> Button:
-	var b := Button.new()
-	b.text = o.get("text", "")
+	# 样式（固定宽度 + 整行居中 + 文字居中）统一在 MenuTheme 里，
+	# 暂停菜单用的是同一套，两个菜单才不会长得不一样。
+	var b := MenuTheme.make_option_button(
+		str(o.get("text", "")),
+		float(o.get("width", CONTENT_WIDTH)),
+		int(o.get("font_size", 26)),
+		float(o.get("row_height", 52)))
 	b.disabled = not o.get("enabled", true)
 	b.set_meta("orig_disabled", b.disabled)
-	b.alignment = HORIZONTAL_ALIGNMENT_CENTER
-	var fs := int(o.get("font_size", 26))
-	b.add_theme_font_size_override("font_size", fs)
-	# 固定宽度 + 居中：不再占满整行
-	b.custom_minimum_size = Vector2(float(o.get("width", CONTENT_WIDTH)), float(o.get("row_height", 52)))
-	b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	b.focus_mode = Control.FOCUS_ALL
 	var cb: Callable = o.get("cb", Callable())
 	if cb.is_valid():
 		b.pressed.connect(cb)
@@ -351,8 +338,23 @@ func _push(page: int) -> void:
 
 func _pop() -> void:
 	if _stack.size() > 1:
+		# 覆盖模式：栈底是 [MAIN, SETTINGS]。从「设置」页退回时
+		# 不是回主菜单（覆盖模式下没有主菜单），而是告诉调用方「设置收起来了」。
+		if overlay and _stack.size() == 2:
+			dismissed.emit()
+			return
 		_stack.pop_back()
 	_show_page(_stack[_stack.size() - 1])
+
+
+## 退回上一层。覆盖模式下由宿主（暂停菜单）调用 —— Esc 归它管。
+func go_back() -> void:
+	_pop()
+
+
+## 让当前页的第一个可点按钮拿到焦点（覆盖模式刚显示出来时用）
+func focus_current() -> void:
+	_focus_first(_stack[_stack.size() - 1])
 
 
 func _show_page(page: int) -> void:
@@ -667,6 +669,16 @@ func _input(event: InputEvent) -> void:
 
 ## Esc：关掉捕获 / 弹出上一层
 func _unhandled_input(event: InputEvent) -> void:
+	# 覆盖模式下 Esc 交给宿主（暂停菜单）统一处理：
+	# 它得知道 Esc 是「退回上一层」还是「关掉设置、回到暂停菜单」。
+	if overlay:
+		return
+	# 菜单收起时不响应 Esc。
+	# 游戏进行中主菜单是藏着的，这时候 Esc 归暂停菜单管（弹暂停菜单）；
+	# 主菜单还在栈里（选车 / 选地图那几页）时若还照常弹栈，
+	# 玩家按 Esc 会把一个看不见的菜单栈悄悄改掉，暂停菜单也收不到这个 Esc。
+	if not visible:
+		return
 	if not _capturing.is_empty():
 		return
 	if event.is_action_pressed("ui_cancel"):
