@@ -287,7 +287,6 @@ meta 里，换语言时照着 key 把整块界面重刷一遍（`GameMenu._refre
 
 | 位置 | 改前 | 改后（英 / 中 / 日） |
 |---|---|---|
-| 开局操作提示 | `W 油门 · S 刹车 · A/D 转向 · 空格手刹 · R 复位` | `WASD drive · Space handbrake · R reset` / `WASD 驾驶 · 空格手刹 · R 复位` / `WASD 走行 · Space ハンドブレーキ · R 復帰` |
 | 翻车提示 | `车辆翻车了，按 R 复位` | `Flipped · R to reset` / `翻车了 · 按 R 复位` / `転倒 · R で復帰` |
 | 加载阶段 | `生成材质与贴图…` | `Textures…` / `材质与贴图…` / `テクスチャ…` |
 | 副标题 | `D I R T   R A L L Y`（固定） | 英文留空 —— 英文标题本来就是 `Dirt Rally`，再挂一遍品牌名是重复 |

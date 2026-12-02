@@ -672,10 +672,6 @@ func _start_race() -> void:
 	player.steer = 0.0
 	player.park()
 	race.start_countdown()
-	if hud:
-		hud.push_message(I18n.t("hud.controls_hint"), 4.0, Color(0.9, 0.95, 1.0))
-		# 暂停菜单是 Esc 唤起的，不提示一下没人知道
-		hud.push_message(I18n.t("hud.pause_hint"), 4.0, Color(0.9, 0.95, 1.0))
 
 
 # ---------------------------------------------------------------- 运行时
