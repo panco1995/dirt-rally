@@ -10,7 +10,6 @@ const ACTIONS := {
 	"steer_right": [KEY_D, KEY_RIGHT],
 	"handbrake": [KEY_SPACE],
 	"reset_car": [KEY_R],
-	"restart_race": [KEY_ENTER],
 	"toggle_hud": [KEY_H],
 }
 
@@ -22,7 +21,6 @@ const ACTION_LABELS := {
 	"steer_right": "右转",
 	"handbrake": "手刹",
 	"reset_car": "复位到检查点",
-	"restart_race": "重开比赛",
 	"toggle_hud": "HUD 开关",
 }
 

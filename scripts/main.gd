@@ -736,11 +736,11 @@ func _handle_input() -> void:
 			if not player.hold_brake:
 				player.park()
 		else:
-			# 比赛结束：车自然滑行减速，停下后自动锁住（避免在坡上慢慢往后溜）
+			# 比赛结束：车自然滑行减速，停下后自动锁住（避免在坡上慢慢往后溜）。
+			# 重开不用键盘了 —— 结束时弹出来的结算页上有「重新开始」按钮，
+			# 焦点就落在它上面，按 Enter 直接触发。
 			player.unpark()
 			player.auto_park = true
-		if race.state == RaceManager.State.FINISHED and Input.is_action_just_pressed("restart_race"):
-			_restart()
 		return
 	if player.hold_brake:
 		player.unpark()

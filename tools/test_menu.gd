@@ -31,7 +31,7 @@ const EXPECT_BUTTONS := {
 	GameMenu.Page.CAR: 1,         ## 越野赛车
 	GameMenu.Page.MAP: 1,         ## 沙漠环形赛道
 	GameMenu.Page.SETTINGS: 4,    ## 控制 / 难度 / 图形 / 返回
-	GameMenu.Page.CONTROLS: 18,   ## 8 个动作 x 2 个绑定格子 + 恢复默认按键 + 返回
+	GameMenu.Page.CONTROLS: 16,   ## 7 个动作 x 2 个绑定格子 + 恢复默认按键 + 返回
 	GameMenu.Page.DIFFICULTY: 4,  ## 简单 / 中等 / 困难 / 返回
 }
 

@@ -845,7 +845,7 @@ $GODOT --headless --fixed-fps 60 --path . -s res://tools/test_ai_seeds.gd
 | 2 | `RallyCar.hold_brake` | 驻车期间不给驱动力、不触发倒车分支、四个轮子抱死 |
 | 3 | `RallyCar.auto_park` | 比赛结束：车自然滑行减速，**停稳后自动锁住位姿**（否则会在坡上慢慢后溜） |
 | 4 | `AIDriver` 未起步时 `car.park()`，起步后 `car.unpark()` | 替代原来的 `brake_input = 1.0` |
-| 5 | `main.gd` 倒计时时 `player.park()`，GO! 时 `unpark()`；比赛结束时改为自然滑行 + `auto_park` | 玩家车同理；`restart_race` 时重新 `park()` |
+| 5 | `main.gd` 倒计时时 `player.park()`，GO! 时 `unpark()`；比赛结束时改为自然滑行 + `auto_park` | 玩家车同理；重开比赛时重新 `park()` |
 
 位姿钉死放在 `_physics_process` 末尾（物理步之后），所以轮胎外观仍然用当帧的接触点算，
 不会因为锁死而错位。
