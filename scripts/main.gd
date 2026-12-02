@@ -7,6 +7,8 @@ const TOTAL_LAPS := 3
 const GATE_COUNT := 10
 const AI_COUNT := 3
 const SEED := 20260901
+## 加载阶段总数（进度条按这个算百分比）
+const STAGE_TOTAL := 8
 
 var lib: MaterialLib
 var field: TerrainField
@@ -26,8 +28,9 @@ var _last_yaw := 0.0
 var _player_progress := 0.0
 var _player_idx := 0
 var _progress_timer := 0.0
-var _loading_label: Label
+var _loading_screen: LoadingScreen = null
 var _loading_layer: CanvasLayer
+var _stage_index := 0      ## 已经走了几个加载阶段（算进度条用）
 var _shot_path := ""
 var _shot_delay := 6.0
 var _demo_autopilot := false
@@ -112,8 +115,9 @@ func _build_world() -> void:
 	gates.clear()
 	ai_cars.clear()
 	ai_drivers.clear()
-	if _skip_menu:
-		_setup_loading()
+	# 加载页两种路径都要有：从主菜单进来时它盖在主菜单上面，
+	# 直接起（--nomenu）时它就是唯一的界面。
+	_setup_loading()
 	await _stage(I18n.t("load.textures"))
 	lib = MaterialLib.new(SEED)
 	await _stage(I18n.t("load.path"))
@@ -133,11 +137,28 @@ func _build_world() -> void:
 	await _stage(I18n.t("load.ready"))
 	_build_environment()
 	_build_hud()
-	_start_race()
 	_setup_pause_menu()
+	# 加载完了不直接开赛：让玩家看一眼、按任意键开始
+	await _wait_for_start()
 	if _loading_layer:
 		_loading_layer.queue_free()
 		_loading_layer = null
+		_loading_screen = null
+	_start_race()
+
+
+## 加载完之后的「按任意键开始」。
+##
+## 等待期间把树冻住：不然车会在加载界面底下溜走，倒计时也会自己走完。
+## 加载页是 PROCESS_MODE_ALWAYS，暂停的树照样收得到按键。
+func _wait_for_start() -> void:
+	if _loading_screen == null:
+		return
+	get_tree().paused = true
+	_loading_screen.set_progress(1.0)
+	_loading_screen.wait_for_start()
+	await _loading_screen.start_requested
+	get_tree().paused = false
 
 
 # ---------------------------------------------------------------- 暂停菜单
@@ -286,9 +307,10 @@ func _has_script_arg() -> bool:
 
 ## 调试用：延时截图后退出
 func _capture_shot() -> void:
-	await get_tree().create_timer(_shot_delay).timeout
-	await get_tree().process_frame
-	await get_tree().process_frame
+	# 计时器要 process_always：加载页等玩家按键时树是暂停的，
+	# 暂停时 process_frame 不一定会发，等不到就卡住，截图永远出不来。
+	await get_tree().create_timer(_shot_delay, true).timeout
+	await get_tree().create_timer(0.1, true).timeout
 	var img := get_viewport().get_texture().get_image()
 	var err := img.save_png(_shot_path)
 	print("[shot] saved=%s err=%d" % [_shot_path, err])
@@ -352,26 +374,28 @@ func _parse_cmdline() -> void:
 		print("[shot] 截图模式: %s (延迟 %.1fs)" % [_shot_path, _shot_delay])
 
 
+## 加载界面：标题 + 动态进度条 + 阶段文案。
+##
+## 层号 40：比主菜单（20）和暂停菜单（30）都高 ——
+## 从主菜单点「开始游戏」之后，加载页要盖住整个主菜单。
 func _setup_loading() -> void:
+	if _loading_layer:
+		return
 	_loading_layer = CanvasLayer.new()
-	_loading_layer.layer = 10
+	_loading_layer.layer = 40
 	add_child(_loading_layer)
-	var panel := ColorRect.new()
-	panel.color = Color(0.06, 0.07, 0.09, 1.0)
-	panel.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_loading_layer.add_child(panel)
-	_loading_label = Label.new()
-	_loading_label.text = I18n.t("load.title")
-	_loading_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_loading_label.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_loading_label.add_theme_font_size_override("font_size", 26)
-	_loading_label.add_theme_color_override("font_color", Color(1.0, 0.78, 0.22))
-	_loading_layer.add_child(_loading_label)
+	_loading_screen = LoadingScreen.new()
+	_loading_screen.name = "LoadingScreen"
+	_loading_layer.add_child(_loading_screen)
 
 
+
+## 推进一个加载阶段。进度条只改目标值，显示值平滑追过去。
 func _stage(text: String) -> void:
-	if _loading_label:
-		_loading_label.text = text
+	_stage_index += 1
+	if _loading_screen:
+		_loading_screen.set_stage(text)
+		_loading_screen.set_progress(float(_stage_index) / float(STAGE_TOTAL))
 	await get_tree().process_frame
 
 

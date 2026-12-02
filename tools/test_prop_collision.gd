@@ -43,6 +43,24 @@ var _seen: Array[String] = []
 var _bad := 0
 
 
+## 模拟玩家在加载页按任意键开始（跳过那 5 秒等待）。
+##
+## 用 Input.parse_input_event 真的塞一个按键进去 ——
+## 走的是玩家实际会走的那条路（_unhandled_input）。
+## 按下之后紧跟着补一个抬起，不然这个键会一直处于「按住」状态。
+func _press_start_key() -> void:
+	var down := InputEventKey.new()
+	down.keycode = KEY_SPACE
+	down.physical_keycode = KEY_SPACE
+	down.pressed = true
+	Input.parse_input_event(down)
+	var up := InputEventKey.new()
+	up.keycode = KEY_SPACE
+	up.physical_keycode = KEY_SPACE
+	up.pressed = false
+	Input.parse_input_event(up)
+
+
 func _initialize() -> void:
 	print("=== 道具碰撞门禁 ===")
 	print("  判据: 撞到障碍时必须被挡住；且车的 collision_mask 必须包含道具层")
@@ -52,8 +70,13 @@ func _initialize() -> void:
 
 func _process(_delta: float) -> bool:
 	if not _ready_done:
-		# main.gd 的 _ready 里有多个 await（逐阶段加载），等车组装完再测
+		# main.gd 的 _ready 里有多个 await（逐阶段加载 + 等玩家按任意键开始），
+		# 等加载页撤了再测 —— 那之前树是暂停的，物理不跑，撞击盒不会动。
 		if _main.get("player") == null:
+			return false
+		# 加载页停在「按任意键开始」，按一下跳过等待
+		_press_start_key()
+		if _main.get("_loading_layer") != null:
 			return false
 		_ready_done = true
 		return false

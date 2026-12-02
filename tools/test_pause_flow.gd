@@ -15,6 +15,7 @@ extends SceneTree
 const SETTLE_FRAMES := 5     ## 等主菜单建好
 const BUILD_FRAMES := 130   ## 等世界生成完（_build_world 每个阶段 await 一帧）
 const FREEZE_FRAMES := 40   ## 暂停期间要过的帧数
+const START_FRAMES := 30    ## 按键开始之后，等比赛真正开起来的帧数
 const TIMEOUT_FRAMES := 1200 ## 兜底：20 秒还没跑完就判超时
 
 var _main: MainGame
@@ -52,49 +53,54 @@ func _process(_delta: float) -> bool:
 				_phase = 2
 				_drive_menu()
 		2:
+			# 加载页停在「按任意键开始」，按一下才开赛
 			if _frame >= SETTLE_FRAMES + BUILD_FRAMES:
 				_phase = 3
-				_verify_world()
+				_press_start_key()
 		3:
-			# 暂停中：等若干帧，看世界是不是真的冻住了
-			if _frame >= SETTLE_FRAMES + BUILD_FRAMES + FREEZE_FRAMES:
+			if _frame >= SETTLE_FRAMES + BUILD_FRAMES + START_FRAMES:
 				_phase = 4
-				_verify_frozen()
+				_verify_world()
 		4:
-			# 继续之后倒计时要重新走起来；顺便把设置页也走一遍
-			if _frame >= SETTLE_FRAMES + BUILD_FRAMES + FREEZE_FRAMES + 10:
+			# 暂停中：等若干帧，看世界是不是真的冻住了
+			if _frame >= SETTLE_FRAMES + BUILD_FRAMES + START_FRAMES + FREEZE_FRAMES:
 				_phase = 5
-				_verify_resumed()
+				_verify_frozen()
 		5:
-			# 设置页开着：Esc 关掉设置，回到暂停菜单
-			if _frame >= SETTLE_FRAMES + BUILD_FRAMES + FREEZE_FRAMES + 15:
+			# 继续之后倒计时要重新走起来；顺便把设置页也走一遍
+			if _frame >= SETTLE_FRAMES + BUILD_FRAMES + START_FRAMES + FREEZE_FRAMES + 10:
 				_phase = 6
-				_close_settings()
+				_verify_resumed()
 		6:
-			if _frame >= SETTLE_FRAMES + BUILD_FRAMES + FREEZE_FRAMES + 20:
+			# 设置页开着：Esc 关掉设置，回到暂停菜单
+			if _frame >= SETTLE_FRAMES + BUILD_FRAMES + START_FRAMES + FREEZE_FRAMES + 15:
 				_phase = 7
-				_verify_restarted()
+				_close_settings()
 		7:
-			# 把这一局跑完：结算页该弹出来
-			if _frame >= SETTLE_FRAMES + BUILD_FRAMES + FREEZE_FRAMES + 25:
+			if _frame >= SETTLE_FRAMES + BUILD_FRAMES + START_FRAMES + FREEZE_FRAMES + 20:
 				_phase = 8
-				_finish_race()
+				_verify_restarted()
 		8:
-			if _frame >= SETTLE_FRAMES + BUILD_FRAMES + FREEZE_FRAMES + 30:
+			# 把这一局跑完：结算页该弹出来
+			if _frame >= SETTLE_FRAMES + BUILD_FRAMES + START_FRAMES + FREEZE_FRAMES + 25:
 				_phase = 9
-				_verify_result()
+				_finish_race()
 		9:
-			if _frame >= SETTLE_FRAMES + BUILD_FRAMES + FREEZE_FRAMES + 35:
+			if _frame >= SETTLE_FRAMES + BUILD_FRAMES + START_FRAMES + FREEZE_FRAMES + 30:
 				_phase = 10
-				_verify_back_to_menu()
+				_verify_result()
 		10:
-			if _frame >= SETTLE_FRAMES + BUILD_FRAMES + FREEZE_FRAMES + 40:
+			if _frame >= SETTLE_FRAMES + BUILD_FRAMES + START_FRAMES + FREEZE_FRAMES + 35:
 				_phase = 11
-				_drive_menu()
+				_verify_back_to_menu()
 		11:
-			# 从主菜单再开一局：世界要重新长出来，而且不能是两份
-			if _frame >= SETTLE_FRAMES + BUILD_FRAMES + FREEZE_FRAMES + 40 + BUILD_FRAMES:
+			if _frame >= SETTLE_FRAMES + BUILD_FRAMES + START_FRAMES + FREEZE_FRAMES + 40:
 				_phase = 12
+				_drive_menu()
+		12:
+			# 从主菜单再开一局：世界要重新长出来，而且不能是两份
+			if _frame >= SETTLE_FRAMES + BUILD_FRAMES + START_FRAMES + FREEZE_FRAMES + 40 + BUILD_FRAMES:
+				_phase = 13
 				_verify_rebuild()
 				_finish()
 				return true
@@ -102,6 +108,24 @@ func _process(_delta: float) -> bool:
 
 
 # ---------------------------------------------------------------- 流程
+
+## 模拟玩家在加载页按任意键开始。
+##
+## 用 Input.parse_input_event 真的塞一个按键进去 ——
+## 走的是玩家实际会走的那条路（_unhandled_input），不是直接调方法绕过去。
+## 按下之后紧跟着补一个抬起，不然这个键会一直处于「按住」状态。
+func _press_start_key() -> void:
+	var down := InputEventKey.new()
+	down.keycode = KEY_SPACE
+	down.physical_keycode = KEY_SPACE
+	down.pressed = true
+	Input.parse_input_event(down)
+	var up := InputEventKey.new()
+	up.keycode = KEY_SPACE
+	up.physical_keycode = KEY_SPACE
+	up.pressed = false
+	Input.parse_input_event(up)
+
 
 ## 真的按玩家会按的那几个按钮走一遍
 func _drive_menu() -> void:

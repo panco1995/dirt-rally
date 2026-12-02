@@ -56,6 +56,7 @@
   "hud.flipped": "R to reset",
   "hud.reset_done": "Back on track",
   "load.title": "Dirt Rally  Loading…",
+  "load.press_any_key": "Press any key to start",
   "load.textures": "Textures…",
   "load.path": "Track path…",
   "load.terrain": "Sculpting terrain…",
