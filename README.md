@@ -7,11 +7,21 @@
 
 ## 快速开始
 
+仓库根目录带 `Makefile`，日常命令直接用它：
+
+```bash
+make editor      # 用编辑器打开项目
+make run         # 直接运行
+make help        # 列出全部可用命令
+```
+
+等价的手动命令：
+
 ```bash
 GODOT=/Applications/Godot.app/Contents/MacOS/Godot   # Linux 上换成 godot，Windows 上换成 Godot_v4.7.2-stable_win64.exe
 
 # 用编辑器打开
-$GODOT --path .
+$GODOT --editor --path .
 
 # 直接运行
 $GODOT --path .
@@ -997,6 +1007,37 @@ $GODOT --path . res://tools/road_probe.tscn --out res://shots/probe
 ---
 
 ## 回归测试
+
+### 用 Makefile 跑（推荐）
+
+仓库根目录的 `Makefile` 把下面的命令都包好了，判红逻辑与 CI 完全一致。
+
+| 命令 | 作用 |
+|---|---|
+| `make help` | 列出所有目标（默认目标） |
+| `make check` | 跑全部门禁 + 无头全量，相当于本地跑一遍 CI |
+| `make gate` | 跑快速门禁（CI 的 `gate` job） |
+| `make gate-full` | 跑完整门禁（CI 的 `gate-full` job，多地图压测） |
+| `make headless` | 无头全量跑 600 帧，查 0 脚本错误 |
+| `make gates-list` | 列出所有门禁名字 |
+| `make test_xxx` | 跑单个门禁（名字见 `make gates-list`） |
+| `make bench` / `make diag` | 跑诊断脚本（只出数据，不判红） |
+| `make run` / `make editor` / `make import` | 运行 / 打开编辑器 / 导入资源 |
+| `make export` | 导出三个平台（需要先装好导出模板） |
+| `make clean` / `make distclean` | 删掉 `build/` / 连 `.godot/` 导入缓存一起删 |
+
+失败的日志在 `build/logs/<脚本名>.log`，命令返回非零退出码。
+
+> **门禁不能只看退出码。** Godot 的 `quit()` 失败时也返回 0，
+> 脚本编译失败更是直接返回 0 —— 只看退出码的门禁是假门禁。
+> 所以每个门禁都同时判两件事：退出码非 0，**且**日志里没有
+> `SCRIPT ERROR` / `Parse Error` / `Failed to load script`。与 CI 同一套逻辑。
+
+Godot 可执行文件按 `GODOT` 环境变量 → `~/Applications/Godot.app` →
+`/Applications/Godot.app` → PATH 上的 `godot` 的顺序自动找，
+认到哪个可以 `make help-godot` 查。Makefile 兼容 macOS 自带的 GNU Make 3.81。
+
+下面的原始命令是等价的写法，脚本想单独跑、或者要改参数时用。
 
 ### 怎么看当前数值
 
