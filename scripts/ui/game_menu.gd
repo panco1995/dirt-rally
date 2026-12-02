@@ -1,6 +1,6 @@
 class_name GameMenu
 extends Control
-## 主菜单系统：主菜单 / 游戏模式 / 选车 / 选地图 / 设置 / 控制 / 难度。
+## 菜单系统：主菜单 / 游戏模式 / 选车 / 选地图 / 设置 / 控制 / 难度 / 暂停。
 ##
 ## 全部用代码生成（项目里没有 .tscn UI），控件用标准 Control 节点而不是 _draw 自绘 ——
 ## 菜单要处理鼠标命中、焦点导航和按键捕获，自绘这些反而更容易出错。
@@ -9,25 +9,45 @@ extends Control
 ##
 ## 目前每页只有少量可选项（1 辆车、1 张图），但结构按「可扩展到多辆多图」写：
 ## 选项都是数据驱动的（MODES / CARS / MAPS 三个表），加内容只要改表。
+##
+## **一个类，两种模式**（见 Mode）：
+##   * Mode.MAIN —— 独立的主菜单，启动时显示的那套
+##   * Mode.PAUSE —— 游戏中的暂停菜单，盖在游戏画面上
+## 两种模式共用同一套页面、同一套样式（scripts/ui/menu_theme.gd），
+## 所以暂停菜单和设置页摆在一起看不出是两套东西。
 
 signal start_game(config: Dictionary)
 signal quit_game()
-## 覆盖模式下玩家从设置页退出了（暂停菜单据此把设置收起来）
-signal dismissed()
+## 暂停模式下玩家选了「继续 / 重新开始 / 返回主菜单 / 退出游戏」
+signal pause_action(action: PauseAction)
+## 暂停模式打开时发（main.gd 借此清掉 HUD 上的临时提示）
+signal opened()
+## 暂停模式关闭时发
+signal closed()
 
 
-## 覆盖模式：这套菜单被当成「暂停菜单里的设置」用，而不是独立的主菜单。
+## 这个实例扮演什么角色。
 ##
-## 和普通主菜单的差别只有三处：
-##   * 背景是一层压暗，游戏画面透在后面（普通主菜单是不透明的渐变）
-##   * 一进来就停在「设置」页
-##   * 从「设置」页再按「返回」不是退回主菜单，而是发 dismissed ——
-##     暂停菜单要据此把设置收起来、回到暂停菜单
+## Mode.MAIN：独立的主菜单。背景是那张不透明的渐变图，停在主菜单页，
+##   Esc 只弹栈、不退出。
 ##
-## 页面、按钮、改键、难度这些逻辑跟主菜单完全共用，不复制第二套。
-var overlay := false
+## Mode.PAUSE：游戏中的暂停菜单。盖在游戏画面上（背景换成一层压暗，
+##   游戏还隐约在后面），停在「暂停」页；「设置 / 控制 / 难度」是它内部的页面，
+##   跟主菜单共用同一套页面和改键逻辑。
+##   打开时把整棵树暂停（物理、_process、比赛计时一起冻住），
+##   所以这个模式必须 PROCESS_MODE_ALWAYS —— 暂停后默认节点不再处理输入，
+##   不设 ALWAYS 就再也收不到 Esc（开了就关不掉）。
+enum Mode { MAIN, PAUSE }
 
-enum Page { MAIN, MODE, CAR, MAP, SETTINGS, CONTROLS, DIFFICULTY }
+## 暂停页的四个动作。菜单只发信号，不自己改游戏状态。
+enum PauseAction { RESUME, RESTART, MAIN_MENU, QUIT }
+
+## 用法：mode 必须在进树之前设好（_ready 才知道该怎么搭）。
+var mode: Mode = Mode.MAIN
+## Esc 能不能打开暂停菜单。主菜单还开着 / 世界还在加载的时候不行。
+var can_open := false
+
+enum Page { MAIN, MODE, CAR, MAP, SETTINGS, CONTROLS, DIFFICULTY, PAUSE }
 
 ## 一个动作有几个绑定槽位（= 控制页表格里的「绑定1 / 绑定2」两列）
 const BIND_SLOTS := 2
@@ -99,16 +119,20 @@ func _ready() -> void:
 	# 容器不会按 anchor 拉伸 —— 表现为整块内容缩成内容宽度、挤在左上角。
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
+	if mode == Mode.PAUSE:
+		# 暂停模式：树被 pause 住之后默认节点不再处理输入，
+		# 不设 ALWAYS 就再也收不到 Esc —— 开了就关不掉，只能靠鼠标点「继续」。
+		process_mode = Node.PROCESS_MODE_ALWAYS
 	_gi = _find_input()
 	_build_theme()
 	_build_ui()
-	if overlay:
-		# 覆盖模式：栈底压着 MAIN（页面还是照样建），但只停在「设置」页。
-		# 从设置页「返回」时 _pop() 会发现只剩两层并发 dismissed，
-		# 所以永远不会退回主菜单。
-		var stack: Array[int] = [Page.MAIN, Page.SETTINGS]
+	if mode == Mode.PAUSE:
+		# 暂停菜单的栈底是「暂停」页：设置 / 控制 / 难度都是它内部的页面，
+		# 退回一层就回到暂停页，再退（Esc）才把整个菜单收起来。
+		var stack: Array[int] = [Page.PAUSE]
 		_stack = stack
-		_show_page(Page.SETTINGS)
+		_show_page(Page.PAUSE)
+		visible = false
 	else:
 		_show_page(Page.MAIN)
 
@@ -134,13 +158,13 @@ func _build_theme() -> void:
 
 
 func _build_ui() -> void:
-	if overlay:
-		# 覆盖模式：一层压暗，游戏画面透在后面。
+	if mode == Mode.PAUSE:
+		# 暂停模式：一层压暗，游戏画面透在后面。
 		# 不画主菜单那张渐变图 —— 它是不透明的，会把整个游戏挡死。
-		# 压得比暂停菜单（0.55）更暗：设置页的按钮是半透明的，
-		# 背后要是太亮，字和画面就糊在一起了。
+		# 压得比较狠：按钮底色是半透明白（0.05），背后要是太亮，
+		# 字和画面就糊在一起了。
 		var dim := ColorRect.new()
-		dim.color = Color(0.02, 0.03, 0.05, 0.88)
+		dim.color = Color(0.02, 0.03, 0.05, 0.85)
 		dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		dim.mouse_filter = Control.MOUSE_FILTER_STOP
 		add_child(dim)
@@ -204,6 +228,22 @@ func _build_ui() -> void:
 	])
 	_build_page(Page.CONTROLS, "控制", [], false, true)
 	_build_page(Page.DIFFICULTY, "难度", [])
+
+	# 暂停页只有暂停菜单用得上，主菜单里不建（省一份没人会看的控件）
+	if mode == Mode.PAUSE:
+		_build_page(Page.PAUSE, "暂停", [
+			{"text": "继续", "enabled": true,
+				"cb": func(): pause_action.emit(PauseAction.RESUME)},
+			{"text": "重新开始", "enabled": true,
+				"cb": func(): pause_action.emit(PauseAction.RESTART)},
+			# 「设置」是暂停菜单内部的页面：进设置 → 控制 / 难度，
+			# 「返回」一层层退回来，最后回到暂停页。
+			{"text": "设置", "enabled": true, "cb": func(): _open_settings()},
+			{"text": "返回主菜单", "enabled": true,
+				"cb": func(): pause_action.emit(PauseAction.MAIN_MENU)},
+			{"text": "退出游戏", "enabled": true,
+				"cb": func(): pause_action.emit(PauseAction.QUIT)},
+		])
 
 	_loading = Label.new()
 	_loading.text = "加载中…"
@@ -295,8 +335,10 @@ func _build_page(page: int, page_title: String, options: Array, big: bool = fals
 		items_host.add_child(b)
 		list.append(b)
 
-	# 子页面底部统一加「返回」
-	if page != Page.MAIN and page != Page.CAR and page != Page.MAP:
+	# 子页面底部统一加「返回」。
+	# 暂停页没有：它是根页面，「继续」就是退出去的意思，
+	# 再加一个「返回」只会让人分不清两个按钮的区别。
+	if page != Page.MAIN and page != Page.CAR and page != Page.MAP and page != Page.PAUSE:
 		host.add_child(_spacer(10))
 		var back := _make_option_button({
 			"text": "返回", "enabled": true,
@@ -336,25 +378,62 @@ func _push(page: int) -> void:
 	_show_page(page)
 
 
+## 进设置页。已经在那儿了就别再 push ——
+## 连点两下会叠出两层设置页，「返回」得按两次才出得来。
+func _open_settings() -> void:
+	if _stack[_stack.size() - 1] == Page.SETTINGS:
+		return
+	_push(Page.SETTINGS)
+
+
 func _pop() -> void:
 	if _stack.size() > 1:
-		# 覆盖模式：栈底是 [MAIN, SETTINGS]。从「设置」页退回时
-		# 不是回主菜单（覆盖模式下没有主菜单），而是告诉调用方「设置收起来了」。
-		if overlay and _stack.size() == 2:
-			dismissed.emit()
-			return
 		_stack.pop_back()
-	_show_page(_stack[_stack.size() - 1])
+		_show_page(_stack[_stack.size() - 1])
+		return
+	# 到底了：暂停模式直接把整个菜单收起来（Esc 退到底 = 继续游戏）。
+	# 主模式没有「返回」按钮，不会走到这里。
+	if mode == Mode.PAUSE:
+		close_pause()
 
 
-## 退回上一层。覆盖模式下由宿主（暂停菜单）调用 —— Esc 归它管。
+## 退回上一层。暂停模式：设置 / 控制 / 难度一层层退回暂停页，
+## 到底了（Esc）就关掉整个菜单。
 func go_back() -> void:
 	_pop()
 
 
-## 让当前页的第一个可点按钮拿到焦点（覆盖模式刚显示出来时用）
+## 让当前页的第一个可点按钮拿到焦点
 func focus_current() -> void:
 	_focus_first(_stack[_stack.size() - 1])
+
+
+# ---------------------------------------------------------------- 暂停模式
+
+## 打开暂停菜单：显示 + 暂停整棵树。
+##
+## 暂停之后物理、_process、比赛计时一起冻住：车停在原地、AI 不再跑、圈速不再走。
+func open_pause() -> void:
+	if visible:
+		return
+	visible = true
+	get_tree().paused = true
+	focus_current()
+	opened.emit()
+
+
+## 收起暂停菜单：隐藏 + 解除暂停。
+func close_pause() -> void:
+	if not visible:
+		return
+	visible = false
+	get_tree().paused = false
+	closed.emit()
+
+
+## 暂停菜单是否开着
+func is_pause_open() -> bool:
+	return visible
 
 
 func _show_page(page: int) -> void:
@@ -669,9 +748,17 @@ func _input(event: InputEvent) -> void:
 
 ## Esc：关掉捕获 / 弹出上一层
 func _unhandled_input(event: InputEvent) -> void:
-	# 覆盖模式下 Esc 交给宿主（暂停菜单）统一处理：
-	# 它得知道 Esc 是「退回上一层」还是「关掉设置、回到暂停菜单」。
-	if overlay:
+	# 暂停模式：Esc 在「设置 / 控制 / 难度」里是退回上一层，
+	# 到了「暂停」页（根页面）就是继续游戏。
+	if mode == Mode.PAUSE:
+		if not event.is_action_pressed("ui_cancel"):
+			return
+		if _capturing.is_empty():
+			if visible:
+				go_back()
+			elif can_open:
+				open_pause()
+			get_viewport().set_input_as_handled()
 		return
 	# 菜单收起时不响应 Esc。
 	# 游戏进行中主菜单是藏着的，这时候 Esc 归暂停菜单管（弹暂停菜单）；
@@ -712,13 +799,16 @@ func goto_page(page_name: String) -> void:
 		"settings": target = Page.SETTINGS
 		"controls": target = Page.CONTROLS
 		"difficulty": target = Page.DIFFICULTY
+		"pause": target = Page.PAUSE
 	if target < 0:
 		return
+	# 栈底随模式走：主菜单的根是主菜单页，暂停菜单的根是暂停页。
+	var root := Page.PAUSE if mode == Mode.PAUSE else Page.MAIN
 	# 分开写而不是用三元表达式：三元里数组字面量会被推断成无类型 Array，
 	# 赋给 Array[int] 会报 "Trying to assign an array of type Array"。
 	# 这里再显式声明成 Array[int]，免得字面量被当成无类型数组。
-	var new_stack: Array[int] = [Page.MAIN]
-	if target != Page.MAIN:
+	var new_stack: Array[int] = [root]
+	if target != root:
 		new_stack.append(target)
 	_stack = new_stack
 	_show_page(target)

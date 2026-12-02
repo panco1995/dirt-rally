@@ -48,7 +48,7 @@ var _demo_driver: AIDriver = null
 var _flip_hint_shown := false
 var _menu: GameMenu = null
 var _menu_layer: CanvasLayer = null   ## 主菜单那一层：拆世界时要留着它
-var _pause_menu: PauseMenu = null     ## 暂停菜单（游戏中按 Esc 弹出）
+var _pause_menu: GameMenu = null     ## 暂停菜单（主菜单那套，Mode.PAUSE）
 var _skip_menu := false        ## 测试 / 调试直连：跳过主菜单直接进游戏
 var _no_menu := false          ## --nomenu：显式跳过主菜单（无头全量门禁用）
 var _force_menu := false       ## --menu：即使有 --shot 也显示菜单（用来截菜单图）
@@ -65,7 +65,7 @@ func _ready() -> void:
 		await _build_world()
 		_enable_pause()
 		if _open_pause and _pause_menu:
-			_pause_menu.open()
+			_pause_menu.open_pause()
 	else:
 		_setup_menu()
 	if _pick.x >= 0:
@@ -142,8 +142,12 @@ func _build_world() -> void:
 
 ## 建暂停菜单（游戏中按 Esc 弹出）。
 ##
-## 放在世界生成完之后：菜单本身跟世界没关系，但玩家在加载的间隙按 Esc
-## 不该弹出一个「暂停」——那时候比赛还没开始，暂停没有意义。
+## 用的是主菜单那套 GameMenu（Mode.PAUSE）：页面、按钮、样式都是同一份代码，
+## 暂停菜单和设置页不会长得不一样 —— 之前暂停菜单自己画了一套按钮，
+## 和设置页摆在一起一眼就看出是两套东西。
+##
+## 放在世界生成完之后：玩家在加载的间隙按 Esc 不该弹出一个「暂停」——
+## 那时候比赛还没开始，暂停没有意义。
 func _setup_pause_menu() -> void:
 	if _pause_menu != null:
 		return
@@ -151,13 +155,12 @@ func _setup_pause_menu() -> void:
 	# 比主菜单（20）高，也比 HUD（5）高：暂停菜单是当下最上层的东西。
 	layer.layer = 30
 	add_child(layer)
-	_pause_menu = PauseMenu.new()
+	_pause_menu = GameMenu.new()
+	# mode 必须在进树之前设好：_ready 才知道该搭哪一套页面。
+	_pause_menu.mode = GameMenu.Mode.PAUSE
 	_pause_menu.name = "PauseMenu"
 	layer.add_child(_pause_menu)
-	_pause_menu.resume_requested.connect(_on_pause_resume)
-	_pause_menu.restart_requested.connect(_on_pause_restart)
-	_pause_menu.main_menu_requested.connect(_on_pause_main_menu)
-	_pause_menu.quit_requested.connect(_on_pause_quit)
+	_pause_menu.pause_action.connect(_on_pause_action)
 	_pause_menu.opened.connect(_on_pause_opened)
 
 
@@ -168,39 +171,37 @@ func _enable_pause() -> void:
 		_pause_menu.can_open = true
 
 
-## 暂停菜单 · 继续
-func _on_pause_resume() -> void:
-	if _pause_menu:
-		_pause_menu.close()
-
-
-## 暂停菜单弹出来之前先把 HUD 的临时提示清掉：
-## 提示文字画在屏幕正中偏下，暂停菜单也居中，两层字叠在一起很难看。
+## 暂停菜单弹出来时清掉 HUD 的临时提示：
+## 提示文字画在屏幕正中偏下，和暂停菜单的按钮叠在一起很难看。
 func _on_pause_opened() -> void:
 	if hud:
 		hud.clear_messages()
 
 
-## 暂停菜单 · 重新开始：把这一局从头来一遍（车回到起点，倒计时重来）
-func _on_pause_restart() -> void:
-	if _pause_menu:
-		_pause_menu.close()
-	_restart()
+## 暂停菜单的四个动作。菜单只发信号，具体怎么做是游戏流程的事。
+func _on_pause_action(action: int) -> void:
+	match action:
+		GameMenu.PauseAction.RESUME:
+			_pause_menu.close_pause()
+		GameMenu.PauseAction.RESTART:
+			# 先解除暂停再重开：倒计时靠 _process 推进，暂停着它是不会走的。
+			_pause_menu.close_pause()
+			_restart()
+		GameMenu.PauseAction.MAIN_MENU:
+			_pause_menu.close_pause()
+			_return_to_main_menu()
+		GameMenu.PauseAction.QUIT:
+			get_tree().quit()
 
 
-## 暂停菜单 · 返回主菜单：把整个世界拆掉，主菜单重新露出来
-func _on_pause_main_menu() -> void:
+## 返回主菜单：把整个世界拆掉，主菜单重新露出来
+func _return_to_main_menu() -> void:
 	_teardown_world()
 	if _menu:
 		# 上一局开赛时 set_loading(true) 把按钮全禁用了，这里放开
 		_menu.set_loading(false)
 		_menu.visible = true
 		_menu.goto_page("main")
-
-
-## 暂停菜单 · 退出游戏
-func _on_pause_quit() -> void:
-	get_tree().quit()
 
 
 ## 把整个玩法世界拆掉：地形、道具、检查点、车辆、AI、HUD、相机、音效、环境光 ——

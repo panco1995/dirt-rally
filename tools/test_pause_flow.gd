@@ -121,7 +121,7 @@ func _click_pause(text: String) -> void:
 	if pm == null:
 		_fail("暂停菜单没建起来")
 		return
-	for b in pm._buttons:
+	for b in pm._buttons[GameMenu.Page.PAUSE]:
 		if (b as Button).text == text:
 			(b as Button).pressed.emit()
 			return
@@ -149,7 +149,7 @@ func _verify_world() -> void:
 	_ok("世界已生成（玩家车 / 10 个检查点 / 3 台 AI），暂停菜单也挂上了")
 
 	# 弹暂停菜单
-	_main._pause_menu.open()
+	_main._pause_menu.open_pause()
 	if not paused:
 		_fail("暂停菜单打开后游戏没有被暂停")
 		return
@@ -196,37 +196,36 @@ func _verify_resumed() -> void:
 	_ok("恢复之后倒计时重新走起来（%.2f -> %.2f）" % [
 		_frozen_countdown, _main.race.countdown_value])
 
-	# 「设置」：盖上主菜单那套设置页，游戏保持暂停
-	_main._pause_menu.open()
+	# 「设置」：进主菜单那套设置页（暂停菜单内部的页面），游戏保持暂停
+	_main._pause_menu.open_pause()
 	_click_pause("设置")
-	if not _main._pause_menu._settings_open:
-		_fail("点「设置」没有打开设置页")
-		return
-	if not _main._pause_menu._settings.visible:
-		_fail("设置页没显示")
+	var stack: Array = _main._pause_menu._stack
+	if stack[stack.size() - 1] != GameMenu.Page.SETTINGS:
+		_fail("点「设置」应该进设置页")
 		return
 	if not paused:
 		_fail("打开设置页时游戏应该保持暂停")
 		return
-	_ok("「设置」盖上主菜单那套设置页，游戏保持暂停")
+	_ok("「设置」进入主菜单那套设置页，游戏保持暂停")
 
 
-## 设置页开着的时候按 Esc：关掉设置，回到暂停菜单（游戏还是暂停的）
+## 设置页按 Esc：退回暂停页（游戏还是暂停的）
 func _close_settings() -> void:
 	var ev := InputEventKey.new()
 	ev.keycode = KEY_ESCAPE
 	ev.pressed = true
 	_main._pause_menu._unhandled_input(ev)
-	if _main._pause_menu._settings_open:
-		_fail("在设置页按 Esc 应该关掉设置页")
+	var stack: Array = _main._pause_menu._stack
+	if stack[stack.size() - 1] != GameMenu.Page.PAUSE:
+		_fail("在设置页按 Esc 应该退回暂停页")
 		return
 	if not _main._pause_menu.visible:
-		_fail("关掉设置页之后应该回到暂停菜单")
+		_fail("在设置页按 Esc 不该关掉整个菜单")
 		return
 	if not paused:
-		_fail("关掉设置页之后游戏应该还是暂停的")
+		_fail("在设置页游戏应该还是暂停的")
 		return
-	_ok("设置页按 Esc 关掉，回到暂停菜单，游戏仍然暂停")
+	_ok("设置页按 Esc 退回暂停页，游戏仍然暂停")
 
 	# 「重新开始」
 	_click_pause("重新开始")
@@ -260,7 +259,7 @@ func _verify_restarted() -> void:
 
 ## 返回主菜单：世界拆干净，主菜单重新露出来
 func _verify_back_to_menu() -> void:
-	_main._pause_menu.open()
+	_main._pause_menu.open_pause()
 	_click_pause("返回主菜单")
 	if paused:
 		_fail("点「返回主菜单」之后游戏还是暂停的")
