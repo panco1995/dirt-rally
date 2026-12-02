@@ -131,8 +131,12 @@ func _draw_speedometer(vp: Vector2) -> void:
 	draw_circle(center, 9.0, Color(0.9, 0.9, 0.9))
 
 	# 数字
-	draw_string(_font_bold, center + Vector2(-70, 14), "%d" % int(round(kmh)), HORIZONTAL_ALIGNMENT_CENTER, 140, 44, TEXT_COL)
-	draw_string(_font, center + Vector2(-70, 38), "km/h", HORIZONTAL_ALIGNMENT_CENTER, 140, 16, Color(0.8, 0.85, 0.9))
+	#
+	# 放在表盘的下半部分，不放正中间：正中间是指针的轴，
+	# 数字压在上面会把指针挡掉一半，指针一动还穿字。
+	# 表盘下半圈没有刻度（刻度只分布在 140°~40° 的两侧），正好放得下。
+	draw_string(_font_bold, center + Vector2(-70, 64), "%d" % int(round(kmh)), HORIZONTAL_ALIGNMENT_CENTER, 140, 40, TEXT_COL)
+	draw_string(_font, center + Vector2(-70, 90), "km/h", HORIZONTAL_ALIGNMENT_CENTER, 140, 20, Color(0.8, 0.85, 0.9))
 
 
 func _to_map(p: Vector3, origin: Vector2, size_px: float, half: float) -> Vector2:
