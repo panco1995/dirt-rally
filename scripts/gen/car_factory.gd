@@ -94,7 +94,7 @@ static func build_car(lib: MaterialLib, paint_color: Color, car_name: String = "
 	car.continuous_cd = true
 	car.max_contacts_reported = 4
 	car.collision_layer = 1
-	car.collision_mask = 1
+	car.collision_mask = 1 | PropFactory.LAYER_PROP   ## 地形层 + 道具层（不扩的话车会直接穿过岩石和轮胎墙）
 
 	var shape := BoxShape3D.new()
 	shape.size = Vector3(1.80, 0.80, 3.90)

@@ -73,10 +73,10 @@ jobs:
             echo "::endgroup::"
           done
 
-      - name: 门禁 · AI 驾驶 / 比赛流程
+      - name: 门禁 · AI 驾驶 / 比赛流程 / 道具碰撞
         run: |
           set -euo pipefail
-          for t in test_ai_drive test_race; do
+          for t in test_ai_drive test_race test_prop_collision; do
             echo "::group::$t"
             ./godot --headless --fixed-fps 60 --path . -s "res://tools/$t.gd"
             echo "::endgroup::"
