@@ -1,3 +1,4 @@
+class_name MainGame
 extends Node3D
 ## 越野狂飙 —— 主流程：程序化生成世界 -> 组装车辆 -> 比赛流程。
 
@@ -45,11 +46,59 @@ var _pick := Vector2i(-1, -1)
 var prop_spots: Dictionary = {}
 var _demo_driver: AIDriver = null
 var _flip_hint_shown := false
+var _menu: GameMenu = null
+var _skip_menu := false        ## 测试 / 调试直连：跳过主菜单直接进游戏
+var _no_menu := false          ## --nomenu：显式跳过主菜单（无头全量门禁用）
+var _force_menu := false       ## --menu：即使有 --shot 也显示菜单（用来截菜单图）
+var _menu_page := ""           ## --menupage <页名>：菜单直接打开某一页（截图 / 调试用）
+var _menu_capture := ""       ## --menucapture <动作>：进控制页并直接开始捕获该动作的按键
+var _menu_capture_slot := 0   ## --menucapture 的槽位（0 = 绑定1，1 = 绑定2）
+var _selection: Dictionary = {} ## 菜单里选好的模式 / 车 / 地图 / 难度
 
 
 func _ready() -> void:
 	_parse_cmdline()
-	_setup_loading()
+	if _skip_menu:
+		await _build_world()
+	else:
+		_setup_menu()
+	if _pick.x >= 0:
+		_pick_at(_pick)
+	if _shot_path != "":
+		_capture_shot()
+
+
+## 主菜单：先出菜单，玩家选完再构建世界
+func _setup_menu() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 20
+	add_child(layer)
+	_menu = GameMenu.new()
+	_menu.name = "GameMenu"
+	layer.add_child(_menu)
+	_menu.start_game.connect(_on_menu_start)
+	_menu.quit_game.connect(func() -> void: get_tree().quit())
+	if not _menu_page.is_empty():
+		_menu.goto_page(_menu_page)
+	if not _menu_capture.is_empty():
+		_menu.goto_page("controls")
+		_menu._begin_capture(_menu_capture, _menu_capture_slot)
+
+
+## 菜单里选完「模式 / 车 / 地图」后进游戏
+func _on_menu_start(config: Dictionary) -> void:
+	_selection = config
+	if _menu:
+		_menu.set_loading(true)
+	await _build_world()
+	if _menu:
+		_menu.visible = false
+
+
+## 构建世界并开赛（菜单路径与测试直连共用）
+func _build_world() -> void:
+	if _skip_menu:
+		_setup_loading()
 	await _stage("生成材质与贴图…")
 	lib = MaterialLib.new(SEED)
 	await _stage("生成赛道线路…")
@@ -73,10 +122,6 @@ func _ready() -> void:
 	if _loading_layer:
 		_loading_layer.queue_free()
 		_loading_layer = null
-	if _pick.x >= 0:
-		_pick_at(_pick)
-	if _shot_path != "":
-		_capture_shot()
 
 
 ## 调试：屏幕坐标拾取，看射线打到了什么
@@ -105,6 +150,14 @@ func _pick_at(px: Vector2i) -> void:
 	elif col is MultiMeshInstance3D:
 		print("       MultiMeshInstance3D")
 	get_tree().quit()
+
+
+## 命令行里带了 -s / --script 就说明是无头脚本在跑
+func _has_script_arg() -> bool:
+	for a in OS.get_cmdline_args():
+		if a == "-s" or a == "--script":
+			return true
+	return false
 
 
 ## 调试用：延时截图后退出
@@ -149,6 +202,25 @@ func _parse_cmdline() -> void:
 			_side_cam = true
 		elif args[i] == "--top":
 			_top_cam = true
+		elif args[i] == "--menu":
+			_force_menu = true
+		elif args[i] == "--nomenu":
+			_no_menu = true
+		elif args[i] == "--menupage" and i + 1 < args.size():
+			_menu_page = args[i + 1]
+			i += 1
+			_force_menu = true
+		elif args[i] == "--menucapture" and i + 1 < args.size():
+			_menu_capture = args[i + 1]
+			i += 1
+			# 可选的槽位号：--menucapture throttle 1
+			if i + 1 < args.size() and args[i + 1].is_valid_int():
+				_menu_capture_slot = int(args[i + 1])
+				i += 1
+			_force_menu = true
+	# 无头脚本模式（-s / --script）、显式 --nomenu 与调试模式（--shot / --autodrive / --pick）
+	# 都直接进游戏，不弹菜单 —— 否则无头测试会卡在菜单上。
+	_skip_menu = (_no_menu or _has_script_arg() or _demo_autopilot or _pick.x >= 0) and not _force_menu
 	if _shot_path != "":
 		print("[shot] 截图模式: %s (延迟 %.1fs)" % [_shot_path, _shot_delay])
 

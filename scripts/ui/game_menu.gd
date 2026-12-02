@@ -1,0 +1,717 @@
+class_name GameMenu
+extends Control
+## 主菜单系统：主菜单 / 游戏模式 / 选车 / 选地图 / 设置 / 控制 / 难度。
+##
+## 全部用代码生成（项目里没有 .tscn UI），控件用标准 Control 节点而不是 _draw 自绘 ——
+## 菜单要处理鼠标命中、焦点导航和按键捕获，自绘这些反而更容易出错。
+##
+## 页面用栈管理：_stack 最后一个是当前页，Esc 弹出一层。
+##
+## 目前每页只有少量可选项（1 辆车、1 张图），但结构按「可扩展到多辆多图」写：
+## 选项都是数据驱动的（MODES / CARS / MAPS 三个表），加内容只要改表。
+
+signal start_game(config: Dictionary)
+signal quit_game()
+
+enum Page { MAIN, MODE, CAR, MAP, SETTINGS, CONTROLS, DIFFICULTY }
+
+## 一个动作有几个绑定槽位（= 控制页表格里的「绑定1 / 绑定2」两列）
+const BIND_SLOTS := 2
+## 菜单内容的统一宽度：选项按钮和控制页表格都用它，整块居中。
+## 之前按钮是占满整行的（1000 px），文字又靠左，看着空旷又别扭。
+const CONTENT_WIDTH := 440.0
+## 动作名列的宽度，让绑定列对齐成一张表
+const NAME_COL_WIDTH := 180.0
+
+const ACCENT := Color(1.0, 0.78, 0.22)
+const TEXT := Color(0.94, 0.94, 0.91)
+const TEXT_DIM := Color(0.62, 0.63, 0.66)
+const PANEL_BG := Color(0.05, 0.06, 0.08, 0.72)
+
+## 游戏模式。时间赛标为未实现，菜单里不可选。
+## desc 只是元数据（以后做副标题 / tooltip 用），菜单里只显示名字。
+const MODES := [
+	{"id": "race", "name": "竞速赛", "desc": "3 圈计时，与 3 台 AI 同场竞技", "enabled": true},
+	{"id": "time", "name": "时间赛", "desc": "单圈刷最快圈速（未实现）", "enabled": false},
+]
+
+## 可选车辆。目前只有一辆。
+const CARS := [
+	{"id": "rally", "name": "越野赛车", "desc": "四驱 · 抓地 1.0 · 极速 120 km/h · 质量 900 kg", "enabled": true},
+]
+
+## 可选地图。目前只有一张。
+const MAPS := [
+	{"id": "desert", "name": "沙漠环形赛道", "desc": "320 m 见方 · 环形 564 m · 10 个检查点 · 3 圈", "enabled": true},
+]
+
+var _stack: Array[int] = [Page.MAIN]
+var _pages: Dictionary = {}          ## Page -> Control
+var _buttons: Dictionary = {}         ## Page -> Array[Button]
+var _scroll_items: Dictionary = {}    ## Page -> VBoxContainer（可滚动页里的列表容器）
+var _rows_items: Dictionary = {}      ## Page -> VBoxContainer（整块重建的动态行容器）
+var _back_buttons: Dictionary = {}     ## Page -> Button（「返回」按钮，重建时不能重复建）
+var _title: Label
+var _subtitle: Label
+var _loading: Label
+var _root_box: VBoxContainer
+var _font: SystemFont
+
+## GameInput 单例。
+## 这里刻意**不用编译期标识符 GameInput** 取它：autoload 的标识符只有引擎跑起来之后
+## 才是已注册状态，而这份脚本有可能在启动期就被急切编译（比如被无头门禁静态引用
+## GameMenu 类型），那时 GameInput 解析不到，整个编译直接失败。
+## 改成：用 class_name 拿类型（全局类，任何时候都能解析）+ 运行时按节点名取实例。
+var _gi: InputBindings
+
+## 按键捕获状态：非空时正在等玩家按下一个键
+var _capturing := ""
+## 正在改的是第几个绑定槽位（0 = 绑定1，1 = 绑定2）
+var _capture_slot := 0
+## 控制页的 action -> Array[Button]，每个动作两个绑定格子
+var _control_buttons: Dictionary = {}
+
+## 当前选择结果
+var _mode_id := "race"
+var _car_id := "rally"
+var _map_id := "desert"
+
+
+func _ready() -> void:
+	# 必须用 set_anchors_and_offsets_preset：set_anchors_preset 只改 anchor、
+	# 会「保持当前矩形」（把 offset 自动修正），于是控件尺寸还是初始的 0，
+	# 容器不会按 anchor 拉伸 —— 表现为整块内容缩成内容宽度、挤在左上角。
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	_gi = _find_input()
+	_build_theme()
+	_build_ui()
+	_show_page(Page.MAIN)
+
+
+# ---------------------------------------------------------------- 构建
+
+## 取 GameInput autoload 实例；拿不到返回 null（调用方自己判空）。
+func _find_input() -> InputBindings:
+	var tree := get_tree()
+	if tree == null:
+		return null
+	var n := tree.root.get_node_or_null("GameInput")
+	if n is InputBindings:
+		return n
+	return null
+
+
+func _build_theme() -> void:
+	_font = SystemFont.new()
+	_font.font_names = PackedStringArray(["PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
+		"Noto Sans CJK SC", "Helvetica Neue", "sans-serif"])
+	_font.font_weight = 500
+
+	var t := Theme.new()
+	t.set_font("font", "Button", _font)
+	t.set_font("font", "Label", _font)
+	t.set_font_size("font_size", "Button", 26)
+	t.set_font_size("font_size", "Label", 20)
+
+	var normal := StyleBoxFlat.new()
+	normal.bg_color = Color(1, 1, 1, 0.05)
+	normal.set_content_margin_all(12)
+	normal.set_corner_radius_all(4)
+	normal.border_width_bottom = 2
+	normal.border_color = Color(1, 1, 1, 0.10)
+
+	var hover := normal.duplicate() as StyleBoxFlat
+	hover.bg_color = Color(ACCENT.r, ACCENT.g, ACCENT.b, 0.16)
+	hover.border_color = ACCENT
+
+	var pressed := normal.duplicate() as StyleBoxFlat
+	pressed.bg_color = Color(ACCENT.r, ACCENT.g, ACCENT.b, 0.30)
+	pressed.border_color = ACCENT
+
+	var disabled := normal.duplicate() as StyleBoxFlat
+	disabled.bg_color = Color(1, 1, 1, 0.02)
+	disabled.border_color = Color(1, 1, 1, 0.05)
+
+	# 焦点不再画左侧竖条。
+	# 之前 focus 是「左侧 4px 橙边」，而每页打开时 _focus_first 会自动聚焦第一项，
+	# 于是每页第一项左边都杵着一根黄条，看着像列表被划了一道，非常干扰。
+	# 现在 focus 只剩一层极淡的底色 + 纯白字体，所有按钮统一走这一套样式，
+	# 没有任何一个按钮单独画竖条。
+	var focus := StyleBoxFlat.new()
+	focus.bg_color = Color(1, 1, 1, 0.08)
+	focus.set_content_margin_all(12)
+	focus.set_corner_radius_all(4)
+
+	t.set_stylebox("normal", "Button", normal)
+	t.set_stylebox("hover", "Button", hover)
+	t.set_stylebox("pressed", "Button", pressed)
+	t.set_stylebox("disabled", "Button", disabled)
+	t.set_stylebox("focus", "Button", focus)
+	t.set_color("font_color", "Button", TEXT)
+	t.set_color("font_hover_color", "Button", Color(1, 1, 1))
+	t.set_color("font_focus_color", "Button", Color(1, 1, 1))
+	t.set_color("font_disabled_color", "Button", TEXT_DIM)
+	theme = t
+
+
+func _build_ui() -> void:
+	# 背景：竖向渐变（夜色天空 → 沙地）
+	var grad := Gradient.new()
+	grad.set_color(0, Color(0.05, 0.07, 0.13))
+	grad.set_color(1, Color(0.22, 0.15, 0.10))
+	var tex := GradientTexture2D.new()
+	tex.gradient = grad
+	tex.width = 8
+	tex.height = 256
+	tex.fill_from = Vector2(0, 0)
+	tex.fill_to = Vector2(0, 1)
+	var bg := TextureRect.new()
+	bg.texture = tex
+	bg.stretch_mode = TextureRect.STRETCH_SCALE
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(bg)
+
+	_root_box = VBoxContainer.new()
+	_root_box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_root_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	_root_box.add_theme_constant_override("separation", 18)
+	# 左右留白：默认 140 px；窗口太窄时自动收缩，
+	# 保证 440 px 的内容列永远放得下（不然按钮会被切掉一半）。
+	var vw := get_viewport_rect().size.x
+	var margin := 140.0
+	if vw < CONTENT_WIDTH + 280.0:
+		margin = maxf(16.0, (vw - CONTENT_WIDTH) * 0.5)
+	_root_box.offset_left = margin
+	_root_box.offset_right = -margin
+	_root_box.offset_top = 60
+	_root_box.offset_bottom = -60
+	add_child(_root_box)
+
+	_build_page(Page.MAIN, "", [
+		{"text": "开始游戏", "enabled": true, "cb": func(): _push(Page.MODE)},
+		{"text": "设置", "enabled": true, "cb": func(): _push(Page.SETTINGS)},
+		{"text": "退出", "enabled": true, "cb": func(): quit_game.emit()},
+	], true)
+	_build_page(Page.MODE, "选择游戏模式", [
+		{"text": MODES[0]["name"], "enabled": MODES[0]["enabled"],
+			"cb": func(): _select_mode(MODES[0]["id"])},
+		{"text": MODES[1]["name"], "enabled": MODES[1]["enabled"],
+			"cb": func(): _select_mode(MODES[1]["id"])},
+	])
+	_build_page(Page.CAR, "选择车辆", [
+		{"text": CARS[0]["name"], "enabled": CARS[0]["enabled"],
+			"cb": func(): _select_car(CARS[0]["id"])},
+	])
+	_build_page(Page.MAP, "选择地图", [
+		{"text": MAPS[0]["name"], "enabled": MAPS[0]["enabled"],
+			"cb": func(): _select_map(MAPS[0]["id"])},
+	])
+	_build_page(Page.SETTINGS, "设置", [
+		{"text": "控制", "enabled": true, "cb": func(): _push(Page.CONTROLS)},
+		{"text": "难度", "enabled": true, "cb": func(): _push(Page.DIFFICULTY)},
+		{"text": "图形", "enabled": false, "cb": func(): pass},
+	])
+	_build_page(Page.CONTROLS, "控制", [], false, true)
+	_build_page(Page.DIFFICULTY, "难度", [])
+
+	_loading = Label.new()
+	_loading.text = "加载中…"
+	_loading.add_theme_font_size_override("font_size", 22)
+	_loading.add_theme_color_override("font_color", ACCENT)
+	_loading.visible = false
+	_root_box.add_child(_centered_label(_loading))
+
+
+## 居中的文字。BoxContainer 里 Label 的 horizontal_alignment 不生效
+## （容器按交叉轴拉伸子控件宽度，文字仍靠左），所以用 CenterContainer 包一层。
+func _centered_label(label: Label) -> CenterContainer:
+	var cc := CenterContainer.new()
+	cc.add_child(label)
+	return cc
+
+
+func _spacer(h: int) -> Control:
+	var c := Control.new()
+	c.custom_minimum_size = Vector2(0, h)
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return c
+
+
+## big = true 时用主菜单的大标题样式（游戏名 + 英文副标题）
+func _build_page(page: int, page_title: String, options: Array, big: bool = false, scroll: bool = false) -> void:
+	var host := VBoxContainer.new()
+	host.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	host.alignment = BoxContainer.ALIGNMENT_CENTER
+	host.add_theme_constant_override("separation", 8)
+	host.visible = false
+
+	if big:
+		_title = Label.new()
+		_title.text = "越野狂飙"
+		_title.add_theme_font_size_override("font_size", 58)
+		_title.add_theme_color_override("font_color", ACCENT)
+		host.add_child(_centered_label(_title))
+		host.add_child(_spacer(4))
+		_subtitle = Label.new()
+		_subtitle.text = "D I R T   R A L L Y"
+		_subtitle.add_theme_font_size_override("font_size", 20)
+		_subtitle.add_theme_color_override("font_color", TEXT_DIM)
+		host.add_child(_centered_label(_subtitle))
+		host.add_child(_spacer(24))
+	elif not page_title.is_empty():
+		var t := Label.new()
+		t.text = page_title
+		t.add_theme_font_size_override("font_size", 30)
+		t.add_theme_color_override("font_color", TEXT)
+		host.add_child(_centered_label(t))
+		host.add_child(_spacer(16))
+
+	var list: Array[Button] = []
+	# 可滚动页：按钮列表放进 ScrollContainer，条目再多也不会顶出屏幕。
+	# 「恢复默认」「返回」这类固定操作留在容器外，始终可见。
+	var items_host: Control = host
+	if scroll:
+		var sc := ScrollContainer.new()
+		sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		sc.follow_focus = true
+		sc.custom_minimum_size = Vector2(CONTENT_WIDTH, 360)
+		# 控制页是三列表格：动作名 / 按键1 / 按键2
+		# 和选项按钮用同一个宽度，整块居中
+		sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		sc.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		var items := GridContainer.new()
+		items.columns = 3
+		items.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		items.add_theme_constant_override("h_separation", 10)
+		items.add_theme_constant_override("v_separation", 4)
+		sc.add_child(items)
+		host.add_child(sc)
+		_scroll_items[page] = items
+		items_host = items
+	elif page == Page.DIFFICULTY:
+		# 难度页的行会整块重建：放进独立容器，重建时整块清空。
+		# 之前是把按钮逐个 free、再每次新建一个 spacer 当分隔，
+		# 而 spacer 不是 Button、不会被那次清理带走 —— 点一次就多攒一个，
+		# 标题和菜单的间距越点越大。
+		var rows := VBoxContainer.new()
+		rows.add_theme_constant_override("separation", 8)
+		host.add_child(rows)
+		_rows_items[page] = rows
+		items_host = rows
+
+	for o in options:
+		var b := _make_option_button(o)
+		items_host.add_child(b)
+		list.append(b)
+
+	# 子页面底部统一加「返回」
+	if page != Page.MAIN and page != Page.CAR and page != Page.MAP:
+		host.add_child(_spacer(10))
+		var back := _make_option_button({
+			"text": "返回", "enabled": true,
+			"cb": func(): _pop()})
+		host.add_child(back)
+		list.append(back)
+		_back_buttons[page] = back
+
+	_pages[page] = host
+	_buttons[page] = list
+	# 直接挂到根容器：中间夹一层普通 Control 的话，
+	# Control 不是容器、不会把子节点的最小尺寸算进去，那一层高度会是 0，
+	# 页面内容溢出并压住下面的提示文字。
+	_root_box.add_child(host)
+
+
+func _make_option_button(o: Dictionary) -> Button:
+	var b := Button.new()
+	b.text = o.get("text", "")
+	b.disabled = not o.get("enabled", true)
+	b.set_meta("orig_disabled", b.disabled)
+	b.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var fs := int(o.get("font_size", 26))
+	b.add_theme_font_size_override("font_size", fs)
+	# 固定宽度 + 居中：不再占满整行
+	b.custom_minimum_size = Vector2(float(o.get("width", CONTENT_WIDTH)), float(o.get("row_height", 52)))
+	b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	b.focus_mode = Control.FOCUS_ALL
+	var cb: Callable = o.get("cb", Callable())
+	if cb.is_valid():
+		b.pressed.connect(cb)
+	return b
+
+
+# ---------------------------------------------------------------- 页面切换
+
+func _push(page: int) -> void:
+	_stack.append(page)
+	_show_page(page)
+
+
+func _pop() -> void:
+	if _stack.size() > 1:
+		_stack.pop_back()
+	_show_page(_stack[_stack.size() - 1])
+
+
+func _show_page(page: int) -> void:
+	for p in _pages.keys():
+		(_pages[p] as Control).visible = (p == page)
+	_refresh_dynamic(page)
+	_focus_first(page)
+
+
+## 某些页面的内容依赖运行时状态（当前绑定、当前难度），切页时刷新
+func _refresh_dynamic(page: int) -> void:
+	if page == Page.CONTROLS:
+		_rebuild_controls()
+	elif page == Page.DIFFICULTY:
+		_rebuild_difficulty()
+
+
+func _focus_first(page: int) -> void:
+	for b in (_buttons.get(page, []) as Array):
+		if b is Button and not (b as Button).disabled:
+			(b as Button).grab_focus()
+			return
+
+
+# ---------------------------------------------------------------- 选择
+
+func _select_mode(id: String) -> void:
+	_mode_id = id
+	_push(Page.CAR)
+
+
+func _select_car(id: String) -> void:
+	_car_id = id
+	_push(Page.MAP)
+
+
+func _select_map(id: String) -> void:
+	_map_id = id
+	_launch()
+
+
+func _launch() -> void:
+	start_game.emit({
+		"mode": _mode_id,
+		"car": _car_id,
+		"map": _map_id,
+		"difficulty": GameSettings.get_difficulty(),
+	})
+
+
+# ---------------------------------------------------------------- 控制 / 难度页
+
+## 控制页按当前绑定重建（改键后要立刻看到新键名）
+func _rebuild_controls() -> void:
+	if _gi == null:
+		return
+	var host := _pages[Page.CONTROLS] as VBoxContainer
+	var grid := _scroll_items[Page.CONTROLS] as GridContainer
+	# 清掉旧的行（保留标题、滚动容器、返回按钮）
+	for c in grid.get_children():
+		grid.remove_child(c)
+		c.queue_free()
+	for c in host.get_children():
+		if c is Button:
+			host.remove_child(c)
+			c.queue_free()
+
+	var list: Array[Button] = []
+	_control_buttons.clear()
+
+	# 表头
+	for h in ["按键", "按键1", "按键2"]:
+		var hl := Label.new()
+		hl.text = h
+		hl.add_theme_font_size_override("font_size", 18)
+		hl.add_theme_color_override("font_color", TEXT_DIM)
+		hl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		if h == "按键":
+			hl.custom_minimum_size = Vector2(NAME_COL_WIDTH, 0)
+		grid.add_child(hl)
+
+	for action in InputBindings.ACTIONS.keys():
+		# 第一列：动作名
+		var name_label := Label.new()
+		name_label.text = InputBindings.ACTION_LABELS.get(action, action)
+		name_label.add_theme_font_size_override("font_size", 20)
+		name_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		name_label.custom_minimum_size = Vector2(NAME_COL_WIDTH, 0)
+		grid.add_child(name_label)
+
+		# 第二、三列：两个绑定格子，各管各的槽位
+		var row: Array[Button] = []
+		for slot in BIND_SLOTS:
+			var b := _make_cell_button(action, slot)
+			grid.add_child(b)
+			row.append(b)
+			list.append(b)
+		_control_buttons[action] = row
+
+	_refresh_all_cells()
+
+	var reset := _make_option_button({
+		"text": "恢复默认按键", "enabled": true,
+		"cb": func():
+			if _gi != null:
+				_gi.reset_all()
+			_rebuild_controls()
+	})
+	host.add_child(reset)
+	list.append(reset)
+
+	var back := _make_option_button({"text": "返回", "enabled": true, "cb": func(): _pop()})
+	host.add_child(back)
+	list.append(back)
+	_back_buttons[Page.CONTROLS] = back
+
+	_buttons[Page.CONTROLS] = list
+
+
+func _rebuild_difficulty() -> void:
+	var rows := _rows_items[Page.DIFFICULTY] as VBoxContainer
+	# 整块清空重建。先 remove_child 把它从树上摘掉（这样这一帧就不会
+	# 同时存在新旧两套、布局高度跳一下），再 queue_free 释放。
+	for c in rows.get_children():
+		rows.remove_child(c)
+		c.queue_free()
+
+	var cur := GameSettings.get_difficulty()
+	var list: Array[Button] = []
+	for i in GameSettings.DIFFICULTY_NAMES.size():
+		var name_s: String = GameSettings.DIFFICULTY_NAMES[i]
+		var supported: bool = GameSettings.DIFFICULTY_SUPPORTED[i]
+		var text := name_s
+		if i == cur:
+			text += "  ✓"
+		var idx := i
+		var b := _make_option_button({
+			"text": text, "enabled": supported,
+			"cb": func():
+				GameSettings.set_difficulty(idx)
+				_rebuild_difficulty(),
+		})
+		rows.add_child(b)
+		list.append(b)
+
+	# 「返回」是 _build_page 建好的那一个（在 rows 容器外面），直接复用，
+	# 不要重建 —— 重建就会多出一个。
+	var back: Button = _back_buttons.get(Page.DIFFICULTY, null)
+	if back != null and is_instance_valid(back):
+		list.append(back)
+
+	_buttons[Page.DIFFICULTY] = list
+
+
+# ---------------------------------------------------------------- 按键捕获
+
+## 开始捕获按键：只改被点的那个格子（槽位）。
+##
+## 捕获期间的规则：
+##   按一个键 → 写进这个槽位（原来那个键就没了）
+##   再按同一个键 → 清空这个槽位
+##   Esc → 结束捕获（每次改动立刻生效并写盘，所以 Esc 只是「结束」，不是「撤销」）
+func _begin_capture(action: String, slot: int) -> void:
+	_capturing = action
+	_capture_slot = slot
+	_refresh_all_cells()
+	# 焦点落到被点的格子上：橙色描边就是「正在收键」的提示。
+	# 不用文字标记 —— 上一版「＋」是给「一行一个动作、点了就追加」设计的，
+	# 现在两格各自独立，「＋」读起来像「这里还能再加一个」，反而误导。
+	var row: Array = _control_buttons.get(action, null) as Array
+	if row != null and slot < row.size():
+		var b := row[slot] as Button
+		if b != null and is_instance_valid(b):
+			b.grab_focus()
+
+
+## 结束捕获
+func _end_capture() -> void:
+	_capturing = ""
+	_capture_slot = 0
+	_refresh_all_cells()
+
+
+## 捕获期间按下一个键：写进被点的那个槽位
+func _toggle_key(action: String, slot: int, code: int) -> void:
+	if _gi == null:
+		return
+	var codes := _gi.current_bindings(action)
+	# 同一个键在一个动作里只能出现一次：先把它从别的槽位挪走
+	for i in codes.size():
+		if int(codes[i]) == code and i != slot:
+			codes.remove_at(i)
+			if i < slot:
+				slot -= 1
+			break
+	if slot < codes.size():
+		# 点的是已有槽位：按同一个键 = 清空，否则替换
+		if int(codes[slot]) == code:
+			codes.remove_at(slot)
+		else:
+			codes[slot] = code
+	else:
+		# 点的是空槽位：追加进去（落进最后一个空列）
+		codes.append(code)
+	_gi.rebind(action, codes)
+
+
+## 刷新所有绑定格子的文字
+func _refresh_all_cells() -> void:
+	for action in _control_buttons.keys():
+		_refresh_cells(action)
+
+
+## 刷新某个动作的两个格子
+func _refresh_cells(action: String) -> void:
+	var row: Array = _control_buttons.get(action, null) as Array
+	if row == null:
+		return
+	var codes: Array = []
+	if _gi != null:
+		codes = _gi.current_bindings(action)
+	for i in row.size():
+		var b := row[i] as Button
+		if b == null or not is_instance_valid(b):
+			continue
+		var t := "—"
+		if i < codes.size():
+			t = InputBindings.key_name(int(codes[i]))
+		b.text = t
+		# 橙色描边**只**给正在收键的那一格。
+		# 普通焦点不带强调色 —— 否则「这格在收键」和「这格只是有焦点」长得一样，
+		# 分不清当前到底是不是在收键。
+		var active := action == _capturing and i == _capture_slot
+		b.add_theme_stylebox_override("normal", _cell_style(0.16 if active else 0.05, 1.0 if active else 0.0))
+		b.add_theme_stylebox_override("hover", _cell_style(0.16 if active else 0.12, 1.0 if active else 0.0))
+		# focus 跟主题一样：只有一层极淡的底色，不画竖条。
+		# 正在收键的那一格例外 —— 它靠「亮底 + 四周黄框」表达，
+		# 不能和普通焦点长得一样，否则分不清当前到底是不是在收键。
+		b.add_theme_stylebox_override("focus", _cell_style(0.16 if active else 0.08, 1.0 if active else 0.0))
+
+
+## 绑定格子按钮：点一下就进入该槽位的捕获。
+## 用一套更紧凑的样式（主题默认的内容边距有 12px，8 行就得滚动才看不全）。
+func _make_cell_button(action: String, slot: int) -> Button:
+	var b := Button.new()
+	b.text = "—"
+	b.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	b.add_theme_font_size_override("font_size", 20)
+	b.custom_minimum_size = Vector2(80, 34)
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b.focus_mode = Control.FOCUS_ALL
+	b.add_theme_stylebox_override("normal", _cell_style(0.05, 0.10))
+	b.add_theme_stylebox_override("hover", _cell_style(0.12, 0.0))
+	b.add_theme_stylebox_override("pressed", _cell_style(0.30, 1.0))
+	b.add_theme_stylebox_override("focus", _cell_style(0.08, 0.0))
+	b.pressed.connect(func(): _begin_capture(action, slot))
+	return b
+
+
+## 绑定格子的样式：alpha = 底色浓度，accent = 边框是否用强调色
+func _cell_style(alpha: float, accent: float) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(1, 1, 1, alpha)
+	sb.set_content_margin_all(4)
+	sb.set_corner_radius_all(4)
+	sb.border_width_bottom = 2
+	# 强调色用「四周一圈细黄框」，不再用左侧竖条 ——
+	# 竖条是上一版 focus 的做法，现在整套菜单里没有任何竖条了。
+	if accent > 0.5:
+		sb.border_width_top = 1
+		sb.border_width_left = 1
+		sb.border_width_right = 1
+		sb.border_color = ACCENT
+	else:
+		sb.border_color = Color(1, 1, 1, 0.10)
+	return sb
+
+
+## 某个动作第 slot 个绑定格子的文字（门禁 / 调试用）
+func cell_text(action: String, slot: int) -> String:
+	var row: Array = _control_buttons.get(action, null) as Array
+	if row == null or slot >= row.size():
+		return ""
+	var b := row[slot] as Button
+	if b == null or not is_instance_valid(b):
+		return ""
+	return b.text
+
+
+func _input(event: InputEvent) -> void:
+	if _capturing.is_empty():
+		return
+	if not (event is InputEventKey):
+		return
+	var k := event as InputEventKey
+	if not k.pressed or k.echo:
+		return
+	if k.keycode == KEY_ESCAPE:
+		# Esc = 取消这次捕获（还没按键，绑定没动过）
+		_end_capture()
+	else:
+		var code := k.physical_keycode
+		if code == 0:
+			code = k.keycode
+		_toggle_key(_capturing, _capture_slot, code)
+		# 一次点击只收一个键：收完立刻结束捕获。
+		# 否则捕获会一直挂着，之后按的 ↑↓ 会被当成「再绑一个键」吞掉 ——
+		# 想用方向键翻页，结果把方向键绑进了刚才那个格子，配置被静默改掉。
+		_end_capture()
+	get_viewport().set_input_as_handled()
+
+
+## Esc：关掉捕获 / 弹出上一层
+func _unhandled_input(event: InputEvent) -> void:
+	if not _capturing.is_empty():
+		return
+	if event.is_action_pressed("ui_cancel"):
+		if _stack.size() > 1:
+			_pop()
+			get_viewport().set_input_as_handled()
+		elif visible:
+			# 主菜单按 Esc 不退出（免得误触），但仍然吃掉事件
+			get_viewport().set_input_as_handled()
+
+
+# ---------------------------------------------------------------- 对外接口
+
+## 加载世界期间显示「加载中」并屏蔽输入
+func set_loading(on: bool) -> void:
+	_loading.visible = on
+	for p in _buttons.keys():
+		for b in (_buttons[p] as Array):
+			if b is Button:
+				(b as Button).disabled = true if on else bool((b as Button).get_meta("orig_disabled", false))
+
+
+## 调试：直接跳到某个页面（配合 --menupage 截图用）
+func goto_page(page_name: String) -> void:
+	var target := -1
+	match page_name:
+		"main": target = Page.MAIN
+		"mode": target = Page.MODE
+		"car": target = Page.CAR
+		"map": target = Page.MAP
+		"settings": target = Page.SETTINGS
+		"controls": target = Page.CONTROLS
+		"difficulty": target = Page.DIFFICULTY
+	if target < 0:
+		return
+	# 分开写而不是用三元表达式：三元里数组字面量会被推断成无类型 Array，
+	# 赋给 Array[int] 会报 "Trying to assign an array of type Array"。
+	# 这里再显式声明成 Array[int]，免得字面量被当成无类型数组。
+	var new_stack: Array[int] = [Page.MAIN]
+	if target != Page.MAIN:
+		new_stack.append(target)
+	_stack = new_stack
+	_show_page(target)
+
+
+## 菜单是否还开着（主流程用它决定要不要处理游戏输入）
+func is_active() -> bool:
+	return visible

@@ -1,0 +1,520 @@
+extends SceneTree
+## 菜单门禁：验证主菜单的页面结构、导航流程、禁用项、按键重绑定与难度设置。
+##
+## 为什么要单独一个门禁：菜单是纯 UI，全部逻辑都在信号连接和按钮状态里，
+## 眼睛看一次只能确认「长得对」，确认不了「点下去走的是哪条路」。
+## 这里把流程当成状态机来跑：模拟点击 → 检查当前页 → 再点下一步。
+##
+## 特别要守住的两条：
+##   1. 未实现的项（时间赛 / 图形 / 简单 / 困难）必须真的 disabled ——
+##      否则玩家能点进去，卡在半路。
+##   2. 按键重绑定必须真的落到 InputMap 上 —— 菜单上显示改了、游戏里没改是最坑的错。
+##
+## 写这个门禁时踩到的两个坑：
+##   1. -s 主脚本在 autoload 注册**之前**就编译，编译期解析不到 GameInput 标识符，
+##      所以这里运行时从 /root 取实例，再用 class_name 拿回类型。
+##   2. GDScript 的运行时错误只中断**当前函数**，后面的语句不执行。
+##      所以检查项不能写在 _initialize() 里然后直接 quit —— 中途报错就永远退不出，
+##      进程会一直挂着（CI 上就是一个永远不结束的 job）。
+##      改成在 _process() 里调 _run_checks()：出错只会中断 _run_checks()，
+##      外层照样走到 quit()，门禁永远不会挂死。
+##
+## 跑法: godot --headless --fixed-fps 60 --path . -s res://tools/test_menu.gd
+
+const TIMEOUT_FRAMES := 600   ## 60 fps 下 10 秒还没跑完就判超时
+
+## 每个页面期望的按钮数量（含「返回」）。
+## 注意：主菜单 / 选车 / 选地图三个页没有「返回」，其余子页都有。
+const EXPECT_BUTTONS := {
+	GameMenu.Page.MAIN: 3,        ## 开始游戏 / 设置 / 退出
+	GameMenu.Page.MODE: 3,        ## 竞速赛 / 时间赛 / 返回
+	GameMenu.Page.CAR: 1,         ## 越野赛车
+	GameMenu.Page.MAP: 1,         ## 沙漠环形赛道
+	GameMenu.Page.SETTINGS: 4,    ## 控制 / 难度 / 图形 / 返回
+	GameMenu.Page.CONTROLS: 18,   ## 8 个动作 x 2 个绑定格子 + 恢复默认按键 + 返回
+	GameMenu.Page.DIFFICULTY: 4,  ## 简单 / 中等 / 困难 / 返回
+}
+
+var _bad := 0
+var _menu: GameMenu
+var _start_config: Dictionary = {}
+var _saved_bindings: Dictionary = {}
+var _saved_difficulty := 0
+
+## GameInput 单例。
+## -s 主脚本是在 autoload 注册之前编译的，编译期解析不到 GameInput 这个标识符 ——
+## 属性访问（GameInput.ACTIONS）会退化成动态访问、侥幸能过；
+## 但方法调用会直接编译失败「Identifier not found: GameInput」。
+## 所以这里运行时从 /root 取，再靠 class_name 拿回类型。
+var _gi: InputBindings
+
+## 用户设置文件的原始内容。门禁跑完原样写回，
+## 比「先改、再用 rebind 一条条改回来」可靠 —— 中途崩了也不会把配置留在半改状态。
+var _saved_cfg_text := ""
+var _saved_cfg_existed := false
+
+var _frame := 0
+var _phase := 0
+
+
+func _initialize() -> void:
+	print("=== 菜单门禁 ===")
+	# 先备份用户的真实设置 —— 这个门禁会写 user://settings.cfg，
+	# 跑完必须还原，不能把人家改好的按键冲掉。
+	_saved_bindings = GameSettings.load_bindings()
+	_saved_difficulty = GameSettings.get_difficulty()
+	_saved_cfg_existed = FileAccess.file_exists(GameSettings.PATH)
+	_saved_cfg_text = _read_settings_text()
+
+	_gi = root.get_node("GameInput") as InputBindings
+	if _gi == null:
+		print("  ✗ 拿不到 GameInput autoload")
+		quit(1)
+		return
+
+	_menu = GameMenu.new()
+	_menu.name = "MenuUnderTest"
+	root.add_child(_menu)
+	_menu.start_game.connect(_on_start)
+	_phase = 1
+
+
+## 驱动 + 看门狗。所有检查放在 _run_checks() 里跑，
+## 这样即使某一项抛运行时错误，也只是中断 _run_checks()，这里照样能退出。
+func _process(_delta: float) -> bool:
+	_frame += 1
+	if _frame > TIMEOUT_FRAMES:
+		print("  ✗ 门禁超时：检查项没跑完（_run_checks 里大概率有运行时错误）")
+		_restore()
+		quit(1)
+		return true
+	if _phase != 1:
+		return false
+	_phase = 2
+	_run_checks()
+	_restore()
+	if _read_settings_text() != _saved_cfg_text:
+		_fail("设置文件没能逐字节还原")
+	print("")
+	if _bad == 0:
+		print(">>> 菜单结构 / 导航 / 禁用项 / 按键重绑定 全部通过")
+	else:
+		print(">>> %d 项不合格" % _bad)
+	# 退出码：CI 靠它判红（Godot 的 quit() 默认返回 0）
+	quit(0 if _bad == 0 else 1)
+	return true
+
+
+## 还原用户设置：门禁会改键 + 写盘，跑完必须还原。
+## 最后一步是把设置文件**逐字节**写回 —— 中间那些 rebind 只是为了把
+## 运行时的 InputMap 也恢复成用户的样子。
+func _restore() -> void:
+	if _gi != null:
+		_gi.reset_all()
+		for action in _saved_bindings.keys():
+			_gi.rebind(action, _saved_bindings[action])
+		GameSettings.set_difficulty(_saved_difficulty)
+	_write_settings_text()
+
+
+func _read_settings_text() -> String:
+	if not FileAccess.file_exists(GameSettings.PATH):
+		return ""
+	var f := FileAccess.open(GameSettings.PATH, FileAccess.READ)
+	if f == null:
+		return ""
+	var s := f.get_as_text()
+	f.close()
+	return s
+
+
+func _write_settings_text() -> void:
+	if not _saved_cfg_existed:
+		if FileAccess.file_exists(GameSettings.PATH):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(GameSettings.PATH))
+		return
+	var f := FileAccess.open(GameSettings.PATH, FileAccess.WRITE)
+	if f == null:
+		return
+	f.store_string(_saved_cfg_text)
+	f.close()
+
+
+func _on_start(cfg: Dictionary) -> void:
+	_start_config = cfg
+
+
+func _fail(msg: String) -> void:
+	_bad += 1
+	print("  ✗ %s" % msg)
+
+
+func _ok(msg: String) -> void:
+	print("  ✓ %s" % msg)
+
+
+## 模拟点击某个页面的第 index 个按钮
+func _click(page: int, index: int) -> void:
+	var btns: Array = _menu._buttons[page]
+	if index >= btns.size():
+		_fail("页面 %d 没有第 %d 个按钮" % [page, index])
+		return
+	(btns[index] as Button).pressed.emit()
+
+
+func _current_page() -> int:
+	return _menu._stack[_menu._stack.size() - 1]
+
+
+func _btns(page: int) -> Array:
+	return _menu._buttons[page]
+
+
+
+# ---------------------------------------------------------------- 检查项
+
+func _run_checks() -> void:
+	_check_pages_exist()
+	_check_button_counts()
+	_check_main_items()
+	_check_button_layout()
+	_check_disabled_items()
+	_check_option_labels()
+	_check_rebuild_no_growth()
+	_check_navigation()
+	_check_escape_goes_back()
+	_check_rebind()
+	_check_persistence()
+	_check_reset_persistence()
+	_check_default_bindings()
+	_check_difficulty()
+
+
+## 选项后面不该再带说明文字（描述、括号注释）——
+## 菜单里只显示名字，看着干净。
+## 控制页不在这个名单里：那里的「油门 — W / ↑」是键位本身，不是说明。
+func _check_option_labels() -> void:
+	var names := {
+		GameMenu.Page.MODE: ["竞速赛", "时间赛"],
+		GameMenu.Page.CAR: ["越野赛车"],
+		GameMenu.Page.MAP: ["沙漠环形赛道"],
+		GameMenu.Page.DIFFICULTY: ["简单", "中等", "困难"],
+	}
+	for page in names.keys():
+		var want: Array = names[page]
+		var btns := _btns(page)
+		for i in want.size():
+			var t := (btns[i] as Button).text
+			if not t.begins_with(want[i]):
+				_fail("页面 %d 第 %d 项标题是「%s」，应以「%s」开头" % [page, i, t, want[i]])
+				return
+			if t.contains("（") or t.contains("—"):
+				_fail("页面 %d 第 %d 项标题「%s」后面还带着说明文字" % [page, i, t])
+				return
+	_ok("各页选项只显示名字，后面没有括号 / 破折号说明")
+
+
+func _check_pages_exist() -> void:
+	var expect := [GameMenu.Page.MAIN, GameMenu.Page.MODE, GameMenu.Page.CAR, GameMenu.Page.MAP,
+		GameMenu.Page.SETTINGS, GameMenu.Page.CONTROLS, GameMenu.Page.DIFFICULTY]
+	var missing: Array[int] = []
+	for p in expect:
+		if not _menu._pages.has(p):
+			missing.append(p)
+	if missing.is_empty():
+		_ok("七个页面都建出来了（主菜单/模式/选车/选地图/设置/控制/难度）")
+	else:
+		_fail("缺页面: %s" % str(missing))
+
+
+## 每个页面的按钮数量要对得上：多一个「返回」或者少一个，
+## 说明页面结构和后面「点第几个按钮」的假设已经错位了。
+func _check_button_counts() -> void:
+	# 控制页 / 难度页是「进入时才动态重建」的，先逛一遍再数
+	_menu.goto_page("controls")
+	_menu.goto_page("difficulty")
+	for page in EXPECT_BUTTONS.keys():
+		var want: int = EXPECT_BUTTONS[page]
+		var got := _btns(page).size()
+		if got != want:
+			_fail("页面 %d 应有 %d 个按钮，实际 %d" % [page, want, got])
+			return
+	_ok("七个页面的按钮数量都对（子页末尾各带一个「返回」）")
+
+
+func _check_main_items() -> void:
+	var btns := _btns(GameMenu.Page.MAIN)
+	var texts: Array[String] = []
+	for b in btns:
+		texts.append((b as Button).text)
+	if texts[0] == "开始游戏" and texts[1] == "设置" and texts[2] == "退出":
+		_ok("主菜单三项正确：开始游戏 / 设置 / 退出")
+	else:
+		_fail("主菜单项目不对: %s" % str(texts))
+
+
+## 菜单按钮不能占满整行，文字要居中。
+## （用户明确要求：按钮太宽 + 文字靠左，看着空旷又别扭）
+func _check_button_layout() -> void:
+	_menu.goto_page("main")
+	for b in _btns(GameMenu.Page.MAIN):
+		var btn := b as Button
+		if btn.alignment != HORIZONTAL_ALIGNMENT_CENTER:
+			_fail("菜单按钮文字没有居中：%s" % btn.text)
+			return
+		if btn.size_flags_horizontal != Control.SIZE_SHRINK_CENTER:
+			_fail("菜单按钮还在占满整行：%s" % btn.text)
+			return
+	_ok("菜单按钮是固定宽度、整行居中，文字也居中")
+
+
+func _check_disabled_items() -> void:
+	# 时间赛：未实现，必须不可点
+	var mode_btns := _btns(GameMenu.Page.MODE)
+	if (mode_btns[0] as Button).disabled:
+		_fail("竞速赛不该是禁用的")
+	elif not (mode_btns[1] as Button).disabled:
+		_fail("时间赛（未实现）必须禁用")
+	else:
+		_ok("时间赛是禁用的，竞速赛可选")
+
+	# 图形：未实现
+	var set_btns := _btns(GameMenu.Page.SETTINGS)
+	if not (set_btns[2] as Button).disabled:
+		_fail("图形（未实现）必须禁用")
+	else:
+		_ok("图形是禁用的")
+
+	# 难度：简单 / 困难未实现，只有中等可选
+	_menu.goto_page("difficulty")
+	var diff_btns := _btns(GameMenu.Page.DIFFICULTY)
+	if (diff_btns[0] as Button).disabled and (diff_btns[2] as Button).disabled \
+			and not (diff_btns[1] as Button).disabled:
+		_ok("难度页只有「中等」可选，简单 / 困难禁用")
+	else:
+		_fail("难度页的禁用状态不对：简单=%s 中等=%s 困难=%s" % [
+			str((diff_btns[0] as Button).disabled), str((diff_btns[1] as Button).disabled),
+			str((diff_btns[2] as Button).disabled)])
+
+
+## 难度页每次重建都不能让页面「越点越松」。
+## 之前每点一次「中等」就多攒一个分隔用的 spacer —— spacer 是 Control 不是 Button，
+## 不会被那次「按类型清理」带走，于是标题和菜单的间距点一次大一点。
+func _check_rebuild_no_growth() -> void:
+	_menu.goto_page("difficulty")
+	var host := _menu._pages[GameMenu.Page.DIFFICULTY] as Control
+	# 数**所有后代**，不能只数直接子节点：
+	# 攒东西的地方（行容器）比页面容器深一层，只数直接子节点根本量不到。
+	var n0 := _count_descendants(host)
+	for i in 3:
+		# 显式标类型：Dictionary 取值是 Variant，:= 推断不出来会直接解析失败
+		var btns: Array = _menu._buttons[GameMenu.Page.DIFFICULTY]
+		(btns[1] as Button).pressed.emit()
+	var n1 := _count_descendants(host)
+	if n1 != n0:
+		_fail("难度页重建后越攒越多：后代节点 %d → %d（点一次标题和菜单的间距就大一点）" % [n0, n1])
+		return
+	_ok("难度页重建不会越攒越多（标题和菜单的间距不会变大）")
+
+
+## 递归数后代节点数
+func _count_descendants(node: Node) -> int:
+	var n := 0
+	for c in node.get_children():
+		n += 1 + _count_descendants(c)
+	return n
+
+
+func _check_navigation() -> void:
+	_menu.goto_page("main")
+	_start_config = {}
+
+	_click(GameMenu.Page.MAIN, 0)      # 开始游戏
+	if _current_page() != GameMenu.Page.MODE:
+		_fail("点「开始游戏」应该进模式页，实际在 %d" % _current_page())
+		return
+
+	_click(GameMenu.Page.MODE, 0)      # 竞速赛
+	if _current_page() != GameMenu.Page.CAR:
+		_fail("点「竞速赛」应该进选车页，实际在 %d" % _current_page())
+		return
+
+	_click(GameMenu.Page.CAR, 0)       # 越野赛车
+	if _current_page() != GameMenu.Page.MAP:
+		_fail("点「越野赛车」应该进选地图页，实际在 %d" % _current_page())
+		return
+
+	_click(GameMenu.Page.MAP, 0)       # 沙漠环形赛道 -> 开赛
+	if _start_config.is_empty():
+		_fail("选完地图应该发出 start_game 信号")
+		return
+	if _start_config.get("mode") != "race" or _start_config.get("car") != "rally" \
+			or _start_config.get("map") != "desert":
+		_fail("start_game 的 config 不对: %s" % str(_start_config))
+		return
+	_ok("流程走通：开始游戏 → 竞速赛 → 越野赛车 → 沙漠环形赛道 → start_game(%s)" % str(_start_config))
+
+
+func _check_escape_goes_back() -> void:
+	_menu.goto_page("main")
+	_click(GameMenu.Page.MAIN, 1)      # 设置
+	if _current_page() != GameMenu.Page.SETTINGS:
+		_fail("点「设置」应该进设置页")
+		return
+	var ev := InputEventKey.new()
+	ev.keycode = KEY_ESCAPE
+	ev.pressed = true
+	_menu._unhandled_input(ev)
+	if _current_page() != GameMenu.Page.MAIN:
+		_fail("Esc 应该退回主菜单，实际在 %d" % _current_page())
+		return
+	_ok("Esc 能退回上一层")
+
+
+func _check_rebind() -> void:
+	# 先恢复默认，让下面的断言有确定的初始状态（默认：W+↑ / S+↓ / A+← / D+→）
+	_gi.reset_all()
+
+	# 直接改一个槽位
+	_gi.rebind("throttle", [KEY_I])
+	var codes := _gi.current_bindings("throttle")
+	if codes.size() != 1 or int(codes[0]) != KEY_I:
+		_fail("rebind 之后 InputMap 里油门不是 I 键：%s" % str(codes))
+		return
+	_ok("重绑定生效：油门 → %s" % _gi.binding_text("throttle"))
+
+	# 通过菜单界面改（捕获新键）
+	_menu.goto_page("controls")
+	_menu._begin_capture("brake", 0)
+	# 点格子是「改这一格」，不该冒出「＋」这种像「还能再加一个」的标记
+	var marked := _menu.cell_text("brake", 0)
+	if marked.contains("＋"):
+		_fail("点格子后不该再出现「＋」标记：%s" % marked)
+		return
+	if marked.contains("（"):
+		_fail("格子文字后面还带着括号说明：%s" % marked)
+		return
+	_ok("点格子后没有多余标记：%s" % marked)
+
+	# 按一个键 → 写进**被点的那个槽位**，另一个槽位不动
+	var before2 := _menu.cell_text("brake", 1)
+	var ev := InputEventKey.new()
+	ev.physical_keycode = KEY_J
+	ev.pressed = true
+	_menu._input(ev)
+	var after := _gi.current_bindings("brake")
+	if after.size() != 2 or int(after[0]) != KEY_J:
+		_fail("捕获的键应该写进被点的槽位：%s" % str(after))
+		return
+	if _menu.cell_text("brake", 1) != before2:
+		_fail("改「绑定1」不该动「绑定2」")
+		return
+	_ok("捕获的键写进了被点的槽位：绑定1=%s 绑定2=%s" % [
+		_menu.cell_text("brake", 0), _menu.cell_text("brake", 1)])
+
+	# 一次点击只收一个键：收完捕获就结束，后面的按键不该再改绑定。
+	# （不然捕获一直挂着，按 ↑ 想翻页反而把 ↑ 绑进了刚才那个格子）
+	var cell_now := _menu.cell_text("brake", 0)
+	var ev_next := InputEventKey.new()
+	ev_next.physical_keycode = KEY_UP
+	ev_next.pressed = true
+	_menu._input(ev_next)
+	if _menu.cell_text("brake", 0) != cell_now:
+		_fail("一次点击只应该收一个键，后面的按键不该再改绑定")
+		return
+	_ok("一次点击只收一个键，后面的按键不会被吞掉")
+
+	# 再点一次同一个格子、按同一个键 → 清空这个槽位
+	_menu._begin_capture("brake", 0)
+	_menu._input(ev)
+	var cleared := _gi.current_bindings("brake")
+	if cleared.size() != 1 or int(cleared[0]) != KEY_DOWN:
+		_fail("再点一次按同一个键应该清空这个槽位：%s" % str(cleared))
+		return
+	_ok("再点一次按同一个键会清空这个槽位：绑定1=%s 绑定2=%s" % [
+		_menu.cell_text("brake", 0), _menu.cell_text("brake", 1)])
+
+	# 点「绑定2」→ 键必须写进**第二个**格子，绑定1 一点不能动。
+	# （这条不能省：只在绑定1 上测过的话，「不管点哪个格子都写进绑定1」这种错根本测不出来）
+	_menu._begin_capture("brake", 1)
+	var slot1_before := _menu.cell_text("brake", 0)
+	var ev2 := InputEventKey.new()
+	ev2.physical_keycode = KEY_K
+	ev2.pressed = true
+	_menu._input(ev2)
+	var two := _gi.current_bindings("brake")
+	if two.size() != 2 or int(two[1]) != KEY_K:
+		_fail("点「绑定2」应该写进第二个格子：%s" % str(two))
+		return
+	if _menu.cell_text("brake", 0) != slot1_before:
+		_fail("点「绑定2」不该动「绑定1」")
+		return
+	_ok("点「绑定2」写进了第二个格子：绑定1=%s 绑定2=%s" % [
+		_menu.cell_text("brake", 0), _menu.cell_text("brake", 1)])
+
+	# Esc = 取消这次捕获：绑定不变，之后的按键也不该再进这个格子
+	_menu._begin_capture("brake", 0)
+	var before_esc := _menu.cell_text("brake", 0)
+	var esc := InputEventKey.new()
+	esc.keycode = KEY_ESCAPE
+	esc.pressed = true
+	_menu._input(esc)
+	if _menu.cell_text("brake", 0) != before_esc:
+		_fail("Esc 取消捕获不该改动绑定")
+		return
+	var ev3 := InputEventKey.new()
+	ev3.physical_keycode = KEY_L
+	ev3.pressed = true
+	_menu._input(ev3)
+	if _menu.cell_text("brake", 0) != before_esc:
+		_fail("Esc 取消捕获后按键不该再改绑定")
+		return
+	_ok("Esc 取消捕获，之后的按键不再改绑定")
+
+
+func _check_persistence() -> void:
+	# 设置已经写盘了，重新读一次确认
+	var reread := GameSettings.load_bindings()
+	if not reread.has("throttle") or int((reread["throttle"] as Array)[0]) != KEY_I:
+		_fail("绑定没有持久化到 user://settings.cfg")
+		return
+	_ok("绑定已持久化（user://settings.cfg）")
+
+
+## 「恢复默认」必须把盘上的自定义键也一起清掉。
+## 只清内存不清盘的话，玩家下次启动发现改过的键又回来了 —— 最典型的「看着生效了其实没有」。
+func _check_reset_persistence() -> void:
+	_gi.reset_all()
+	var left := GameSettings.load_bindings()
+	if not left.is_empty():
+		_fail("恢复默认后磁盘上还留着自定义键：%s" % str(left))
+		return
+	_ok("恢复默认会把磁盘上的自定义键一起清掉")
+
+
+## 恢复默认后，每个动作的键位数量必须和默认表一致。
+## 默认是双键（W+↑ / S+↓ / A+← / D+→），最容易被「只存了第一个键」悄悄弄坏 ——
+## 症状是菜单上只剩 W、方向键失灵，但没有任何报错。
+func _check_default_bindings() -> void:
+	_gi.reset_all()
+	for action in InputBindings.ACTIONS.keys():
+		var want: Array = InputBindings.ACTIONS[action]
+		var got := _gi.current_bindings(action)
+		if got.size() != want.size():
+			_fail("恢复默认后 %s 的键位数不对：%d（应为 %d）" % [action, got.size(), want.size()])
+			return
+	_ok("恢复默认后每个动作的键位数量与默认表一致")
+
+
+func _check_difficulty() -> void:
+	GameSettings.set_difficulty(GameSettings.Difficulty.NORMAL)
+	if GameSettings.get_difficulty() != GameSettings.Difficulty.NORMAL:
+		_fail("难度保存 / 读取不对")
+		return
+	if GameSettings.DIFFICULTY_SUPPORTED[GameSettings.Difficulty.EASY]:
+		_fail("简单难度不该标记为已支持")
+		return
+	if not GameSettings.DIFFICULTY_SUPPORTED[GameSettings.Difficulty.NORMAL]:
+		_fail("中等难度应该是唯一支持的档位")
+		return
+	_ok("难度：只有「中等」可用且能持久化")
