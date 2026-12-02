@@ -16,8 +16,11 @@ extends SceneTree
 
 const TIMEOUT_FRAMES := 600   ## 60 fps 下 10 秒还没跑完就判超时
 
-## 期望的五个选项，顺序就是菜单里的上下顺序
-const EXPECT_TEXT := ["继续", "重新开始", "设置", "返回主菜单", "退出游戏"]
+## 期望的四个选项，顺序就是菜单里的上下顺序
+const EXPECT_TEXT := ["继续", "重新开始", "设置", "返回主菜单"]
+
+## 结算页的两个选项
+const EXPECT_RESULT_TEXT := ["重新开始", "返回主菜单"]
 
 var _bad := 0
 var _menu: GameMenu
@@ -72,7 +75,7 @@ func _finish() -> void:
 	paused = false
 	print("")
 	if _bad == 0:
-		print(">>> 暂停菜单 五个选项 / 开关 / Esc / 设置页 / 动作 全部通过")
+		print(">>> 暂停菜单 四个选项 / 开关 / Esc / 设置页 / 结算页 / 动作 全部通过")
 	else:
 		print(">>> %d 项不合格" % _bad)
 	quit(0 if _bad == 0 else 1)
@@ -88,6 +91,7 @@ func _run_checks() -> void:
 	_check_escape()
 	_check_actions()
 	_check_settings()
+	_check_result()
 	_check_style()
 
 
@@ -102,7 +106,7 @@ func _check_options() -> void:
 		if t != EXPECT_TEXT[i]:
 			_fail("第 %d 个选项是「%s」，应为「%s」" % [i, t, EXPECT_TEXT[i]])
 			return
-	_ok("五个选项齐全且顺序正确：继续 / 重新开始 / 设置 / 返回主菜单 / 退出游戏")
+	_ok("四个选项齐全且顺序正确：继续 / 重新开始 / 设置 / 返回主菜单")
 
 
 ## 菜单刚建好必须是「收起 + 游戏没被暂停」
@@ -130,12 +134,12 @@ func _check_open_pauses() -> void:
 
 ## 关闭 = 恢复
 func _check_close_resumes() -> void:
-	_menu.close_pause()
+	_menu.close_menu()
 	if _menu.visible:
-		_fail("close_pause() 之后菜单应该收起")
+		_fail("close_menu() 之后菜单应该收起")
 		return
 	if paused:
-		_fail("close_pause() 之后游戏还是暂停的 —— 玩家会永远卡在暂停")
+		_fail("close_menu() 之后游戏还是暂停的 —— 玩家会永远卡在暂停")
 		return
 	_ok("关闭菜单会解除暂停")
 
@@ -174,7 +178,6 @@ func _check_actions() -> void:
 		"继续": GameMenu.PauseAction.RESUME,
 		"重新开始": GameMenu.PauseAction.RESTART,
 		"返回主菜单": GameMenu.PauseAction.MAIN_MENU,
-		"退出游戏": GameMenu.PauseAction.QUIT,
 	}
 	for text in cases.keys():
 		_got_action = -1
@@ -182,7 +185,7 @@ func _check_actions() -> void:
 		if _got_action != int(cases[text]):
 			_fail("点「%s」发出的动作是 %d，应为 %d" % [text, _got_action, int(cases[text])])
 			return
-	_ok("四个动作按钮各自发出对应的动作")
+	_ok("三个动作按钮各自发出对应的动作")
 	# 「设置」是页面跳转，不发动作
 	_got_action = -1
 	_click("设置")
@@ -240,9 +243,66 @@ func _check_settings() -> void:
 	_ok("设置页进出正常，Esc 逐层退回，最后关掉菜单")
 
 
-## 外观跟主菜单一致：固定宽度、整行居中、文字居中
+## 结算页：两个选项 + 说明文字；Esc 不关它（终点，只能重开或走人）
+func _check_result() -> void:
+	var btns: Array = _menu._buttons[GameMenu.Page.RESULT]
+	if btns.size() != EXPECT_RESULT_TEXT.size():
+		_fail("结算页应有 %d 个选项，实际 %d" % [EXPECT_RESULT_TEXT.size(), btns.size()])
+		return
+	for i in EXPECT_RESULT_TEXT.size():
+		var t := (btns[i] as Button).text
+		if t != EXPECT_RESULT_TEXT[i]:
+			_fail("结算页第 %d 个选项是「%s」，应为「%s」" % [i, t, EXPECT_RESULT_TEXT[i]])
+			return
+
+	_menu.show_result(["总用时  1:23.45", "最快圈  0:27.10", "名次    P2 / 4"])
+	if not _menu.visible:
+		_fail("show_result() 之后结算页应该显示")
+		return
+	if not paused:
+		_fail("结算页是模态的：游戏应该被暂停")
+		return
+	if _menu.current_page() != GameMenu.Page.RESULT:
+		_fail("结算页应该停在结算页")
+		return
+	_ok("结算页有两个选项：重新开始 / 返回主菜单")
+
+	# 说明文字要真的填进去
+	var box := _menu._info_items[GameMenu.Page.RESULT] as VBoxContainer
+	var labels := 0
+	for c in box.get_children():
+		for lbl in c.get_children():
+			if lbl is Label:
+				labels += 1
+	if labels != 3:
+		_fail("结算页应该有三行成绩，实际 %d 行" % labels)
+		return
+
+	# Esc 不关结算页：这是终点，只有「重新开始 / 返回主菜单」
+	_press_escape()
+	if not _menu.visible:
+		_fail("Esc 不该关掉结算页")
+		return
+	if _menu.current_page() != GameMenu.Page.RESULT:
+		_fail("Esc 不该把结算页换掉")
+		return
+	_ok("Esc 关不掉结算页（终点只有两个选择）")
+
+	# 点「重新开始」发的是 RESTART
+	_got_action = -1
+	(btns[0] as Button).pressed.emit()
+	if _got_action != int(GameMenu.PauseAction.RESTART):
+		_fail("结算页点「重新开始」应该发 RESTART")
+		return
+	_menu.close_menu()
+
+
+## 外观跟主菜单一致：固定宽度、整行居中、文字居中（暂停页和结算页都查）
 func _check_style() -> void:
-	for b in _btns():
+	var all: Array = []
+	all.append_array(_btns())
+	all.append_array(_menu._buttons[GameMenu.Page.RESULT])
+	for b in all:
 		var btn := b as Button
 		if btn.alignment != HORIZONTAL_ALIGNMENT_CENTER:
 			_fail("「%s」文字没居中" % btn.text)
@@ -253,7 +313,7 @@ func _check_style() -> void:
 		if btn.disabled:
 			_fail("「%s」不该是禁用的" % btn.text)
 			return
-	_ok("五个选项都是固定宽度、整行居中、文字居中，且都可点")
+	_ok("暂停页和结算页的选项都是固定宽度、整行居中、文字居中，且都可点")
 
 
 # ---------------------------------------------------------------- 小工具

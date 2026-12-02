@@ -75,17 +75,26 @@ func _process(_delta: float) -> bool:
 				_phase = 7
 				_verify_restarted()
 		7:
+			# 把这一局跑完：结算页该弹出来
 			if _frame >= SETTLE_FRAMES + BUILD_FRAMES + FREEZE_FRAMES + 25:
 				_phase = 8
-				_verify_back_to_menu()
+				_finish_race()
 		8:
 			if _frame >= SETTLE_FRAMES + BUILD_FRAMES + FREEZE_FRAMES + 30:
 				_phase = 9
-				_drive_menu()
+				_verify_result()
 		9:
-			# 从主菜单再开一局：世界要重新长出来，而且不能是两份
-			if _frame >= SETTLE_FRAMES + BUILD_FRAMES + FREEZE_FRAMES + 30 + BUILD_FRAMES:
+			if _frame >= SETTLE_FRAMES + BUILD_FRAMES + FREEZE_FRAMES + 35:
 				_phase = 10
+				_verify_back_to_menu()
+		10:
+			if _frame >= SETTLE_FRAMES + BUILD_FRAMES + FREEZE_FRAMES + 40:
+				_phase = 11
+				_drive_menu()
+		11:
+			# 从主菜单再开一局：世界要重新长出来，而且不能是两份
+			if _frame >= SETTLE_FRAMES + BUILD_FRAMES + FREEZE_FRAMES + 40 + BUILD_FRAMES:
+				_phase = 12
 				_verify_rebuild()
 				_finish()
 				return true
@@ -257,18 +266,75 @@ func _verify_restarted() -> void:
 	_ok("「重新开始」把这一局重置了（成绩清零、车回起点、重新倒计时）")
 
 
-## 返回主菜单：世界拆干净，主菜单重新露出来
-func _verify_back_to_menu() -> void:
-	_main._pause_menu.open_pause()
-	_click_pause("返回主菜单")
-	if paused:
-		_fail("点「返回主菜单」之后游戏还是暂停的")
+## 把这一局跑完：直接给检查点发通知（跟 test_race.gd 一个套路），
+## 不用真的开三圈。
+func _finish_race() -> void:
+	var race := _main.race
+	if race == null:
+		_fail("race 是 null")
 		return
-	if _main._menu == null or not _main._menu.visible:
-		_fail("点「返回主菜单」之后主菜单没出来")
+	race.state = RaceManager.State.RACING
+	for i in 60:
+		race.notify_gate(race.next_gate, _main.player)
+		if race.state == RaceManager.State.FINISHED:
+			break
+	if race.state != RaceManager.State.FINISHED:
+		_fail("这一局没跑完（state=%d）" % race.state)
+		return
+	_ok("比赛跑完，进入完赛状态")
+
+
+## 结算页：成绩 + 两个选择
+func _verify_result() -> void:
+	var pm := _main._pause_menu
+	if pm == null:
+		_fail("暂停菜单没建起来")
+		return
+	if not pm.visible:
+		_fail("完赛之后结算页没有弹出来")
+		return
+	if pm.current_page() != GameMenu.Page.RESULT:
+		_fail("完赛之后停在的页不是结算页，而是 %d" % pm.current_page())
+		return
+	if not paused:
+		_fail("结算页是模态的，游戏应该被暂停")
+		return
+	# 成绩行数：总用时 / 最快圈 / 名次
+	var box := pm._info_items[GameMenu.Page.RESULT] as VBoxContainer
+	var lines := 0
+	for c in box.get_children():
+		for lbl in c.get_children():
+			if lbl is Label:
+				lines += 1
+	if lines != 3:
+		_fail("结算页应该有 3 行成绩，实际 %d 行" % lines)
+		return
+	_ok("完赛弹出结算页：3 行成绩 + 重新开始 / 返回主菜单")
+
+	# Esc 关不掉结算页
+	var ev := InputEventKey.new()
+	ev.keycode = KEY_ESCAPE
+	ev.pressed = true
+	pm._unhandled_input(ev)
+	if not pm.visible:
+		_fail("Esc 不该关掉结算页")
+		return
+
+	# 点「返回主菜单」：世界拆干净，主菜单重新露出来
+	_click_pause("返回主菜单")
+	if pm.visible:
+		_fail("点「返回主菜单」之后菜单没收起")
 		return
 	if _main.player != null:
-		_fail("点「返回主菜单」之后世界没拆干净：player 还在")
+		_fail("点「返回主菜单」之后世界没拆干净")
+		return
+	_ok("结算页的「返回主菜单」：世界拆干净")
+
+
+## 返回主菜单：世界拆干净，主菜单重新露出来
+func _verify_back_to_menu() -> void:
+	if _main._menu == null or not _main._menu.visible:
+		_fail("点「返回主菜单」之后主菜单没出来")
 		return
 	if not _main.gates.is_empty():
 		_fail("点「返回主菜单」之后检查点还留着 %d 个" % _main.gates.size())
@@ -278,6 +344,9 @@ func _verify_back_to_menu() -> void:
 		return
 	if _main._pause_menu != null:
 		_fail("点「返回主菜单」之后暂停菜单还挂着")
+		return
+	if paused:
+		_fail("点「返回主菜单」之后游戏还是暂停的")
 		return
 	_ok("「返回主菜单」：世界拆干净，主菜单重新露出来")
 

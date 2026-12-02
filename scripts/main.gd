@@ -178,20 +178,18 @@ func _on_pause_opened() -> void:
 		hud.clear_messages()
 
 
-## 暂停菜单的四个动作。菜单只发信号，具体怎么做是游戏流程的事。
+## 暂停页 / 结算页的动作。菜单只发信号，具体怎么做是游戏流程的事。
 func _on_pause_action(action: int) -> void:
 	match action:
 		GameMenu.PauseAction.RESUME:
-			_pause_menu.close_pause()
+			_pause_menu.close_menu()
 		GameMenu.PauseAction.RESTART:
 			# 先解除暂停再重开：倒计时靠 _process 推进，暂停着它是不会走的。
-			_pause_menu.close_pause()
+			_pause_menu.close_menu()
 			_restart()
 		GameMenu.PauseAction.MAIN_MENU:
-			_pause_menu.close_pause()
+			_pause_menu.close_menu()
 			_return_to_main_menu()
-		GameMenu.PauseAction.QUIT:
-			get_tree().quit()
 
 
 ## 返回主菜单：把整个世界拆掉，主菜单重新露出来
@@ -820,12 +818,18 @@ func _on_countdown_finished() -> void:
 		hud.push_message("GO!", 1.0, Color(0.4, 1.0, 0.45))
 
 
+## 完赛：弹结算页（总用时 / 最快圈 / 名次 + 重新开始 / 返回主菜单）
+##
+## 不再用 HUD 消息报成绩了：结算页盖在画面正中，HUD 的消息正好画在
+## 那个位置，两层字叠在一起谁也看不清。
 func _on_race_finished(summary: Dictionary) -> void:
-	if hud:
-		hud.push_message("完赛！总用时 %s · 名次 P%d" % [
-			RaceManager.format_time(float(summary["total_time"])),
-			int(summary["rank"])], 5.0, Color(1.0, 0.85, 0.3))
-		hud.push_message("按 Enter 重新开始", 5.0, Color(0.85, 0.9, 1.0))
+	if _pause_menu == null:
+		return
+	var lines: Array = []
+	lines.append("总用时  %s" % RaceManager.format_time(float(summary["total_time"])))
+	lines.append("最快圈  %s" % RaceManager.format_time(float(summary["best_lap"])))
+	lines.append("名次    P%d / %d" % [int(summary["rank"]), race.racer_total])
+	_pause_menu.show_result(lines)
 
 
 func _restart() -> void:

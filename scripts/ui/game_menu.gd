@@ -18,7 +18,7 @@ extends Control
 
 signal start_game(config: Dictionary)
 signal quit_game()
-## 暂停模式下玩家选了「继续 / 重新开始 / 返回主菜单 / 退出游戏」
+## 暂停 / 结算页上玩家选了什么
 signal pause_action(action: PauseAction)
 ## 暂停模式打开时发（main.gd 借此清掉 HUD 上的临时提示）
 signal opened()
@@ -39,15 +39,15 @@ signal closed()
 ##   不设 ALWAYS 就再也收不到 Esc（开了就关不掉）。
 enum Mode { MAIN, PAUSE }
 
-## 暂停页的四个动作。菜单只发信号，不自己改游戏状态。
-enum PauseAction { RESUME, RESTART, MAIN_MENU, QUIT }
+## 暂停页 / 结算页的动作。菜单只发信号，不自己改游戏状态。
+enum PauseAction { RESUME, RESTART, MAIN_MENU }
 
 ## 用法：mode 必须在进树之前设好（_ready 才知道该怎么搭）。
 var mode: Mode = Mode.MAIN
 ## Esc 能不能打开暂停菜单。主菜单还开着 / 世界还在加载的时候不行。
 var can_open := false
 
-enum Page { MAIN, MODE, CAR, MAP, SETTINGS, CONTROLS, DIFFICULTY, PAUSE }
+enum Page { MAIN, MODE, CAR, MAP, SETTINGS, CONTROLS, DIFFICULTY, PAUSE, RESULT }
 
 ## 一个动作有几个绑定槽位（= 控制页表格里的「绑定1 / 绑定2」两列）
 const BIND_SLOTS := 2
@@ -87,6 +87,7 @@ var _buttons: Dictionary = {}         ## Page -> Array[Button]
 var _scroll_items: Dictionary = {}    ## Page -> VBoxContainer（可滚动页里的列表容器）
 var _rows_items: Dictionary = {}      ## Page -> VBoxContainer（整块重建的动态行容器）
 var _back_buttons: Dictionary = {}     ## Page -> Button（「返回」按钮，重建时不能重复建）
+var _info_items: Dictionary = {}       ## Page -> VBoxContainer（说明文字，结算页用）
 var _title: Label
 var _subtitle: Label
 var _loading: Label
@@ -241,9 +242,16 @@ func _build_ui() -> void:
 			{"text": "设置", "enabled": true, "cb": func(): _open_settings()},
 			{"text": "返回主菜单", "enabled": true,
 				"cb": func(): pause_action.emit(PauseAction.MAIN_MENU)},
-			{"text": "退出游戏", "enabled": true,
-				"cb": func(): pause_action.emit(PauseAction.QUIT)},
 		])
+
+		# 结算页：比赛结束后盖上来，只有「重新开始 / 返回主菜单」两个选择。
+		# 没有「返回」——这是终点，玩家要么重开要么走人。
+		_build_page(Page.RESULT, "结算", [
+			{"text": "重新开始", "enabled": true,
+				"cb": func(): pause_action.emit(PauseAction.RESTART)},
+			{"text": "返回主菜单", "enabled": true,
+				"cb": func(): pause_action.emit(PauseAction.MAIN_MENU)},
+		], false, false, true)
 
 	_loading = Label.new()
 	_loading.text = "加载中…"
@@ -269,7 +277,7 @@ func _spacer(h: int) -> Control:
 
 
 ## big = true 时用主菜单的大标题样式（游戏名 + 英文副标题）
-func _build_page(page: int, page_title: String, options: Array, big: bool = false, scroll: bool = false) -> void:
+func _build_page(page: int, page_title: String, options: Array, big: bool = false, scroll: bool = false, info: bool = false) -> void:
 	var host := VBoxContainer.new()
 	host.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	host.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -296,6 +304,14 @@ func _build_page(page: int, page_title: String, options: Array, big: bool = fals
 		t.add_theme_color_override("font_color", TEXT)
 		host.add_child(_centered_label(t))
 		host.add_child(_spacer(16))
+
+	# 说明文字容器（结算页用：总用时 / 最快圈 / 名次）。
+	# 放在标题和按钮之间，内容由 set_page_info() 填。
+	if info:
+		var ibox := VBoxContainer.new()
+		ibox.add_theme_constant_override("separation", 6)
+		host.add_child(ibox)
+		_info_items[page] = ibox
 
 	var list: Array[Button] = []
 	# 可滚动页：按钮列表放进 ScrollContainer，条目再多也不会顶出屏幕。
@@ -338,7 +354,9 @@ func _build_page(page: int, page_title: String, options: Array, big: bool = fals
 	# 子页面底部统一加「返回」。
 	# 暂停页没有：它是根页面，「继续」就是退出去的意思，
 	# 再加一个「返回」只会让人分不清两个按钮的区别。
-	if page != Page.MAIN and page != Page.CAR and page != Page.MAP and page != Page.PAUSE:
+	# 结算页同理：它是终点，只有「重新开始 / 返回主菜单」。
+	if page != Page.MAIN and page != Page.CAR and page != Page.MAP \
+			and page != Page.PAUSE and page != Page.RESULT:
 		host.add_child(_spacer(10))
 		var back := _make_option_button({
 			"text": "返回", "enabled": true,
@@ -394,7 +412,7 @@ func _pop() -> void:
 	# 到底了：暂停模式直接把整个菜单收起来（Esc 退到底 = 继续游戏）。
 	# 主模式没有「返回」按钮，不会走到这里。
 	if mode == Mode.PAUSE:
-		close_pause()
+		close_menu()
 
 
 ## 退回上一层。暂停模式：设置 / 控制 / 难度一层层退回暂停页，
@@ -416,14 +434,17 @@ func focus_current() -> void:
 func open_pause() -> void:
 	if visible:
 		return
+	# 每次打开都从暂停页开始：上一局可能停在结算页上
+	var stack: Array[int] = [Page.PAUSE]
+	_stack = stack
+	_show_page(Page.PAUSE)
 	visible = true
 	get_tree().paused = true
-	focus_current()
 	opened.emit()
 
 
-## 收起暂停菜单：隐藏 + 解除暂停。
-func close_pause() -> void:
+## 收起菜单（暂停页 / 结算页都走它）：隐藏 + 解除暂停。
+func close_menu() -> void:
 	if not visible:
 		return
 	visible = false
@@ -431,9 +452,44 @@ func close_pause() -> void:
 	closed.emit()
 
 
-## 暂停菜单是否开着
+## 显示结算页：比赛结束后由 main.gd 调用。
+##
+## 和暂停页一样是模态的 —— 冻住树，免得玩家一边看结算一边还在踩油门。
+## Esc 不关它：这是终点，只有「重新开始 / 返回主菜单」两个选择。
+func show_result(lines: Array) -> void:
+	set_page_info(Page.RESULT, lines)
+	var stack: Array[int] = [Page.RESULT]
+	_stack = stack
+	_show_page(Page.RESULT)
+	visible = true
+	get_tree().paused = true
+	opened.emit()
+
+
+## 设置某页的说明文字（结算页用：总用时 / 最快圈 / 名次）
+func set_page_info(page: int, lines: Array) -> void:
+	var box := _info_items.get(page, null) as VBoxContainer
+	if box == null:
+		return
+	for c in box.get_children():
+		box.remove_child(c)
+		c.queue_free()
+	for line in lines:
+		var l := Label.new()
+		l.text = str(line)
+		l.add_theme_font_size_override("font_size", 22)
+		l.add_theme_color_override("font_color", TEXT)
+		box.add_child(_centered_label(l))
+
+
+## 菜单是否开着（暂停页或结算页）
 func is_pause_open() -> bool:
 	return visible
+
+
+## 当前页
+func current_page() -> int:
+	return _stack[_stack.size() - 1]
 
 
 func _show_page(page: int) -> void:
@@ -755,7 +811,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		if _capturing.is_empty():
 			if visible:
-				go_back()
+				# 结算页是终点，Esc 不关它：只有「重新开始 / 返回主菜单」
+				if current_page() != Page.RESULT:
+					go_back()
 			elif can_open:
 				open_pause()
 			get_viewport().set_input_as_handled()
