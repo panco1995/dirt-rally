@@ -22,6 +22,7 @@ var _main: MainGame
 var _frame := 0
 var _phase := 0
 var _bad := 0
+var _saved_lang := ""
 
 ## 暂停前记下的状态：用来证明「暂停期间世界真的没动」
 var _frozen_countdown := 0.0
@@ -30,6 +31,11 @@ var _frozen_pos := Vector3.ZERO
 
 func _initialize() -> void:
 	print("=== 暂停菜单端到端门禁 ===")
+	# 断言按英文文案写，但菜单文字跟随本机设置的语言 ——
+	# 用户选过中文时这一整串断言会假红（本机装的是 zh_CN，实测 7 项）。
+	# 显式压成英文，退出时还原（I18n.set_lang 会写盘，必须还原）。
+	_saved_lang = I18n.lang()
+	I18n.set_lang("en")
 	var scene := load("res://scenes/main.tscn")
 	_main = scene.instantiate()
 	# 必须在进树之前设：_ready 一进树就跑，_parse_cmdline 里只会在命令行带 --menu 时
@@ -405,6 +411,9 @@ func _ok(msg: String) -> void:
 
 func _finish() -> void:
 	paused = false
+	# 还原语言（set_lang 会写盘，不还原就把用户设置改成英文了）
+	if not _saved_lang.is_empty():
+		I18n.set_lang(_saved_lang)
 	print("")
 	if _bad == 0:
 		print(">>> 暂停 / 继续 / 重新开始 / 返回主菜单 全链路正常")

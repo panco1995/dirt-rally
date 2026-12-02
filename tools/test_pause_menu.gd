@@ -25,6 +25,7 @@ const EXPECT_RESULT_TEXT := ["Restart", "Main Menu"]
 
 var _bad := 0
 var _menu: GameMenu
+var _saved_lang := ""
 var _frame := 0
 var _phase := 0
 
@@ -34,6 +35,10 @@ var _got_action := -1
 
 func _initialize() -> void:
 	print("=== 暂停菜单门禁 ===")
+	# 断言全是英文文案，但菜单会按本机设置的语言建 —— 用户选过中文的话会全红。
+	# 显式压成英文，跑完在 _finish() 里还原（内存状态；磁盘上的值由逐字节写回决定）。
+	_saved_lang = I18n.lang()
+	I18n.set_lang("en")
 	_menu = GameMenu.new()
 	_menu.mode = GameMenu.Mode.PAUSE
 	_menu.name = "PauseMenuUnderTest"
@@ -74,6 +79,9 @@ func _ok(msg: String) -> void:
 func _finish() -> void:
 	# 别把树留在暂停状态：门禁自己也要干净地退出去
 	paused = false
+	# 还原语言：上面 set_lang("en") 会写盘，不还原就把用户的界面语言改成英文了
+	if not _saved_lang.is_empty():
+		I18n.set_lang(_saved_lang)
 	print("")
 	if _bad == 0:
 		print(">>> 暂停菜单 四个选项 / 开关 / Esc / 设置页 / 结算页 / 动作 全部通过")

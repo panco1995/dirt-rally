@@ -42,6 +42,7 @@ var _menu: GameMenu
 var _start_config: Dictionary = {}
 var _saved_bindings: Dictionary = {}
 var _saved_difficulty := 0
+var _saved_lang := ""
 
 ## GameInput 单例。
 ## -s 主脚本是在 autoload 注册之前编译的，编译期解析不到 GameInput 这个标识符 ——
@@ -73,6 +74,13 @@ func _initialize() -> void:
 		print("  ✗ 拿不到 GameInput autoload")
 		quit(1)
 		return
+
+	# 这个门禁的断言全是英文文案，但它跑在哪台机器上取决于本机设置 ——
+	# 如果用户之前把界面语言选成中文，菜单建出来就是中文，三项文案断言会全红。
+	# 那不是缺陷，是门禁假设了一个它没保证的初始状态。
+	# 所以这里显式把语言压成英文（已备份到 _saved_cfg_text，_restore() 会逐字节还原）。
+	_saved_lang = I18n.lang()
+	I18n.set_lang("en")
 
 	_menu = GameMenu.new()
 	_menu.name = "MenuUnderTest"
@@ -116,6 +124,9 @@ func _restore() -> void:
 		for action in _saved_bindings.keys():
 			_gi.rebind(action, _saved_bindings[action])
 		GameSettings.set_difficulty(_saved_difficulty)
+	# 语言也要还原（内存里的 I18n 状态）；磁盘上的最终值由下面逐字节写回决定
+	if not _saved_lang.is_empty():
+		I18n._lang = _saved_lang
 	_write_settings_text()
 
 
