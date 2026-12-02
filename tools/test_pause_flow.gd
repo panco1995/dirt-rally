@@ -187,7 +187,7 @@ func _verify_frozen() -> void:
 	_ok("暂停期间世界冻住了：倒计时停在 %.2f，车也没动" % _frozen_countdown)
 
 	# 「继续」→ 恢复
-	_click_pause("继续")
+	_click_pause("Resume")
 	if paused:
 		_fail("点「继续」之后游戏还是暂停的")
 		return
@@ -207,7 +207,7 @@ func _verify_resumed() -> void:
 
 	# 「设置」：进主菜单那套设置页（暂停菜单内部的页面），游戏保持暂停
 	_main._pause_menu.open_pause()
-	_click_pause("设置")
+	_click_pause("Settings")
 	var stack: Array = _main._pause_menu._stack
 	if stack[stack.size() - 1] != GameMenu.Page.SETTINGS:
 		_fail("点「设置」应该进设置页")
@@ -237,7 +237,7 @@ func _close_settings() -> void:
 	_ok("设置页按 Esc 退回暂停页，游戏仍然暂停")
 
 	# 「重新开始」
-	_click_pause("重新开始")
+	_click_pause("Restart")
 	if paused:
 		_fail("点「重新开始」之后游戏还是暂停的 —— 倒计时不会走")
 		return
@@ -299,15 +299,14 @@ func _verify_result() -> void:
 	if not paused:
 		_fail("结算页是模态的，游戏应该被暂停")
 		return
-	# 成绩行数：总用时 / 最快圈 / 名次
+	# 成绩：3 行 x 2 格（标签 + 值）
 	var box := pm._info_items[GameMenu.Page.RESULT] as VBoxContainer
-	var lines := 0
+	var cells := 0
 	for c in box.get_children():
-		for lbl in c.get_children():
-			if lbl is Label:
-				lines += 1
-	if lines != 3:
-		_fail("结算页应该有 3 行成绩，实际 %d 行" % lines)
+		if c is GridContainer:
+			cells += c.get_child_count()
+	if cells != 6:
+		_fail("结算页应该有 3 行成绩（每行两格），实际 %d 格" % cells)
 		return
 	_ok("完赛弹出结算页：3 行成绩 + 重新开始 / 返回主菜单")
 
@@ -321,7 +320,7 @@ func _verify_result() -> void:
 		return
 
 	# 点「返回主菜单」：世界拆干净，主菜单重新露出来
-	_click_pause("返回主菜单")
+	_click_pause("Main Menu")
 	if pm.visible:
 		_fail("点「返回主菜单」之后菜单没收起")
 		return

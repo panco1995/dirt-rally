@@ -86,7 +86,7 @@ jobs:
       - name: 门禁 · 比赛流程 / 道具碰撞 / 音效 / 主菜单 / 暂停菜单
         run: |
           set -euo pipefail
-          for t in test_race test_prop_collision test_audio test_menu test_menu_flow test_pause_menu test_pause_flow; do
+          for t in test_race test_prop_collision test_audio test_menu test_menu_flow test_pause_menu test_pause_flow test_i18n; do
             echo "::group::$t"
             ./godot --headless --fixed-fps 60 --path . -s "res://tools/$t.gd" 2>&1 | tee "/tmp/$t.log"
             # Godot 的 quit() 失败时也返回 0；脚本**编译失败**更是直接返回 0，

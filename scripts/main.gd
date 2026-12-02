@@ -61,6 +61,7 @@ var _selection: Dictionary = {} ## 菜单里选好的模式 / 车 / 地图 / 难
 
 func _ready() -> void:
 	_parse_cmdline()
+	_apply_window_title()
 	if _skip_menu:
 		await _build_world()
 		_enable_pause()
@@ -85,6 +86,7 @@ func _setup_menu() -> void:
 	layer.add_child(_menu)
 	_menu.start_game.connect(_on_menu_start)
 	_menu.quit_game.connect(func() -> void: get_tree().quit())
+	_menu.language_changed.connect(_on_language_changed)
 	if not _menu_page.is_empty():
 		_menu.goto_page(_menu_page)
 	if not _menu_capture.is_empty():
@@ -112,23 +114,23 @@ func _build_world() -> void:
 	ai_drivers.clear()
 	if _skip_menu:
 		_setup_loading()
-	await _stage("生成材质与贴图…")
+	await _stage(I18n.t("load.textures"))
 	lib = MaterialLib.new(SEED)
-	await _stage("生成赛道线路…")
+	await _stage(I18n.t("load.path"))
 	field = TerrainField.new(SEED)
 	path = TrackPath.generate(field, SEED, 420, 95.0)
 	_make_race()
-	await _stage("雕刻地形…")
+	await _stage(I18n.t("load.terrain"))
 	world = WorldGen.build_terrain(field, path, lib, WORLD_SIZE)
-	await _stage("铺设路面…")
+	await _stage(I18n.t("load.road"))
 	_build_terrain()
-	await _stage("摆放障碍与植被…")
+	await _stage(I18n.t("load.props"))
 	_build_props()
-	await _stage("搭建检查点…")
+	await _stage(I18n.t("load.gates"))
 	_build_gates()
-	await _stage("组装赛车…")
+	await _stage(I18n.t("load.cars"))
 	_build_cars()
-	await _stage("准备就绪")
+	await _stage(I18n.t("load.ready"))
 	_build_environment()
 	_build_hud()
 	_start_race()
@@ -162,6 +164,7 @@ func _setup_pause_menu() -> void:
 	layer.add_child(_pause_menu)
 	_pause_menu.pause_action.connect(_on_pause_action)
 	_pause_menu.opened.connect(_on_pause_opened)
+	_pause_menu.language_changed.connect(_on_language_changed)
 
 
 ## 允许 Esc 打开暂停菜单。主菜单还开着的时候不能开 ——
@@ -200,6 +203,20 @@ func _return_to_main_menu() -> void:
 		_menu.set_loading(false)
 		_menu.visible = true
 		_menu.goto_page("main")
+		# 暂停菜单那边可能刚换过语言，主菜单的文字要跟着重刷
+		_menu._refresh_texts()
+
+
+## 窗口标题跟着界面语言走
+func _apply_window_title() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	DisplayServer.window_set_title(I18n.t("game.title"))
+
+
+## 换了语言：窗口标题跟着改
+func _on_language_changed(_code: String) -> void:
+	_apply_window_title()
 
 
 ## 把整个玩法世界拆掉：地形、道具、检查点、车辆、AI、HUD、相机、音效、环境光 ——
@@ -344,7 +361,7 @@ func _setup_loading() -> void:
 	panel.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_loading_layer.add_child(panel)
 	_loading_label = Label.new()
-	_loading_label.text = "越野狂飙  加载中…"
+	_loading_label.text = I18n.t("load.title")
 	_loading_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_loading_label.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_loading_label.add_theme_font_size_override("font_size", 26)
@@ -656,9 +673,9 @@ func _start_race() -> void:
 	player.park()
 	race.start_countdown()
 	if hud:
-		hud.push_message("W 油门 · S 刹车 · A/D 转向 · 空格手刹 · R 复位", 4.0, Color(0.9, 0.95, 1.0))
+		hud.push_message(I18n.t("hud.controls_hint"), 4.0, Color(0.9, 0.95, 1.0))
 		# 暂停菜单是 Esc 唤起的，不提示一下没人知道
-		hud.push_message("Esc 暂停菜单", 4.0, Color(0.9, 0.95, 1.0))
+		hud.push_message(I18n.t("hud.pause_hint"), 4.0, Color(0.9, 0.95, 1.0))
 
 
 # ---------------------------------------------------------------- 运行时
@@ -698,7 +715,7 @@ func _update_flip_hint() -> void:
 	if flipped and not _flip_hint_shown:
 		_flip_hint_shown = true
 		if hud:
-			hud.push_message("车辆翻车了，按 R 复位", 2.5, Color(1.0, 0.45, 0.30))
+			hud.push_message(I18n.t("hud.flipped"), 2.5, Color(1.0, 0.45, 0.30))
 	elif not flipped:
 		_flip_hint_shown = false
 
@@ -761,7 +778,7 @@ func _reset_to_checkpoint() -> void:
 	player.place_on_ground(Vector3(_last_checkpoint.x, 0, _last_checkpoint.z), _place_y(_last_checkpoint.x, _last_checkpoint.z), _last_yaw,
 		path.surface_normal(_player_idx))
 	if hud:
-		hud.push_message("已复位到检查点", 1.2, Color(0.9, 0.95, 1.0))
+		hud.push_message(I18n.t("hud.reset_done"), 1.2, Color(0.9, 0.95, 1.0))
 
 
 func _update_progress() -> void:
@@ -802,10 +819,10 @@ func _on_checkpoint(count: int, total: int) -> void:
 
 func _on_lap_completed(lap: int, lap_time: float) -> void:
 	if hud:
-		hud.push_message("完成第 %d 圈  %s" % [lap, RaceManager.format_time(lap_time)], 2.5)
+		hud.push_message(I18n.t("hud.lap_done") % [lap, RaceManager.format_time(lap_time)], 2.5)
 	if race.best_lap == lap_time:
 		if hud:
-			hud.push_message("新纪录！", 2.0, Color(0.4, 1.0, 0.5))
+			hud.push_message(I18n.t("hud.new_best"), 2.0, Color(0.4, 1.0, 0.5))
 
 
 func _on_countdown_finished() -> void:
@@ -825,11 +842,14 @@ func _on_countdown_finished() -> void:
 func _on_race_finished(summary: Dictionary) -> void:
 	if _pause_menu == null:
 		return
-	var lines: Array = []
-	lines.append("总用时  %s" % RaceManager.format_time(float(summary["total_time"])))
-	lines.append("最快圈  %s" % RaceManager.format_time(float(summary["best_lap"])))
-	lines.append("名次    P%d / %d" % [int(summary["rank"]), race.racer_total])
-	_pause_menu.show_result(lines)
+	# 两列：标签 + 值。标签右对齐、值左对齐，
+	# 各语言标签长度不同，分列才排得齐。
+	var rows: Array = [
+		[I18n.t("result.total_time"), RaceManager.format_time(float(summary["total_time"]))],
+		[I18n.t("result.best_lap"), RaceManager.format_time(float(summary["best_lap"]))],
+		[I18n.t("result.rank"), "P%d / %d" % [int(summary["rank"]), race.racer_total]],
+	]
+	_pause_menu.show_result(rows)
 
 
 func _restart() -> void:

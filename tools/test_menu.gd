@@ -25,14 +25,16 @@ const TIMEOUT_FRAMES := 600   ## 60 fps 下 10 秒还没跑完就判超时
 
 ## 每个页面期望的按钮数量（含「返回」）。
 ## 注意：主菜单 / 选车 / 选地图三个页没有「返回」，其余子页都有。
+## 默认语言是英文，所以这里比的是英文文案（多语言本身由 test_i18n.gd 管）
 const EXPECT_BUTTONS := {
-	GameMenu.Page.MAIN: 3,        ## 开始游戏 / 设置 / 退出
-	GameMenu.Page.MODE: 3,        ## 竞速赛 / 时间赛 / 返回
-	GameMenu.Page.CAR: 1,         ## 越野赛车
-	GameMenu.Page.MAP: 1,         ## 沙漠环形赛道
-	GameMenu.Page.SETTINGS: 4,    ## 控制 / 难度 / 图形 / 返回
+	GameMenu.Page.MAIN: 3,        ## Start / Settings / Quit
+	GameMenu.Page.MODE: 3,        ## Race / Time Trial / Back
+	GameMenu.Page.CAR: 1,         ## Rally Car
+	GameMenu.Page.MAP: 1,         ## Desert Loop
+	GameMenu.Page.SETTINGS: 5,    ## Controls / Difficulty / Language / Graphics / Back
 	GameMenu.Page.CONTROLS: 16,   ## 7 个动作 x 2 个绑定格子 + 恢复默认按键 + 返回
-	GameMenu.Page.DIFFICULTY: 4,  ## 简单 / 中等 / 困难 / 返回
+	GameMenu.Page.DIFFICULTY: 4,  ## Easy / Normal / Hard / Back
+	GameMenu.Page.LANGUAGE: 4,    ## English / 中文 / 日本語 / Back
 }
 
 var _bad := 0
@@ -195,10 +197,10 @@ func _run_checks() -> void:
 ## 控制页不在这个名单里：那里的「油门 — W / ↑」是键位本身，不是说明。
 func _check_option_labels() -> void:
 	var names := {
-		GameMenu.Page.MODE: ["竞速赛", "时间赛"],
-		GameMenu.Page.CAR: ["越野赛车"],
-		GameMenu.Page.MAP: ["沙漠环形赛道"],
-		GameMenu.Page.DIFFICULTY: ["简单", "中等", "困难"],
+		GameMenu.Page.MODE: ["Race", "Time Trial"],
+		GameMenu.Page.CAR: ["Rally Car"],
+		GameMenu.Page.MAP: ["Desert Loop"],
+		GameMenu.Page.DIFFICULTY: ["Easy", "Normal", "Hard"],
 	}
 	for page in names.keys():
 		var want: Array = names[page]
@@ -216,13 +218,14 @@ func _check_option_labels() -> void:
 
 func _check_pages_exist() -> void:
 	var expect := [GameMenu.Page.MAIN, GameMenu.Page.MODE, GameMenu.Page.CAR, GameMenu.Page.MAP,
-		GameMenu.Page.SETTINGS, GameMenu.Page.CONTROLS, GameMenu.Page.DIFFICULTY]
+		GameMenu.Page.SETTINGS, GameMenu.Page.CONTROLS, GameMenu.Page.DIFFICULTY,
+		GameMenu.Page.LANGUAGE]
 	var missing: Array[int] = []
 	for p in expect:
 		if not _menu._pages.has(p):
 			missing.append(p)
 	if missing.is_empty():
-		_ok("七个页面都建出来了（主菜单/模式/选车/选地图/设置/控制/难度）")
+		_ok("八个页面都建出来了（主菜单/模式/选车/选地图/设置/控制/难度/语言）")
 	else:
 		_fail("缺页面: %s" % str(missing))
 
@@ -233,13 +236,14 @@ func _check_button_counts() -> void:
 	# 控制页 / 难度页是「进入时才动态重建」的，先逛一遍再数
 	_menu.goto_page("controls")
 	_menu.goto_page("difficulty")
+	_menu.goto_page("language")
 	for page in EXPECT_BUTTONS.keys():
 		var want: int = EXPECT_BUTTONS[page]
 		var got := _btns(page).size()
 		if got != want:
 			_fail("页面 %d 应有 %d 个按钮，实际 %d" % [page, want, got])
 			return
-	_ok("七个页面的按钮数量都对（子页末尾各带一个「返回」）")
+	_ok("八个页面的按钮数量都对（子页末尾各带一个「返回」）")
 
 
 func _check_main_items() -> void:
@@ -247,8 +251,8 @@ func _check_main_items() -> void:
 	var texts: Array[String] = []
 	for b in btns:
 		texts.append((b as Button).text)
-	if texts[0] == "开始游戏" and texts[1] == "设置" and texts[2] == "退出":
-		_ok("主菜单三项正确：开始游戏 / 设置 / 退出")
+	if texts[0] == "Start" and texts[1] == "Settings" and texts[2] == "Quit":
+		_ok("主菜单三项正确：Start / Settings / Quit")
 	else:
 		_fail("主菜单项目不对: %s" % str(texts))
 
@@ -278,9 +282,9 @@ func _check_disabled_items() -> void:
 	else:
 		_ok("时间赛是禁用的，竞速赛可选")
 
-	# 图形：未实现
+	# 图形：未实现（设置项顺序：控制 / 难度 / 语言 / 图形）
 	var set_btns := _btns(GameMenu.Page.SETTINGS)
-	if not (set_btns[2] as Button).disabled:
+	if not (set_btns[3] as Button).disabled:
 		_fail("图形（未实现）必须禁用")
 	else:
 		_ok("图形是禁用的")

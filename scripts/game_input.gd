@@ -13,15 +13,15 @@ const ACTIONS := {
 	"toggle_hud": [KEY_H],
 }
 
-## 动作的中文名（菜单里显示）
-const ACTION_LABELS := {
-	"throttle": "油门",
-	"brake": "刹车",
-	"steer_left": "左转",
-	"steer_right": "右转",
-	"handbrake": "手刹",
-	"reset_car": "复位到检查点",
-	"toggle_hud": "HUD 开关",
+## 动作的 i18n key（菜单里显示的名字走翻译）
+const ACTION_LABEL_KEYS := {
+	"throttle": "action.throttle",
+	"brake": "action.brake",
+	"steer_left": "action.steer_left",
+	"steer_right": "action.steer_right",
+	"handbrake": "action.handbrake",
+	"reset_car": "action.reset_car",
+	"toggle_hud": "action.toggle_hud",
 }
 
 ## 常用键的显示名。键码是逻辑键码（转换过物理键码之后的那个）。
@@ -30,8 +30,8 @@ const KEY_LABELS := {
 	KEY_DOWN: "↓",
 	KEY_LEFT: "←",
 	KEY_RIGHT: "→",
-	KEY_SPACE: "空格",
-	KEY_ENTER: "回车",
+	KEY_SPACE: "key.space",
+	KEY_ENTER: "key.enter",
 	KEY_ESCAPE: "Esc",
 	KEY_SHIFT: "Shift",
 	KEY_CTRL: "Ctrl",
@@ -127,9 +127,13 @@ static func key_name(code: int) -> String:
 		if conv != 0:
 			logical = conv
 	# OS.get_keycode_string 给的是 "Up" / "Down" / "Space" 这种英文名，
-	# 菜单里换成符号和中文，跟游戏内的提示一致。
+	# 菜单里换成符号和本地化名字，跟游戏内的提示一致。
 	if KEY_LABELS.has(logical):
-		return KEY_LABELS[logical]
+		var label: String = KEY_LABELS[logical]
+		# 表里放的是 i18n key（key.space / key.enter），符号和通用名直接用
+		if label.begins_with("key."):
+			return I18n.t(label)
+		return label
 	var s := OS.get_keycode_string(logical)
 	return s if not s.is_empty() else "Key%d" % code
 
@@ -138,7 +142,7 @@ static func key_name(code: int) -> String:
 func binding_text(action: String) -> String:
 	var codes := current_bindings(action)
 	if codes.is_empty():
-		return "未绑定"
+		return I18n.t("menu.key.unbound")
 	var parts: Array[String] = []
 	for c in codes:
 		parts.append(key_name(c))

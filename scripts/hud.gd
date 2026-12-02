@@ -6,6 +6,8 @@ const ACCENT := Color(1.0, 0.78, 0.22)
 const TEXT_COL := Color(0.96, 0.96, 0.93)
 const PANEL_BG := Color(0.04, 0.05, 0.07, 0.48)
 const MAX_KMH := 160.0
+## 圈数面板里「标签」那一列的宽度（值从这列右边开始画）
+const STAT_LABEL_W := 62.0
 
 var race: RaceManager
 var player: RallyCar
@@ -22,12 +24,9 @@ var _messages: Array = []      ## [{text, time, color}]
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_font = SystemFont.new()
-	_font.font_names = PackedStringArray(["PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Helvetica Neue", "sans-serif"])
-	_font.font_weight = 500
-	_font_bold = SystemFont.new()
-	_font_bold.font_names = _font.font_names
-	_font_bold.font_weight = 800
+	# 字体和菜单共用一份（MenuTheme 里列了中 / 日 / 英的系统字体）
+	_font = MenuTheme.make_font(500)
+	_font_bold = MenuTheme.make_font(800)
 
 
 func push_message(text: String, duration: float = 2.0, color: Color = ACCENT) -> void:
@@ -74,20 +73,29 @@ func _draw_lap_panel(vp: Vector2) -> void:
 	_panel(r)
 	var x := r.position.x + 16.0
 	var y := r.position.y + 30.0
-	draw_string(_font_bold, Vector2(x, y), "第 %d / %d 圈" % [mini(race.completed_laps + 1, race.total_laps), race.total_laps], HORIZONTAL_ALIGNMENT_LEFT, -1, 22, ACCENT)
+	draw_string(_font_bold, Vector2(x, y), I18n.t("hud.lap") % [mini(race.completed_laps + 1, race.total_laps), race.total_laps], HORIZONTAL_ALIGNMENT_LEFT, -1, 22, ACCENT)
 	y += 30.0
-	draw_string(_font, Vector2(x, y), "本圈  %s" % RaceManager.format_time(race.lap_time if race.state == RaceManager.State.RACING else 0.0), HORIZONTAL_ALIGNMENT_LEFT, -1, 18, TEXT_COL)
+	_draw_stat(x, y, I18n.t("hud.lap_time"), RaceManager.format_time(race.lap_time if race.state == RaceManager.State.RACING else 0.0), 18, TEXT_COL)
 	y += 26.0
-	draw_string(_font, Vector2(x, y), "最佳  %s" % RaceManager.format_time(race.best_lap), HORIZONTAL_ALIGNMENT_LEFT, -1, 18, TEXT_COL)
+	_draw_stat(x, y, I18n.t("hud.best"), RaceManager.format_time(race.best_lap), 18, TEXT_COL)
 	y += 26.0
-	draw_string(_font, Vector2(x, y), "总计  %s" % RaceManager.format_time(race.race_time), HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(0.78, 0.84, 0.9))
+	_draw_stat(x, y, I18n.t("hud.total"), RaceManager.format_time(race.race_time), 18, Color(0.78, 0.84, 0.9))
+
+
+## 一行「标签 + 值」：标签右对齐在固定宽度的列里，值从列右边接着画。
+##
+## 各语言的标签长度差很多（中文两三个字、英文好几个字母、日文更短），
+## 直接拼成一行的话三行的值会参差不齐 —— 分成两列才对得齐。
+func _draw_stat(x: float, y: float, label: String, value: String, size: int, color: Color) -> void:
+	draw_string(_font, Vector2(x, y), label, HORIZONTAL_ALIGNMENT_RIGHT, STAT_LABEL_W, size, Color(0.78, 0.84, 0.9))
+	draw_string(_font, Vector2(x + STAT_LABEL_W + 12.0, y), value, HORIZONTAL_ALIGNMENT_LEFT, -1, size, color)
 
 
 func _draw_rank_panel(vp: Vector2) -> void:
 	var w := 132.0
 	var r := Rect2(Vector2(vp.x - w - 16.0, 14.0), Vector2(w, 74.0))
 	_panel(r)
-	draw_string(_font, Vector2(r.position.x + 16.0, r.position.y + 26.0), "名次", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.78, 0.84, 0.9))
+	draw_string(_font, Vector2(r.position.x + 16.0, r.position.y + 26.0), I18n.t("hud.rank"), HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.78, 0.84, 0.9))
 	draw_string(_font_bold, Vector2(r.position.x + 16.0, r.position.y + 58.0), "P%d / %d" % [race.player_rank, race.racer_total], HORIZONTAL_ALIGNMENT_LEFT, -1, 26, ACCENT)
 
 
@@ -179,5 +187,5 @@ func _draw_messages(vp: Vector2) -> void:
 		var alpha := clampf(float(m["time"]) / 0.6, 0.0, 1.0)
 		var col: Color = m["color"]
 		col.a = alpha
-		draw_string(_font_bold, Vector2(vp.x * 0.5 - 300.0, y), String(m["text"]), HORIZONTAL_ALIGNMENT_CENTER, 600, 30, col)
+		draw_string(_font_bold, Vector2(vp.x * 0.5 - 300.0, y), String(m["text"]), HORIZONTAL_ALIGNMENT_CENTER, 600, 26, col)
 		y += 40.0

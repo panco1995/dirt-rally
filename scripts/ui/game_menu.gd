@@ -22,6 +22,8 @@ signal quit_game()
 signal pause_action(action: PauseAction)
 ## 暂停模式打开时发（main.gd 借此清掉 HUD 上的临时提示）
 signal opened()
+## 玩家换了语言（main.gd 靠它改窗口标题）
+signal language_changed(code: String)
 ## 暂停模式关闭时发
 signal closed()
 
@@ -47,7 +49,7 @@ var mode: Mode = Mode.MAIN
 ## Esc 能不能打开暂停菜单。主菜单还开着 / 世界还在加载的时候不行。
 var can_open := false
 
-enum Page { MAIN, MODE, CAR, MAP, SETTINGS, CONTROLS, DIFFICULTY, PAUSE, RESULT }
+enum Page { MAIN, MODE, CAR, MAP, SETTINGS, CONTROLS, DIFFICULTY, LANGUAGE, PAUSE, RESULT }
 
 ## 一个动作有几个绑定槽位（= 控制页表格里的「绑定1 / 绑定2」两列）
 const BIND_SLOTS := 2
@@ -67,18 +69,18 @@ const PANEL_BG := Color(0.05, 0.06, 0.08, 0.72)
 ## 游戏模式。时间赛标为未实现，菜单里不可选。
 ## desc 只是元数据（以后做副标题 / tooltip 用），菜单里只显示名字。
 const MODES := [
-	{"id": "race", "name": "竞速赛", "desc": "3 圈计时，与 3 台 AI 同场竞技", "enabled": true},
-	{"id": "time", "name": "时间赛", "desc": "单圈刷最快圈速（未实现）", "enabled": false},
+	{"id": "race", "name": "mode.race", "desc": "mode.race.desc", "enabled": true},
+	{"id": "time", "name": "mode.time", "desc": "mode.time.desc", "enabled": false},
 ]
 
 ## 可选车辆。目前只有一辆。
 const CARS := [
-	{"id": "rally", "name": "越野赛车", "desc": "四驱 · 抓地 1.0 · 极速 120 km/h · 质量 900 kg", "enabled": true},
+	{"id": "rally", "name": "car.rally", "desc": "car.rally.desc", "enabled": true},
 ]
 
 ## 可选地图。目前只有一张。
 const MAPS := [
-	{"id": "desert", "name": "沙漠环形赛道", "desc": "320 m 见方 · 环形 564 m · 10 个检查点 · 3 圈", "enabled": true},
+	{"id": "desert", "name": "map.desert", "desc": "map.desert.desc", "enabled": true},
 ]
 
 var _stack: Array[int] = [Page.MAIN]
@@ -88,6 +90,7 @@ var _scroll_items: Dictionary = {}    ## Page -> VBoxContainer（可滚动页里
 var _rows_items: Dictionary = {}      ## Page -> VBoxContainer（整块重建的动态行容器）
 var _back_buttons: Dictionary = {}     ## Page -> Button（「返回」按钮，重建时不能重复建）
 var _info_items: Dictionary = {}       ## Page -> VBoxContainer（说明文字，结算页用）
+var _page_titles: Dictionary = {}      ## Page -> Label（页面标题，语言切换时要重刷）
 var _title: Label
 var _subtitle: Label
 var _loading: Label
@@ -204,57 +207,60 @@ func _build_ui() -> void:
 	add_child(_root_box)
 
 	_build_page(Page.MAIN, "", [
-		{"text": "开始游戏", "enabled": true, "cb": func(): _push(Page.MODE)},
-		{"text": "设置", "enabled": true, "cb": func(): _push(Page.SETTINGS)},
-		{"text": "退出", "enabled": true, "cb": func(): quit_game.emit()},
+		{"key": "menu.start", "enabled": true, "cb": func(): _push(Page.MODE)},
+		{"key": "menu.settings", "enabled": true, "cb": func(): _push(Page.SETTINGS)},
+		{"key": "menu.quit", "enabled": true, "cb": func(): quit_game.emit()},
 	], true)
-	_build_page(Page.MODE, "选择游戏模式", [
-		{"text": MODES[0]["name"], "enabled": MODES[0]["enabled"],
+	_build_page(Page.MODE, "menu.mode", [
+		{"key": MODES[0]["name"], "enabled": MODES[0]["enabled"],
 			"cb": func(): _select_mode(MODES[0]["id"])},
-		{"text": MODES[1]["name"], "enabled": MODES[1]["enabled"],
+		{"key": MODES[1]["name"], "enabled": MODES[1]["enabled"],
 			"cb": func(): _select_mode(MODES[1]["id"])},
 	])
-	_build_page(Page.CAR, "选择车辆", [
-		{"text": CARS[0]["name"], "enabled": CARS[0]["enabled"],
+	_build_page(Page.CAR, "menu.car", [
+		{"key": CARS[0]["name"], "enabled": CARS[0]["enabled"],
 			"cb": func(): _select_car(CARS[0]["id"])},
 	])
-	_build_page(Page.MAP, "选择地图", [
-		{"text": MAPS[0]["name"], "enabled": MAPS[0]["enabled"],
+	_build_page(Page.MAP, "menu.map", [
+		{"key": MAPS[0]["name"], "enabled": MAPS[0]["enabled"],
 			"cb": func(): _select_map(MAPS[0]["id"])},
 	])
-	_build_page(Page.SETTINGS, "设置", [
-		{"text": "控制", "enabled": true, "cb": func(): _push(Page.CONTROLS)},
-		{"text": "难度", "enabled": true, "cb": func(): _push(Page.DIFFICULTY)},
-		{"text": "图形", "enabled": false, "cb": func(): pass},
+	_build_page(Page.SETTINGS, "menu.settings", [
+		{"key": "menu.controls", "enabled": true, "cb": func(): _push(Page.CONTROLS)},
+		{"key": "menu.difficulty", "enabled": true, "cb": func(): _push(Page.DIFFICULTY)},
+		{"key": "menu.language", "enabled": true, "cb": func(): _push(Page.LANGUAGE)},
+		{"key": "menu.graphics", "enabled": false, "cb": func(): pass},
 	])
-	_build_page(Page.CONTROLS, "控制", [], false, true)
-	_build_page(Page.DIFFICULTY, "难度", [])
+	_build_page(Page.CONTROLS, "menu.controls", [], false, true)
+	_build_page(Page.DIFFICULTY, "menu.difficulty", [])
+	_build_page(Page.LANGUAGE, "menu.language", [])
 
 	# 暂停页只有暂停菜单用得上，主菜单里不建（省一份没人会看的控件）
 	if mode == Mode.PAUSE:
-		_build_page(Page.PAUSE, "暂停", [
-			{"text": "继续", "enabled": true,
+		_build_page(Page.PAUSE, "menu.pause", [
+			{"key": "menu.resume", "enabled": true,
 				"cb": func(): pause_action.emit(PauseAction.RESUME)},
-			{"text": "重新开始", "enabled": true,
+			{"key": "menu.restart", "enabled": true,
 				"cb": func(): pause_action.emit(PauseAction.RESTART)},
 			# 「设置」是暂停菜单内部的页面：进设置 → 控制 / 难度，
 			# 「返回」一层层退回来，最后回到暂停页。
-			{"text": "设置", "enabled": true, "cb": func(): _open_settings()},
-			{"text": "返回主菜单", "enabled": true,
+			{"key": "menu.settings", "enabled": true, "cb": func(): _open_settings()},
+			{"key": "menu.main_menu", "enabled": true,
 				"cb": func(): pause_action.emit(PauseAction.MAIN_MENU)},
 		])
 
 		# 结算页：比赛结束后盖上来，只有「重新开始 / 返回主菜单」两个选择。
 		# 没有「返回」——这是终点，玩家要么重开要么走人。
-		_build_page(Page.RESULT, "结算", [
-			{"text": "重新开始", "enabled": true,
+		_build_page(Page.RESULT, "menu.result", [
+			{"key": "menu.restart", "enabled": true,
 				"cb": func(): pause_action.emit(PauseAction.RESTART)},
-			{"text": "返回主菜单", "enabled": true,
+			{"key": "menu.main_menu", "enabled": true,
 				"cb": func(): pause_action.emit(PauseAction.MAIN_MENU)},
 		], false, false, true)
 
 	_loading = Label.new()
-	_loading.text = "加载中…"
+	_loading.set_meta("i18n_key", "menu.loading")
+	_loading.text = I18n.t("menu.loading")
 	_loading.add_theme_font_size_override("font_size", 22)
 	_loading.add_theme_color_override("font_color", ACCENT)
 	_loading.visible = false
@@ -286,24 +292,28 @@ func _build_page(page: int, page_title: String, options: Array, big: bool = fals
 
 	if big:
 		_title = Label.new()
-		_title.text = "越野狂飙"
+		_title.set_meta("i18n_key", "game.title")
+		_title.text = I18n.t("game.title")
 		_title.add_theme_font_size_override("font_size", 58)
 		_title.add_theme_color_override("font_color", ACCENT)
 		host.add_child(_centered_label(_title))
 		host.add_child(_spacer(4))
 		_subtitle = Label.new()
-		_subtitle.text = "D I R T   R A L L Y"
+		_subtitle.set_meta("i18n_key", "game.subtitle")
 		_subtitle.add_theme_font_size_override("font_size", 20)
 		_subtitle.add_theme_color_override("font_color", TEXT_DIM)
 		host.add_child(_centered_label(_subtitle))
 		host.add_child(_spacer(24))
+		_apply_subtitle()
 	elif not page_title.is_empty():
 		var t := Label.new()
-		t.text = page_title
+		t.set_meta("i18n_key", page_title)
+		t.text = I18n.t(page_title)
 		t.add_theme_font_size_override("font_size", 30)
 		t.add_theme_color_override("font_color", TEXT)
 		host.add_child(_centered_label(t))
 		host.add_child(_spacer(16))
+		_page_titles[page] = t
 
 	# 说明文字容器（结算页用：总用时 / 最快圈 / 名次）。
 	# 放在标题和按钮之间，内容由 set_page_info() 填。
@@ -335,7 +345,7 @@ func _build_page(page: int, page_title: String, options: Array, big: bool = fals
 		host.add_child(sc)
 		_scroll_items[page] = items
 		items_host = items
-	elif page == Page.DIFFICULTY:
+	elif page == Page.DIFFICULTY or page == Page.LANGUAGE:
 		# 难度页的行会整块重建：放进独立容器，重建时整块清空。
 		# 之前是把按钮逐个 free、再每次新建一个 spacer 当分隔，
 		# 而 spacer 不是 Button、不会被那次清理带走 —— 点一次就多攒一个，
@@ -359,7 +369,7 @@ func _build_page(page: int, page_title: String, options: Array, big: bool = fals
 			and page != Page.PAUSE and page != Page.RESULT:
 		host.add_child(_spacer(10))
 		var back := _make_option_button({
-			"text": "返回", "enabled": true,
+			"key": "menu.back", "enabled": true,
 			"cb": func(): _pop()})
 		host.add_child(back)
 		list.append(back)
@@ -376,13 +386,20 @@ func _build_page(page: int, page_title: String, options: Array, big: bool = fals
 func _make_option_button(o: Dictionary) -> Button:
 	# 样式（固定宽度 + 整行居中 + 文字居中）统一在 MenuTheme 里，
 	# 暂停菜单用的是同一套，两个菜单才不会长得不一样。
+	# 选项给的是 i18n key（动态文字才直接给 text），key 记在 meta 里，
+	# 语言切换时照着 key 重刷一遍文字。
+	var key := str(o.get("key", ""))
+	var label := str(o.get("text", ""))
+	if not key.is_empty():
+		label = I18n.t(key)
 	var b := MenuTheme.make_option_button(
-		str(o.get("text", "")),
+		label,
 		float(o.get("width", CONTENT_WIDTH)),
 		int(o.get("font_size", 26)),
 		float(o.get("row_height", 52)))
 	b.disabled = not o.get("enabled", true)
 	b.set_meta("orig_disabled", b.disabled)
+	b.set_meta("i18n_key", key)
 	var cb: Callable = o.get("cb", Callable())
 	if cb.is_valid():
 		b.pressed.connect(cb)
@@ -434,6 +451,8 @@ func focus_current() -> void:
 func open_pause() -> void:
 	if visible:
 		return
+	# 文字可能是在别的菜单实例里换了语言之后就没更新过，先重刷一遍
+	_refresh_texts()
 	# 每次打开都从暂停页开始：上一局可能停在结算页上
 	var stack: Array[int] = [Page.PAUSE]
 	_stack = stack
@@ -466,20 +485,40 @@ func show_result(lines: Array) -> void:
 	opened.emit()
 
 
-## 设置某页的说明文字（结算页用：总用时 / 最快圈 / 名次）
-func set_page_info(page: int, lines: Array) -> void:
+## 设置某页的说明文字（结算页用：总用时 / 最快圈 / 名次）。
+##
+## 每行是 [标签, 值] 两个字符串，排成两列：标签右对齐、值左对齐。
+## 各语言标签长度差很多（中文两三个字、英文好几个字母），
+## 挤成一行的话几行的值会参差不齐 —— 分列才排得齐。
+func set_page_info(page: int, rows: Array) -> void:
 	var box := _info_items.get(page, null) as VBoxContainer
 	if box == null:
 		return
 	for c in box.get_children():
 		box.remove_child(c)
 		c.queue_free()
-	for line in lines:
-		var l := Label.new()
-		l.text = str(line)
-		l.add_theme_font_size_override("font_size", 22)
-		l.add_theme_color_override("font_color", TEXT)
-		box.add_child(_centered_label(l))
+
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 20)
+	grid.add_theme_constant_override("v_separation", 6)
+	grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	box.add_child(grid)
+
+	for row in rows:
+		var pair: Array = row
+		var label := Label.new()
+		label.text = str(pair[0])
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		label.add_theme_font_size_override("font_size", 22)
+		label.add_theme_color_override("font_color", TEXT_DIM)
+		grid.add_child(label)
+		var value := Label.new()
+		value.text = str(pair[1])
+		value.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		value.add_theme_font_size_override("font_size", 22)
+		value.add_theme_color_override("font_color", TEXT)
+		grid.add_child(value)
 
 
 ## 菜单是否开着（暂停页或结算页）
@@ -505,6 +544,85 @@ func _refresh_dynamic(page: int) -> void:
 		_rebuild_controls()
 	elif page == Page.DIFFICULTY:
 		_rebuild_difficulty()
+	elif page == Page.LANGUAGE:
+		_rebuild_language()
+
+
+## 语言页：列出支持的语言，当前语言打个勾。
+##
+## 语言名用各语言自己的写法（English / 中文 / 日本語），
+## 不跟着当前语言变 —— 「日本語」在英文界面里也还是「日本語」。
+func _rebuild_language() -> void:
+	var rows := _rows_items[Page.LANGUAGE] as VBoxContainer
+	for c in rows.get_children():
+		rows.remove_child(c)
+		c.queue_free()
+
+	var cur := I18n.lang()
+	var list: Array[Button] = []
+	for code in I18n.SUPPORTED:
+		var text := I18n.t("language." + str(code))
+		if code == cur:
+			text += "  ✓"
+		var picked := str(code)
+		var b := _make_option_button({
+			"text": text,
+			"cb": func():
+				_apply_language(picked),
+		})
+		rows.add_child(b)
+		list.append(b)
+
+	# 「返回」是 _build_page 建好的那一个（在 rows 容器外面），直接复用，
+	# 不要重建 —— 重建就会多出一个。
+	var back: Button = _back_buttons.get(Page.LANGUAGE, null)
+	if back != null and is_instance_valid(back):
+		list.append(back)
+
+	_buttons[Page.LANGUAGE] = list
+
+
+## 换语言：写盘 + 把整个菜单的文字按新语言重刷一遍。
+##
+## 页面是启动时建好的，光换语言不会自动改字 ——
+## 所以这里照着 meta 里记的 i18n key 重刷所有按钮和标题。
+func _apply_language(code: String) -> void:
+	I18n.set_lang(code)
+	_refresh_texts()
+	_rebuild_language()
+	language_changed.emit(code)
+
+
+## 副标题（品牌名）按语言来。
+##
+## 英文界面里标题本身就是 "Dirt Rally"，再挂一遍 "D I R T  R A L L Y" 是重复 ——
+## 所以英文的副标题是空串，空了就把它藏起来（间距由后面的 spacer 顶着）。
+func _apply_subtitle() -> void:
+	if _subtitle == null:
+		return
+	var text := I18n.t(str(_subtitle.get_meta("i18n_key", "game.subtitle")))
+	_subtitle.text = text
+	_subtitle.visible = not text.is_empty()
+
+
+## 语言变了：把所有静态文字（按钮、标题、加载中）按新语言重刷。
+func _refresh_texts() -> void:
+	for p in _buttons.keys():
+		for b in (_buttons[p] as Array):
+			var key := str((b as Button).get_meta("i18n_key", ""))
+			if not key.is_empty():
+				(b as Button).text = I18n.t(key)
+	for p in _page_titles.keys():
+		var lbl := _page_titles[p] as Label
+		lbl.text = I18n.t(str(lbl.get_meta("i18n_key", "")))
+	if _title:
+		_title.text = I18n.t(str(_title.get_meta("i18n_key", "game.title")))
+	if _subtitle:
+		_apply_subtitle()
+	if _loading:
+		_loading.text = I18n.t(str(_loading.get_meta("i18n_key", "menu.loading")))
+	# 动态页（控制 / 难度 / 语言）自己重建一遍
+	_refresh_dynamic(_stack[_stack.size() - 1])
 
 
 func _focus_first(page: int) -> void:
@@ -561,20 +679,20 @@ func _rebuild_controls() -> void:
 	_control_buttons.clear()
 
 	# 表头
-	for h in ["按键", "按键1", "按键2"]:
+	for h in ["menu.tab.action", "menu.tab.key1", "menu.tab.key2"]:
 		var hl := Label.new()
-		hl.text = h
+		hl.text = I18n.t(h)
 		hl.add_theme_font_size_override("font_size", 18)
 		hl.add_theme_color_override("font_color", TEXT_DIM)
 		hl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		if h == "按键":
+		if h == "menu.tab.action":
 			hl.custom_minimum_size = Vector2(NAME_COL_WIDTH, 0)
 		grid.add_child(hl)
 
 	for action in InputBindings.ACTIONS.keys():
 		# 第一列：动作名
 		var name_label := Label.new()
-		name_label.text = InputBindings.ACTION_LABELS.get(action, action)
+		name_label.text = I18n.t(str(InputBindings.ACTION_LABEL_KEYS.get(action, action)))
 		name_label.add_theme_font_size_override("font_size", 20)
 		name_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		name_label.custom_minimum_size = Vector2(NAME_COL_WIDTH, 0)
@@ -592,7 +710,7 @@ func _rebuild_controls() -> void:
 	_refresh_all_cells()
 
 	var reset := _make_option_button({
-		"text": "恢复默认按键", "enabled": true,
+		"key": "menu.reset_keys", "enabled": true,
 		"cb": func():
 			if _gi != null:
 				_gi.reset_all()
@@ -601,7 +719,7 @@ func _rebuild_controls() -> void:
 	host.add_child(reset)
 	list.append(reset)
 
-	var back := _make_option_button({"text": "返回", "enabled": true, "cb": func(): _pop()})
+	var back := _make_option_button({"key": "menu.back", "enabled": true, "cb": func(): _pop()})
 	host.add_child(back)
 	list.append(back)
 	_back_buttons[Page.CONTROLS] = back
@@ -619,8 +737,8 @@ func _rebuild_difficulty() -> void:
 
 	var cur := GameSettings.get_difficulty()
 	var list: Array[Button] = []
-	for i in GameSettings.DIFFICULTY_NAMES.size():
-		var name_s: String = GameSettings.DIFFICULTY_NAMES[i]
+	for i in GameSettings.DIFFICULTY_KEYS.size():
+		var name_s: String = I18n.t(str(GameSettings.DIFFICULTY_KEYS[i]))
 		var supported: bool = GameSettings.DIFFICULTY_SUPPORTED[i]
 		var text := name_s
 		if i == cur:
@@ -857,6 +975,7 @@ func goto_page(page_name: String) -> void:
 		"settings": target = Page.SETTINGS
 		"controls": target = Page.CONTROLS
 		"difficulty": target = Page.DIFFICULTY
+		"language": target = Page.LANGUAGE
 		"pause": target = Page.PAUSE
 	if target < 0:
 		return

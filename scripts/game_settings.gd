@@ -1,6 +1,6 @@
 class_name GameSettings
 extends RefCounted
-## 用户设置持久化：难度 + 按键绑定。存在 user://settings.cfg。
+## 用户设置持久化：难度 + 按键绑定 + 语言。存在 user://settings.cfg。
 ##
 ## 难度目前只有「中等」真正实现 —— AI 的限速与安全系数都是按中等调校的，
 ## 简单 / 困难在菜单里会显示，但标为未实现、不可选。
@@ -11,7 +11,8 @@ const PATH := "user://settings.cfg"
 
 enum Difficulty { EASY, NORMAL, HARD }
 
-const DIFFICULTY_NAMES := ["简单", "中等", "困难"]
+## 各档难度的 i18n key（名字走 I18n 翻译，这里只存 key）
+const DIFFICULTY_KEYS := ["difficulty.easy", "difficulty.normal", "difficulty.hard"]
 ## 只有「中等」可用。菜单里其余两档显示为灰字不可点。
 const DIFFICULTY_SUPPORTED := [false, true, false]
 
@@ -40,6 +41,20 @@ static func get_difficulty() -> int:
 static func set_difficulty(d: int) -> void:
 	var cfg := load_config()
 	cfg.set_value("difficulty", "level", d)
+	save_config(cfg)
+
+
+## 界面语言。默认英文（见 I18n.DEFAULT_LANG）。
+## 这里只管存，不校验 —— 支持哪些语言由 I18n 说了算（那边不能反过来引用
+## GameSettings，否则两个脚本会互相引用、编译期成环）。
+static func get_language() -> String:
+	var cfg := load_config()
+	return str(cfg.get_value("language", "code", "en"))
+
+
+static func set_language(code: String) -> void:
+	var cfg := load_config()
+	cfg.set_value("language", "code", code)
 	save_config(cfg)
 
 

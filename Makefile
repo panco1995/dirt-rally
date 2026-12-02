@@ -44,7 +44,8 @@ GATES := \
 	test_menu \
 	test_menu_flow \
 	test_pause_menu \
-	test_pause_flow
+	test_pause_flow \
+	test_i18n
 
 # 完整门禁：CI 的 gate-full job，打 tag 时跑（耗时约 20 分钟）。
 GATES_FULL := \
@@ -119,7 +120,7 @@ help:
 	@echo "  单个门禁（名字见 make gates-list）："
 	@echo "    make test_spawn_fit / test_countdown_hold / test_track / test_road_uv"
 	@echo "    make test_race / test_prop_collision / test_audio / test_menu / test_menu_flow"
-	@echo "    make test_pause_menu / test_pause_flow"
+	@echo "    make test_pause_menu / test_pause_flow / test_i18n"
 	@echo "    make test_ai_seeds / test_ai_hard_track / test_ai_safety"
 	@echo ""
 	@echo "诊断（只出数据，不判红）："
@@ -210,6 +211,9 @@ test_pause_menu:
 
 test_pause_flow:
 	@$(call RUN_GATE,test_pause_flow,--fixed-fps 60)
+
+test_i18n:
+	@$(call RUN_GATE,test_i18n,--fixed-fps 60)
 
 test_ai_seeds:
 	@$(call RUN_GATE,test_ai_seeds,--fixed-fps 60)

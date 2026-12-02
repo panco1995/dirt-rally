@@ -15,12 +15,15 @@ const TEXT := Color(0.94, 0.94, 0.91)
 const TEXT_DIM := Color(0.62, 0.63, 0.66)
 
 
-## 菜单字体：中文优先，找不到就一路退回系统默认。
-static func make_font() -> SystemFont:
+## 界面字体：中 / 日 / 英都要能显示，所以字体列表把三种文字的系统字体都列上，
+## 找不到就一路退回系统默认。字重可调（普通 500 / 强调 800）。
+static func make_font(weight: int = 500) -> SystemFont:
 	var f := SystemFont.new()
-	f.font_names = PackedStringArray(["PingFang SC", "Hiragino Sans GB", "Microsoft YaHe",
-		"Noto Sans CJK SC", "Helvetica Neue", "sans-serif"])
-	f.font_weight = 500
+	f.font_names = PackedStringArray([
+		"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC",
+		"Hiragino Kaku Gothic Pro", "Yu Gothic", "Meiryo",
+		"Helvetica Neue", "Arial", "sans-serif"])
+	f.font_weight = weight
 	return f
 
 

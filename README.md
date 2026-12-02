@@ -30,6 +30,8 @@ $GODOT --path .
 主场景：`res://scenes/main.tscn`（一个挂 `scripts/main.gd` 的 Node3D，其余全部运行时构建）。
 启动后约 **2 秒**进入发车倒计时（分阶段显示加载文案）。
 
+界面默认**英文**，支持中文 / 日语，在「设置 → 语言」里切换（见「多语言」一节）。
+
 > 环境：Godot **4.7.2.stable**，渲染器 `mobile`，物理引擎 `Jolt Physics`，3D 抗锯齿 4x MSAA。
 >
 > 世界生成的主要开销是**雕刻地形**——每个顶点都要算「到赛道的最近点」
@@ -114,7 +116,7 @@ $GODOT --path .
 
 | 检查项 | 守住什么 |
 |---|---|
-| 七个页面都在 + 各页按钮数量对 | 页面结构和「点第几个按钮」的假设没有错位 |
+| 八个页面都在 + 各页按钮数量对 | 页面结构和「点第几个按钮」的假设没有错位 |
 | 各页选项只显示名字（没有括号 / 破折号说明） | 界面做减法的约定不被破坏 |
 | 时间赛 / 图形 / 简单 / 困难是 `disabled` | 未实现的项不能点进去、卡在半路 |
 | 开始游戏 → 竞速赛 → 越野赛车 → 沙漠环形赛道 | 流程走得通，`start_game` 的三个 id 都对 |
@@ -241,6 +243,75 @@ $GODOT --path .
 
 ---
 
+## 多语言
+
+界面文字全部走 i18n。**默认英文**，另外支持**中文**和**日语**，
+在「设置 → 语言」里随时切换，切换立刻生效并写盘（下次启动还是这个语言）。
+
+```
+locales/
+  en.json      英文（默认，也是缺 key 时的兜底）
+  zh_CN.json   中文
+  ja.json      日语
+```
+
+翻译表是运行时用 `FileAccess` 读的普通 JSON，不是引擎资源 ——
+所以 `export_presets.cfg` 里三个预设都加了 `include_filter="locales/*"`，
+不然导出后 pck 里没有这些文件，界面会满屏都是 key 本身。
+
+### 怎么用
+
+| 写法 | 说明 |
+|---|---|
+| `I18n.t("menu.start")` | 取译文。缺 key 时回退英文；英文也缺就返回 key 本身（一眼看出是漏翻） |
+| `I18n.t("hud.lap") % [lap, total]` | 带参数的文案：`%d` / `%s` 的顺序各语言可以不同 |
+| `I18n.lang()` / `I18n.set_lang(code)` | 读 / 切当前语言 |
+| `I18n.SUPPORTED` | 支持的语言列表（顺序 = 语言页的显示顺序） |
+
+**没有用 autoload，用的是静态类**（`class_name I18n`）。原因和 `GameInput` 一样：
+无头门禁用 `-s` 起脚本时，autoload 还没注册，编译期解析不到 autoload 标识符；
+静态方法没这个问题（`class_name` 任何时候都能解析）。
+
+### 菜单里怎么换语言
+
+页面是启动时建好的，光换语言不会自动改字。所以按钮和标题都把 i18n key 记在
+meta 里，换语言时照着 key 把整块界面重刷一遍（`GameMenu._refresh_texts()`）。
+
+两个菜单实例（主菜单 / 暂停菜单）各刷各的，所以打开暂停菜单前会先重刷一次 ——
+不然在主菜单里换了语言，暂停菜单里还是旧文字。
+
+### 文案按多语言重新精简过
+
+各语言长度差很多（中文两三个字、英文一串字母、日文更短），
+原来的文案直接翻过去会撑破界面，所以统一改短了：
+
+| 位置 | 改前 | 改后（英 / 中 / 日） |
+|---|---|---|
+| 开局操作提示 | `W 油门 · S 刹车 · A/D 转向 · 空格手刹 · R 复位` | `WASD drive · Space handbrake · R reset` / `WASD 驾驶 · 空格手刹 · R 复位` / `WASD 走行 · Space ハンドブレーキ · R 復帰` |
+| 翻车提示 | `车辆翻车了，按 R 复位` | `Flipped · R to reset` / `翻车了 · 按 R 复位` / `転倒 · R で復帰` |
+| 加载阶段 | `生成材质与贴图…` | `Textures…` / `材质与贴图…` / `テクスチャ…` |
+| 副标题 | `D I R T   R A L L Y`（固定） | 英文留空 —— 英文标题本来就是 `Dirt Rally`，再挂一遍品牌名是重复 |
+
+另外两处按语言排版：
+
+- **HUD 的圈数面板**改成「标签右对齐 + 值左对齐」两列。标签长度各语言不同
+  （中文两三个字、英文四五个字母），挤成一行的话三行的值会参差不齐。
+- **结算页的成绩**同样分两列（标签 / 值）。
+
+提示文字的字号从 30 降到 26 —— 英文的操作提示比中文长不少，
+30 号会超出 600 px 的绘制宽度被裁掉。
+
+### 多语言的门禁
+
+| 门禁 | 管什么 |
+|---|---|
+| `tools/test_i18n.gd` | 三份表的 key 是否一致、代码里用到的 key 是否都翻过、默认语言是不是英文、切换会不会写盘 |
+
+它会扫源码里所有「像 i18n key」的字符串字面量（`menu.start` 这种形状），
+跟英文表对一遍 —— 拼错的 key 在界面上就显示成 `menu.statr` 这种，肉眼是看不出来的。
+
+---
+
 ## 玩法
 
 - **3 圈计时赛**，赛道上一共 **10 个检查点**，必须**按顺序**通过（漏过一个就得绕回去重过）
@@ -301,9 +372,10 @@ scripts/
   engine_audio.gd  程序合成引擎音
   audio_fx.gd      胎噪 / 砂砾滚动 / 撞击音（全部程序合成）
   game_input.gd    运行时注册输入动作 + 用户改键（autoload，class_name InputBindings）
+  i18n.gd          多语言：静态类，按 key 取译文（class_name I18n）
   game_settings.gd 用户设置持久化：难度 + 按键绑定（user://settings.cfg）
   ui/
-    game_menu.gd   菜单系统：主菜单七页 + 暂停页（Mode.PAUSE）+ 键盘导航 + 按键捕获
+    game_menu.gd   菜单系统：主菜单六页 + 设置 / 控制 / 难度 / 语言 + 暂停与结算页 + 键盘导航 + 按键捕获
     menu_theme.gd  两个菜单共用的字体 / 配色 / 按钮样式
   gen/
     terrain_field.gd  噪声高度场
@@ -315,6 +387,7 @@ scripts/
     car_factory.gd    车辆组装
     prop_factory.gd   道具与路侧设施
     terrain.gdshader  地形分色 shader
+locales/               翻译表：en.json / zh_CN.json / ja.json
 tools/                 回归门禁（test_*.gd）与诊断脚本（bench_*.gd / diag_*.gd）
 export_presets.cfg     导出预设（Windows / macOS / Linux），CI 打包靠它
 .github/workflows/     CI：门禁 + 三平台打包 + tag 发版
@@ -328,7 +401,7 @@ export_presets.cfg     导出预设（Windows / macOS / Linux），CI 打包靠�
 
 | job | 什么时候跑 | 做什么 |
 |---|---|---|
-| `gate` | 每次 push / PR | 无头门禁（出生贴合、倒计时驻车、赛道校验、路面材质、比赛流程、道具碰撞、音效、主菜单、菜单→开赛链路、暂停菜单、暂停→回主菜单链路）+ 无头全量 0 错误 |
+| `gate` | 每次 push / PR | 无头门禁（出生贴合、倒计时驻车、赛道校验、路面材质、比赛流程、道具碰撞、音效、主菜单、菜单→开赛链路、暂停菜单、暂停→回主菜单链路、多语言翻译表）+ 无头全量 0 错误 |
 | `gate-full` | 打 `v*` tag / 手动勾选打包 | 完整门禁（多地图 10 种子、AI 硬赛道 6 档、AI 安全系数扫描），约 20 分钟 |
 | `build` | **只有打 tag**（或手动勾选打包） | 交叉导出 **Windows / macOS / Linux** 三个平台，打包成 zip/tar.gz 并作为 artifact 上传 |
 | `release` | 打 `v*` tag | 把三个平台的包发成 GitHub Release |
@@ -1211,6 +1284,9 @@ $GODOT --headless --fixed-fps 60 --path . -s res://tools/test_pause_menu.gd
 
 # 暂停菜单端到端门禁：暂停时世界冻住 → 各选项点一遍 → 再开一局不叠世界
 $GODOT --headless --fixed-fps 60 --path . -s res://tools/test_pause_flow.gd
+
+# 多语言门禁：三份翻译表 key 一致 / 代码里用到的 key 都翻过 / 默认英文
+$GODOT --headless --fixed-fps 60 --path . -s res://tools/test_i18n.gd
 
 # AI 多地图门禁：10 个随机种子，各跑 55 s，判「跑完整圈 + 零卡死救援」（约 7 分钟）
 $GODOT --headless --fixed-fps 60 --path . -s res://tools/test_ai_seeds.gd

@@ -16,11 +16,12 @@ extends SceneTree
 
 const TIMEOUT_FRAMES := 600   ## 60 fps 下 10 秒还没跑完就判超时
 
-## 期望的四个选项，顺序就是菜单里的上下顺序
-const EXPECT_TEXT := ["继续", "重新开始", "设置", "返回主菜单"]
+## 期望的四个选项，顺序就是菜单里的上下顺序。
+## 默认语言是英文，所以这里比的是英文文案（多语言本身由 test_i18n.gd 管）。
+const EXPECT_TEXT := ["Resume", "Restart", "Settings", "Main Menu"]
 
 ## 结算页的两个选项
-const EXPECT_RESULT_TEXT := ["重新开始", "返回主菜单"]
+const EXPECT_RESULT_TEXT := ["Restart", "Main Menu"]
 
 var _bad := 0
 var _menu: GameMenu
@@ -106,7 +107,7 @@ func _check_options() -> void:
 		if t != EXPECT_TEXT[i]:
 			_fail("第 %d 个选项是「%s」，应为「%s」" % [i, t, EXPECT_TEXT[i]])
 			return
-	_ok("四个选项齐全且顺序正确：继续 / 重新开始 / 设置 / 返回主菜单")
+	_ok("四个选项齐全且顺序正确：Resume / Restart / Settings / Main Menu")
 
 
 ## 菜单刚建好必须是「收起 + 游戏没被暂停」
@@ -175,9 +176,9 @@ func _check_escape() -> void:
 ## 每个按钮发自己的动作
 func _check_actions() -> void:
 	var cases := {
-		"继续": GameMenu.PauseAction.RESUME,
-		"重新开始": GameMenu.PauseAction.RESTART,
-		"返回主菜单": GameMenu.PauseAction.MAIN_MENU,
+		"Resume": GameMenu.PauseAction.RESUME,
+		"Restart": GameMenu.PauseAction.RESTART,
+		"Main Menu": GameMenu.PauseAction.MAIN_MENU,
 	}
 	for text in cases.keys():
 		_got_action = -1
@@ -188,7 +189,7 @@ func _check_actions() -> void:
 	_ok("三个动作按钮各自发出对应的动作")
 	# 「设置」是页面跳转，不发动作
 	_got_action = -1
-	_click("设置")
+	_click("Settings")
 	if _got_action != -1:
 		_fail("点「设置」不该发动作信号")
 		return
@@ -199,7 +200,7 @@ func _check_settings() -> void:
 	# 栈复位：前面的检查点过「设置」，栈里还留着一层设置页
 	_menu.goto_page("pause")
 	_menu.open_pause()
-	_click("设置")
+	_click("Settings")
 	if _menu._stack[_menu._stack.size() - 1] != GameMenu.Page.SETTINGS:
 		_fail("点「设置」应该进设置页")
 		return
@@ -255,7 +256,7 @@ func _check_result() -> void:
 			_fail("结算页第 %d 个选项是「%s」，应为「%s」" % [i, t, EXPECT_RESULT_TEXT[i]])
 			return
 
-	_menu.show_result(["总用时  1:23.45", "最快圈  0:27.10", "名次    P2 / 4"])
+	_menu.show_result([["Total", "1:23.45"], ["Best", "0:27.10"], ["Pos", "P2 / 4"]])
 	if not _menu.visible:
 		_fail("show_result() 之后结算页应该显示")
 		return
@@ -267,15 +268,14 @@ func _check_result() -> void:
 		return
 	_ok("结算页有两个选项：重新开始 / 返回主菜单")
 
-	# 说明文字要真的填进去
+	# 成绩要真的填进去：三行、每行两格（标签 + 值）
 	var box := _menu._info_items[GameMenu.Page.RESULT] as VBoxContainer
 	var labels := 0
 	for c in box.get_children():
-		for lbl in c.get_children():
-			if lbl is Label:
-				labels += 1
-	if labels != 3:
-		_fail("结算页应该有三行成绩，实际 %d 行" % labels)
+		if c is GridContainer:
+			labels += c.get_child_count()
+	if labels != 6:
+		_fail("结算页应该是三行成绩（每行两格），实际 %d 格" % labels)
 		return
 
 	# Esc 不关结算页：这是终点，只有「重新开始 / 返回主菜单」
