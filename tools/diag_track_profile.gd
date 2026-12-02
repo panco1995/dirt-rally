@@ -1,6 +1,11 @@
 extends SceneTree
 ## 赛道剖面诊断：打印指定区段的纵向坡度、横向地形剖面与曲率，
 ## 用于定位"车为什么会冲出赛道卡住"。
+##
+## 这不是门禁，是**诊断脚本**：只打印数字，没有判据、没有退出码（永远返回 0）。
+## 赛道几何的硬约束由 tools/test_track.gd 把关。
+##
+## 跑法: godot --headless --path . -s res://tools/diag_track_profile.gd
 
 var field: TerrainField
 var path: TrackPath

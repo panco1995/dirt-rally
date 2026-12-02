@@ -1,5 +1,10 @@
 extends SceneTree
-## 地形贴合自检：在真实地形上跑一段，测量各轮胎底与车身底相对地面高度，确认没有陷进地形。
+## 地形贴合诊断：在真实地形上跑一段，测量各轮胎底与车身底相对地面高度，确认没有陷进地形。
+##
+## 这不是门禁，是**诊断脚本**：只打印数字，没有判据、没有退出码（永远返回 0）。
+## 真正会判红的门禁是 tools/test_spawn_fit.gd（同样的量，但有判据）。
+##
+## 跑法: godot --headless --fixed-fps 60 --path . -s res://tools/diag_terrain_fit.gd
 
 var _frame := 0
 var car: RallyCar

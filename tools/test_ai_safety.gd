@@ -2,11 +2,21 @@ extends SceneTree
 ## AI 安全系数扫描：把「物理限速 × 安全系数」从保守扫到激进，
 ## 找出轮胎开始打滑（侧滑角暴涨）、AI 开始打转救不回来的临界点。
 ##
+## 这个门禁同时承担了原 test_ai_speed.gd 的职责（AI 物理限速模型验收）：
+## 安全系数扫描里本来就有一档是游戏实际用的 0.85，所以限速模型的验收
+## 不用再单独跑一个脚本 —— 跟踪误差 / 达成率在每一档都一并量出来。
+##
+## 判据：
+##   零救援 + 峰值侧滑角 < 15°（轮胎没破）+ 跑出整圈时间
+##
 ## 跑法: godot --headless --fixed-fps 60 --path . -s res://tools/test_ai_safety.gd
 
 const G := 9.8
 const FRAMES := 2700
 const FACTORS := [0.60, 0.70, 0.80, 0.85, 0.90, 0.95, 1.00]
+
+## 游戏实际使用的安全系数（main.gd 给 AI 车设的值）
+const GAME_FACTOR := 0.85
 
 var _field: TerrainField
 var _path: TrackPath
@@ -28,6 +38,19 @@ var _laps_seen := 0          ## 已经记过的过线次数（避免重复计数
 var _started := false
 var _bad := 0              ## 不合格的安全系数档数
 
+# --- 限速模型验收（原 test_ai_speed.gd 的职责）---
+var _speed_sum := 0.0       ## 实际速度累加
+var _speed_n := 0
+var _target_sum := 0.0      ## 剖面目标速度累加
+var _err_sum := 0.0         ## |实际 - 目标| 累加
+var _err_n := 0
+var _err_max := 0.0
+var _slow_speed := 999.0    ## 全程最慢点
+var _slow_tgt := 0.0
+var _slow_offset := 0.0     ## 最慢点偏离中线多少米
+var _slow_grounded := false
+var _over := 0              ## 超目标 1.5 m/s 的帧数
+
 
 func _initialize() -> void:
 	_lib = MaterialLib.new(20260901)
@@ -44,6 +67,7 @@ func _initialize() -> void:
 
 	print("=== AI 安全系数扫描（当前赛道）===")
 	print("  系数   过线次数   整圈用时   峰值侧滑角   峰值横向g   最低速   救援   判定")
+	print("  （游戏实际用 %.2f 那一档会额外打印「限速模型验收」：跟踪误差 / 达成率 / 最慢点）" % GAME_FACTOR)
 
 
 func _start_case() -> void:
@@ -80,6 +104,17 @@ func _start_case() -> void:
 	_min_speed = 999.0
 	_wrap_frames.clear()
 	_laps_seen = 0
+	_speed_sum = 0.0
+	_speed_n = 0
+	_target_sum = 0.0
+	_err_sum = 0.0
+	_err_n = 0
+	_err_max = 0.0
+	_slow_speed = 999.0
+	_slow_tgt = 0.0
+	_slow_offset = 0.0
+	_slow_grounded = false
+	_over = 0
 
 
 func _yaw() -> float:
@@ -119,6 +154,27 @@ func _process(_delta: float) -> bool:
 	if _frame > 60:
 		_min_speed = minf(_min_speed, _car.speed)
 
+	# --- 限速模型验收：AI 实际速度 vs 剖面目标速度 ---
+	# 跳过起步阶段（车从静止加速到剖面速度），前 150 帧的误差全是起步，
+	# 不是限速模型的锅。
+	if _frame > 150:
+		var tgt := _driver.target_speed_at(_driver.target_index)
+		if _car.speed < _slow_speed:
+			_slow_speed = _car.speed
+			_slow_tgt = tgt
+			_slow_offset = _centerline_dist()
+			_slow_grounded = _car.grounded
+		_speed_sum += _car.speed
+		_target_sum += tgt
+		_speed_n += 1
+		var err := _car.speed - tgt
+		_err_sum += absf(err)
+		_err_n += 1
+		if absf(err) > _err_max:
+			_err_max = absf(err)
+		if err > 1.5:
+			_over += 1
+
 	# 跑完一圈的时刻：直接用驱动自己的 laps_done（它对每次过线都计数）。
 	# 不要用「索引 < 30」当过线判据 —— 车从索引 412 发车，几秒内就跑到 30 号点，
 	# 那个判据会在发车后几秒恒定命中，量出来的根本不是圈速。
@@ -139,6 +195,9 @@ func _process(_delta: float) -> bool:
 			"✓ 安全" if ok else "✗ 打滑/救援"])
 		if not ok:
 			_bad += 1
+		# 游戏实际用的那一档，额外打印限速模型的验收数据
+		if is_equal_approx(sf, GAME_FACTOR):
+			_report_limit_model(lap_time)
 		_case += 1
 		if _case >= FACTORS.size():
 			print("")
@@ -157,3 +216,37 @@ func _process(_delta: float) -> bool:
 		_driver = null
 		return false
 	return false
+
+
+## 离赛道中线的横向距离
+func _centerline_dist() -> float:
+	_path.nearest(_car.global_position.x, _car.global_position.z)
+	return _path.last_dist
+
+
+## 游戏实际用的安全系数那一档的限速模型验收报告
+## （原先由单独的 test_ai_speed.gd 负责，现在随扫描一并输出）
+func _report_limit_model(lap_time: float) -> void:
+	var n := maxi(_speed_n, 1)
+	var avg_speed := _speed_sum / float(n)
+	var avg_target := _target_sum / float(n)
+	print("")
+	print("  === AI 物理限速模型验收（安全系数 %.2f，游戏实际使用）===" % GAME_FACTOR)
+	print("  车辆能力上限: 横向 %.1f m/s² (%.2f g)   极速 %.1f m/s" % [
+		_car.max_lateral_accel, _car.max_lateral_accel / G, _car.top_speed])
+	print("  实际峰值横向加速度 : %.2f g  (稳态上限 %.2f g)" % [
+		_lat_g_max, _car.max_lateral_accel / G])
+	print("  峰值车身侧滑角     : %.1f°  %s" % [
+		_slip_max, "✓ 轮胎始终咬住（<15°），没在打滑" if _slip_max < 15.0 else "✗ 开始打滑"])
+	print("  注: 峰值横向 g 可以高于稳态上限——颠簸路面让悬架产生瞬时载荷尖峰，")
+	print("      轮胎没破（侧滑角 %.1f°）说明抓地是够的，g 值高只是载荷尖峰。" % _slip_max)
+	print("  平均速度 / 剖面目标   : %.2f / %.2f m/s  (达成率 %.0f%%)" % [
+		avg_speed, avg_target, avg_speed / maxf(avg_target, 0.001) * 100.0])
+	print("  速度跟踪误差          : 平均 %.2f m/s   最大 %.2f m/s   超目标 1.5m/s 的帧数 %d (%.1f%%)" % [
+		_err_sum / float(maxi(_err_n, 1)), _err_max, _over, float(_over) / float(maxi(_err_n, 1)) * 100.0])
+	print("  最慢点                : 速度 %.2f m/s (剖面目标 %.2f)  偏离中线 %.2f m  着地=%s" % [
+		_slow_speed, _slow_tgt, _slow_offset, str(_slow_grounded)])
+	print("  整圈时间              : %.1f s" % lap_time)
+	print("  >> 打滑余量 = 15° / 峰值侧滑角 = %.1f 倍（越大越安全，对更复杂的地图越有余量）" % (
+		15.0 / maxf(_slip_max, 0.1)))
+	print("")

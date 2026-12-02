@@ -7,6 +7,12 @@ extends SceneTree
 ##   2. 实车：直行时侧滑角 < 3°（胎噪静音），手刹甩尾时侧滑角 > 20°（胎噪 ≥ -20dB）
 ##   3. 砂砾音：随速度单调上升
 ##   4. 撞击：撞墙必须触发 impact 信号、强度 > 0.3、且撞击音真的播了
+##
+## 退出码：失败时 quit(1)，CI 靠它判红（Godot 的 quit() 默认返回 0）。
+## 音效层的故障是「静默」的 —— 映射曲线错了、撞击音不播，游戏不会报错，
+## 只有玩家听出来。这类东西必须靠门禁拦，不能靠人耳。
+##
+## 跑法: godot --headless --fixed-fps 60 --path . -s res://tools/diag_audio.gd
 
 const PASS := "  ✓"
 const FAIL := "  ✗"
@@ -174,4 +180,5 @@ func _report() -> void:
 		print(">>> 全部通过")
 	else:
 		print(">>> %d 项未通过" % _failures)
-	quit()
+	# 退出码：CI 靠它判红（Godot 的 quit() 默认返回 0）
+	quit(0 if _failures == 0 else 1)

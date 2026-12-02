@@ -221,7 +221,7 @@ scripts/
     car_factory.gd    车辆组装
     prop_factory.gd   道具与路侧设施
     terrain.gdshader  地形分色 shader
-tools/                 回归测试与诊断脚本
+tools/                 回归门禁（test_*.gd）与诊断脚本（bench_*.gd / diag_*.gd）
 export_presets.cfg     导出预设（Windows / macOS / Linux），CI 打包靠它
 .github/workflows/     CI：门禁 + 三平台打包 + tag 发版
 ```
@@ -236,8 +236,8 @@ export_presets.cfg     导出预设（Windows / macOS / Linux），CI 打包靠�
 
 | job | 什么时候跑 | 做什么 |
 |---|---|---|
-| `gate` | 每次 push / PR | 无头门禁（出生贴合、倒计时驻车、赛道校验、路基挖填、AI 驾驶、比赛流程、道具碰撞、主菜单、菜单→开赛链路）+ 无头全量 0 错误 |
-| `gate-full` | 打 `v*` tag / 手动勾选打包 | 完整门禁（多地图 10 种子、AI 硬赛道 6 档、物理限速、安全系数扫描），约 20 分钟 |
+| `gate` | 每次 push / PR | 无头门禁（出生贴合、倒计时驻车、赛道校验、路面材质、比赛流程、道具碰撞、音效、主菜单、菜单→开赛链路）+ 无头全量 0 错误 |
+| `gate-full` | 打 `v*` tag / 手动勾选打包 | 完整门禁（多地图 10 种子、AI 硬赛道 6 档、AI 安全系数扫描），约 20 分钟 |
 | `build` | **只有打 tag**（或手动勾选打包） | 交叉导出 **Windows / macOS / Linux** 三个平台，打包成 zip/tar.gz 并作为 artifact 上传 |
 | `release` | 打 `v*` tag | 把三个平台的包发成 GitHub Release |
 
@@ -543,7 +543,9 @@ return lerpf(base, flat, t)   // t=0 在路边却取 base，t=1 在远处却取 
 
 ### 安全系数是量出来的，不是拍的
 
-`tools/test_ai_safety.gd` 把安全系数从保守扫到激进，找轮胎开始打滑的临界点：
+`tools/test_ai_safety.gd` 把安全系数从保守扫到激进，找轮胎开始打滑的临界点。
+这个脚本同时承担了 AI 限速模型的验收 —— 扫描里本来就有一档是游戏实际用的 0.85，
+所以跟踪误差 / 达成率 / 最慢点随扫描一并输出，不用再单独跑一个脚本：
 
 | 安全系数 | 整圈用时 | 峰值侧滑角 | 峰值横向 g | 救援 |
 |---|---|---|---|---|
@@ -558,8 +560,8 @@ return lerpf(base, flat, t)   // t=0 在路边却取 base，t=1 在远处却取 
 0.85 只慢 0.7 s 却留住了全部余量 → 选 **0.85**（AI 车），演示车用 0.80。
 
 > **判定"有没有打滑"要看侧滑角，不是看 g 值。** AI 的峰值横向加速度是 0.85 g，
-> 在稳态上限 1.02 g 以内 —— 轮胎实际侧滑角只有 1.2°（完全咬住）。
-> 真正预示失控的是侧滑角暴涨（>15°）。按侧滑角算，打滑余量有 **12.1 倍**。
+> 在稳态上限 1.02 g 以内 —— 轮胎实际侧滑角只有 2.7°（完全咬住）。
+> 真正预示失控的是侧滑角暴涨（>15°）。按侧滑角算，打滑余量有 **5.5 倍**。
 
 ### 效果
 
@@ -575,7 +577,7 @@ return lerpf(base, flat, t)   // t=0 在路边却取 base，t=1 在远处却取 
 
 ### 赛道可通行性校验器（多地图的门禁）
 
-`tools/test_track_speed.gd` 对每张新地图跑一遍，不合格就拒收：
+`tools/test_track.gd` 对每张新地图跑一遍，不合格就拒收：
 
 | 约束 | 阈值 | 现状 |
 |---|---|---|
@@ -619,7 +621,7 @@ return lerpf(base, flat, t)   // t=0 在路边却取 base，t=1 在远处却取 
 ### 路基挖填：路面会脱离自然地形多少？
 
 整形意味着路面不再严格贴合地形，会出现挖（堑沟）或填（路堤）。
-新增 `tools/test_track_bed.gd` 量这个。坡度一律用 `WorldGen.height_at()` 取**真实地形高度**再差分，
+`tools/test_track.gd` 里的路基部分量这个。坡度一律用 `WorldGen.height_at()` 取**真实地形高度**再差分，
 间距 1 m 与世界网格分辨率对齐 —— 量到的就是车真正压着的那个面，不是解析公式的纸面值。
 
 | 指标 | 实测（16 张赛道） | 阈值 |
@@ -761,8 +763,9 @@ root.add_child(_body)     # 上一个用例的 _body 还挂在 root 上
 ### 顺带补上的门禁：`tools/test_ai_seeds.gd`
 
 之前 README 里那句「10 张随机赛道 0 救援」是上一轮**一次性手工跑**的结论，
-提交版里没有任何工具能验证它（旧的 `test_ai_drive.gd` 只跑一个种子）——
-所以它一直是错的。现在有了可复现的门禁工具，并且能把「卡死救援」和「翻车救援」分开计数：
+提交版里没有任何工具能验证它（当时只有跑单个种子的 `test_ai_drive.gd`，
+现已并入 `test_ai_seeds.gd`）——所以它一直是错的。
+现在有了可复现的门禁工具，并且能把「卡死救援」和「翻车救援」分开计数：
 
 ```bash
 $GODOT --headless --fixed-fps 60 --path . -s res://tools/test_ai_seeds.gd
@@ -1081,67 +1084,77 @@ $GODOT --path . res://tools/road_probe.tscn --out res://shots/probe
 
 ## 回归测试
 
-全部为无头脚本，`tools/` 目录下：
+全部为无头脚本，在 `tools/` 目录下，分两类：
+
+| 前缀 | 是什么 | 失败时 |
+|---|---|---|
+| `test_*.gd` | **门禁**：有判据、退出码非 0，CI 靠它判红 | CI 报红 |
+| `bench_*.gd` / `diag_*.gd` | **诊断脚本**：只打印数字，调参 / 定位问题时看 | 不影响 CI |
 
 > ⚠️ **所有物理相关测试都必须加 `--fixed-fps 60`**，否则无头模式下 `_process` 频率与物理步进频率不一致，
 > 帧数换算出来的秒数全是错的。
+
+### 门禁（CI 会跑）
+
+```bash
+GODOT=/Applications/Godot.app/Contents/MacOS/Godot
+
+# 出生贴合：10 个随机种子，量「放置瞬间」的几何关系 + 车能不能开走
+$GODOT --headless --fixed-fps 60 --path . -s res://tools/test_spawn_fit.gd
+
+# 倒计时驻车：10 个随机种子，判「倒计时期间车原地不动 + GO! 后能开走」
+$GODOT --headless --fixed-fps 60 --path . -s res://tools/test_countdown_hold.gd
+
+# 赛道校验：几何剖面 + 速度剖面 + 路基形态（弯道半径 / 纵坡 / 剖面最低速 / 挖填深度）
+$GODOT --headless --path . -s res://tools/test_track.gd
+
+# 路面材质回归门禁：赛道空间 UV + 贴图 mipmap/无缝 + 理想路面法线
+$GODOT --headless --path . -s res://tools/test_road_uv.gd
+
+# 比赛流程：3 圈后能否正常完赛
+$GODOT --headless --fixed-fps 60 --path . -s res://tools/test_race.gd
+
+# 道具碰撞：车撞到岩石/仙人掌/枯木/灌木/轮胎墙会不会穿过去
+$GODOT --headless --fixed-fps 60 --path . -s res://tools/test_prop_collision.gd
+
+# 音效层验收：音量映射曲线 + 实车侧滑角 / 砂砾滚动音 / 撞击检测（14 项断言）
+$GODOT --headless --fixed-fps 60 --path . -s res://tools/test_audio.gd
+
+# 主菜单门禁：菜单内部（页面结构 / 禁用项 / 改键 / 持久化）
+$GODOT --headless --fixed-fps 60 --path . -s res://tools/test_menu.gd
+
+# 菜单端到端门禁：点完四个按钮 → 世界真的生成了
+$GODOT --headless --fixed-fps 60 --path . -s res://tools/test_menu_flow.gd
+
+# AI 多地图门禁：10 个随机种子，各跑 55 s，判「跑完整圈 + 零卡死救援」（约 7 分钟）
+$GODOT --headless --fixed-fps 60 --path . -s res://tools/test_ai_seeds.gd
+
+# AI 硬赛道压测：6 档赛道难度下的完成率与救援次数
+$GODOT --headless --fixed-fps 60 --path . -s res://tools/test_ai_hard_track.gd
+
+# AI 安全系数扫描：找轮胎开始打滑的临界点（内含游戏实际档位的限速模型验收）
+$GODOT --headless --fixed-fps 60 --path . -s res://tools/test_ai_safety.gd
+```
+
+### 诊断脚本（只出数据，不判红）
 
 ```bash
 GODOT=/Applications/Godot.app/Contents/MacOS/Godot
 
 # 操控手感基准：极速 / 加速 / 稳态转弯 / 抓地上限 / 手刹甩尾 / 刹车
-$GODOT --headless --fixed-fps 60 --path . -s res://tools/test_handling.gd
+$GODOT --headless --fixed-fps 60 --path . -s res://tools/bench_handling.gd
 
-# 全程贴合：在真实地形上跑一段，测量轮胎陷入与车身间隙
-$GODOT --headless --fixed-fps 60 --path . -s res://tools/test_terrain_fit.gd
+# 全程贴合诊断：在真实地形上跑一段，测量轮胎陷入与车身间隙
+$GODOT --headless --fixed-fps 60 --path . -s res://tools/diag_terrain_fit.gd
 
-# 比赛流程：3 圈后能否正常完赛
-$GODOT --headless --fixed-fps 60 --path . -s res://tools/test_race.gd
+# 赛道横截面诊断：量出每条色带的实际宽度 + 距离场是否平滑
+$GODOT --headless --path . -s res://tools/diag_track_bands.gd
 
-# AI 驾驶稳定性：45 s 跑完一圈，统计卡死与自动救援次数
-$GODOT --headless --fixed-fps 60 --path . -s res://tools/test_ai_drive.gd
-
-# 道具碰撞：车撞到岩石/仙人掌/枯木/灌木/轮胎墙会不会穿过去
-$GODOT --headless --fixed-fps 60 --path . -s res://tools/test_prop_collision.gd
-
-# 赛道横截面：量出每条色带的实际宽度 + 距离场是否平滑
-$GODOT --headless --path . -s res://tools/test_track_bands.gd
-
-# 赛道剖面：纵向坡度、弯角、横向落差
-$GODOT --headless --path . -s res://tools/test_track_profile.gd
-
-# 路面材质回归门禁：赛道空间 UV + 贴图 mipmap/无缝 + 理想路面法线
-$GODOT --headless --path . -s res://tools/test_road_uv.gd
-
-# 音效层验收：音量映射曲线 + 实车侧滑角 / 砂砾音 / 撞击检测（14 项断言）
-$GODOT --headless --fixed-fps 60 --path . -s res://tools/test_audio.gd
+# 赛道剖面诊断：纵向坡度、弯角、横向落差
+$GODOT --headless --path . -s res://tools/diag_track_profile.gd
 
 # 导出合成音效为 wav，方便试听 / 外部频谱分析
 $GODOT --headless --path . -s res://tools/export_audio.gd
-
-# 赛道可通行性校验器：多地图门禁（弯道半径 / 纵坡 / 剖面最低速）
-$GODOT --headless --path . -s res://tools/test_track_speed.gd
-
-# 路基挖填校验器：路面脱离自然地形的深度 + 路面实测坡度
-$GODOT --headless --path . -s res://tools/test_track_bed.gd
-
-# AI 驾驶动态压测：6 档赛道难度下的完成率与救援次数
-$GODOT --headless --fixed-fps 60 --path . -s res://tools/test_ai_hard_track.gd
-
-# AI 物理限速验收：实际横向 g / 侧滑角 / 速度跟踪误差
-$GODOT --headless --fixed-fps 60 --path . -s res://tools/test_ai_speed.gd
-
-# AI 安全系数扫描：找轮胎开始打滑的临界点
-$GODOT --headless --fixed-fps 60 --path . -s res://tools/test_ai_safety.gd
-
-# AI 多地图门禁：10 个随机种子，各跑 55 s，判「跑完整圈 + 零卡死救援」
-$GODOT --headless --fixed-fps 60 --path . -s res://tools/test_ai_seeds.gd
-
-# 出生贴合门禁：10 个随机种子，量「放置瞬间」的几何关系 + 车能不能开走
-$GODOT --headless --fixed-fps 60 --path . -s res://tools/test_spawn_fit.gd
-
-# 倒计时驻车门禁：10 个随机种子，判「倒计时期间车原地不动 + GO! 后能开走」
-$GODOT --headless --fixed-fps 60 --path . -s res://tools/test_countdown_hold.gd
 ```
 
 ### 当前基线
@@ -1154,9 +1167,9 @@ $GODOT --headless --fixed-fps 60 --path . -s res://tools/test_countdown_hold.gd
 AI 驾驶     45 s 过线 2 次   首次过线 2.2 s / 整圈 27.3 s   最低速 4.90 m/s   自动救援 0 次
 操控手感    极速 120 km/h   0→100 6.82 s   最大横向 1.02 g   刹车 1.21 g   手刹甩尾 32.2°
 音效层      映射曲线 8 项全中   直行侧滑 0.00° 胎噪静音   甩尾 59.8° 胎噪 -6.0 dB   撞墙强度 1.00
-AI 物理限速  整圈 27.3 s（旧 40.0 s）   平均 21.12 m/s   峰值侧滑 1.2°   峰值横向 0.85 g   达成率 94%
+AI 物理限速  整圈 27.3 s（旧 40.0 s）   平均 21.56 m/s   峰值侧滑 2.7°   峰值横向 0.85 g   达成率 94%
 赛道校验    弯道半径 32.7~50.0 m ✓   剖面最低速 18.1~22.3 m/s ✓   纵坡 10.0% ✓
-路基挖填    挖深 1.29~3.89 m ✓   填高 1.45~3.52 m ✓   平均偏离 0.39~1.93 m ✓   路面实测坡度 5.21~10.19% ✓
+            挖深 1.29~3.89 m ✓   填高 1.45~3.52 m ✓   平均偏离 0.39~1.93 m ✓   路面实测坡度 5.21~10.19% ✓
 多地图门禁  10 个随机种子全部跑完 1 圈，零卡死救援、零翻车救援
 出生贴合    胎底平齐 1.0~21.3 mm   胎底偏差 -5.7~+7.2 mm   悬挂净空 513~532 mm
             底盘角嵌入 0.0 mm   放置偏差 0.0 mm   横截面平整度 9.4~13.8 mm   最高速 18.0~24.4 m/s

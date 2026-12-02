@@ -1,6 +1,11 @@
 extends SceneTree
 ## 赛道可读性横截面测量：沿垂直赛道方向走一遍，量出每条色带的实际宽度。
 ## 只用项目内脚本，不依赖任何外部素材。
+##
+## 这不是门禁，是**诊断脚本**：只打印数字，没有判据、没有退出码（永远返回 0）。
+## 赛道几何的硬约束由 tools/test_track.gd 把关。
+##
+## 跑法: godot --headless --path . -s res://tools/diag_track_bands.gd
 
 var field: TerrainField
 var path: TrackPath
