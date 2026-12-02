@@ -32,7 +32,7 @@ const IMPACT_V_SPEED := 6.0    ## 落地前垂直速度超过此值(m/s)才判�
 @export var drag := 3.5                 ## 空气阻力系数，给出自然极速
 @export var rolling_damp := 0.004       ## 线性阻尼，模拟泥地滚动阻力
 
-# --- 车辆物理能力（全部由 tools/test_handling.gd 实测得到，AI 限速要用）---
+# --- 车辆物理能力（全部由 tools/bench_handling.gd 实测得到，AI 限速要用）---
 @export var max_lateral_accel := 10.0   ## 最大横向加速度 m/s²（实测 1.02 g，含下压力）
 @export var max_brake_decel := 11.9     ## 最大制动减速度 m/s²
 @export var max_accel := 5.5            ## 最大加速度 m/s²
