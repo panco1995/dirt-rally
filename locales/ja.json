@@ -46,6 +46,7 @@
   "map.desert.desc": "320 m 四方 · 全長 564 m · チェックポイント 10 · 3 周",
   "map.canyon": "キャニオンコース",
   "map.canyon.desc": "400 m 四方 · 全長 682 m · チェックポイント 10 · 3 周",
+  "map.preview_len": "コース長 %d m",
   "action.throttle": "アクセル",
   "action.brake": "ブレーキ",
   "action.steer_left": "左",

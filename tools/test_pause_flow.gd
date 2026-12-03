@@ -142,8 +142,10 @@ func _drive_menu() -> void:
 	menu.goto_page("main")
 	_click(menu, GameMenu.Page.MAIN, 0)   # 开始游戏
 	_click(menu, GameMenu.Page.MODE, 0)   # 竞速赛
-	_click(menu, GameMenu.Page.CAR, 0)    # 越野赛车
-	_click(menu, GameMenu.Page.MAP, 0)    # 沙漠环形赛道 -> 开赛
+	_click(menu, GameMenu.Page.CAR, 0)    # 越野 SUV（点一下 = 选中，不翻页）
+	menu._car_preview.confirm_button.pressed.emit()   # 选车页的「确定」
+	_click(menu, GameMenu.Page.MAP, 0)    # 沙漠环形赛道（点一下 = 选中，不开赛）
+	menu._map_preview.confirm_button.pressed.emit()   # 选地图页的「确定」才开赛
 
 
 func _click(menu: GameMenu, page: int, index: int) -> void:

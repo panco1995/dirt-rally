@@ -41,8 +41,18 @@ static func _catmull(p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, t: floa
 		+ (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3)
 
 
-## 生成赛道。radius 为环形基准半径。
-static func generate(field: TerrainField, p_seed: int, samples: int = 420, radius: float = 95.0, max_grade: float = DEFAULT_MAX_GRADE) -> TrackPath:
+## 生成赛道的**平面走向**（x,z 折线 + 总长），不含高度。
+##
+## 为什么单独拆出来：菜单里的地图预览只要路线形状。
+## 高度那一段（取地形 + 削坡 POCS 迭代）要 60~90 ms，而路线形状
+## 只跟 seed 和 radius 有关 —— field 在生成里只被用来取高度，
+## 路线本身是纯几何。
+##
+## 所以预览和正式生成走的是**同一套**代码，形状必然一致，
+## 不会出现「预览画的和实际跑的不是一个赛道」。
+##
+## 返回 {"points": PackedVector3Array, "length": float}
+static func generate_outline(p_seed: int, samples: int = 420, radius: float = 95.0) -> Dictionary:
 	var tp := TrackPath.new()
 	tp._rng.seed = p_seed
 	var rng := tp._rng
@@ -94,6 +104,20 @@ static func generate(field: TerrainField, p_seed: int, samples: int = 420, radiu
 		var seg := cum[j + 1] - cum[j]
 		var f := 0.0 if seg <= 0.0001 else (target - cum[j]) / seg
 		out.append(dense[j].lerp(dense[(j + 1) % dense.size()], f))
+
+	return {"points": PackedVector3Array(out), "length": length}
+
+
+## 生成赛道。radius 为环形基准半径。
+static func generate(field: TerrainField, p_seed: int, samples: int = 420, radius: float = 95.0, max_grade: float = DEFAULT_MAX_GRADE) -> TrackPath:
+	var tp := TrackPath.new()
+	var outline := generate_outline(p_seed, samples, radius)
+	var out: Array[Vector3] = []
+	var pts: PackedVector3Array = outline["points"]
+	for p in pts:
+		out.append(p)
+	var length: float = outline["length"]
+	tp.total_length = length
 
 	# 5) 取地形高度并整形纵向剖面
 	#    直接继承地形起伏的话，实测最大坡度会到 16.9%~29.7%（基准半径 95 m 的 10 张图），

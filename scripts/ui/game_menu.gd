@@ -155,6 +155,7 @@ var _mode_id := "race"
 var _car_id := "suv"
 var _map_id := "desert"
 var _car_preview: CarPreview = null   ## 选车页右侧的车模预览
+var _map_preview: MapPreview = null   ## 选地图页右侧的路线预览
 
 
 func _ready() -> void:
@@ -261,7 +262,10 @@ func _build_ui() -> void:
 	_car_preview.name = "CarPreview"
 	_car_preview.confirm_pressed.connect(func() -> void: _push(Page.MAP))
 	_build_page(Page.CAR, "menu.car", _car_items(), false, false, false, _car_preview)
-	_build_page(Page.MAP, "menu.map", _map_items())
+	_map_preview = MapPreview.new()
+	_map_preview.name = "MapPreview"
+	_map_preview.confirm_pressed.connect(func() -> void: _launch())
+	_build_page(Page.MAP, "menu.map", _map_items(), false, false, false, _map_preview)
 	_build_page(Page.SETTINGS, "menu.settings", [
 		{"key": "menu.controls", "enabled": true, "cb": func(): _push(Page.CONTROLS)},
 		{"key": "menu.difficulty", "enabled": true, "cb": func(): _push(Page.DIFFICULTY)},
@@ -594,6 +598,9 @@ func _show_page(page: int) -> void:
 		# 先摆上当前选中的车（键盘导航时焦点事件会接着刷新）
 		_preview_car(_car_id)
 		_refresh_car_page()
+	elif page == Page.MAP:
+		_preview_map(_map_id)
+		_refresh_map_page()
 	_focus_first(page)
 
 
@@ -682,8 +689,9 @@ func _refresh_texts() -> void:
 		_loading.text = I18n.t(str(_loading.get_meta("i18n_key", "menu.loading")))
 	# 动态页（控制 / 难度 / 语言）自己重建一遍
 	_refresh_dynamic(_stack[_stack.size() - 1])
-	# 选车页的勾是拼在文字里的，刷完文字要重新拼一次
+	# 选车 / 选地图页的勾是拼在文字里的，刷完文字要重新拼一次
 	_refresh_car_page()
+	_refresh_map_page()
 
 
 func _focus_first(page: int) -> void:
@@ -700,11 +708,6 @@ func _select_mode(id: String) -> void:
 	_push(Page.CAR)
 
 
-func _select_map(id: String) -> void:
-	_map_id = id
-	_launch()
-
-
 ## 地图页的条目：遍历 MAPS 表，而不是只写第一项。
 ## 这样加一张地图 = 在 MAPS 里加一行，不用再改建页面的代码。
 ## 注意 lambda 要捕获 id 的值而不是 m 本身 —— 用 _select_map(m["id"]) 这种
@@ -715,9 +718,43 @@ func _map_items() -> Array:
 		out.append({
 			"key": m["name"],
 			"enabled": m["enabled"],
+			# 点一下 = 选中这张图（打勾），**不**开赛。
+			# 开赛交给预览面板下面的「确定」—— 先看清楚路线再开。
 			"cb": func(): _select_map(str(m["id"])),
+			"on_focus": func(): _preview_map(str(m["id"])),
 		})
 	return out
+
+
+## 选中一张图：打勾 + 预览切到它的路线。**不开赛**。
+func _select_map(id: String) -> void:
+	_map_id = id
+	_refresh_map_page()
+	_preview_map(id)
+
+
+## 把路线预览换成指定地图的赛道走向
+func _preview_map(id: String) -> void:
+	if _map_preview == null:
+		return
+	for m: Dictionary in MAPS:
+		if str(m["id"]) == id:
+			_map_preview.show_route(m)
+			return
+
+
+## 刷新选地图页的按钮文字：选中的那张打个勾
+func _refresh_map_page() -> void:
+	var btns: Array = _buttons.get(Page.MAP, [])
+	for i in mini(btns.size(), MAPS.size()):
+		var b := btns[i] as Button
+		var key := str(b.get_meta("i18n_key", ""))
+		if key.is_empty():
+			continue
+		var text := I18n.t(key)
+		if str(MAPS[i]["id"]) == _map_id:
+			text += "  ✓"
+		b.text = text
 
 
 ## 车辆页的条目：遍历 CARS 表，跟地图页一个套路。

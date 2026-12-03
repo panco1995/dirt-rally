@@ -382,15 +382,23 @@ func _check_navigation() -> void:
 		_fail("点「确定」应该进选地图页，实际在 %d" % _current_page())
 		return
 
-	_click(GameMenu.Page.MAP, 0)       # 沙漠环形赛道 -> 开赛
+	# 点地图 = 选中它，不开赛；开赛靠预览面板下面的「确定」
+	_click(GameMenu.Page.MAP, 0)       # 沙漠环形赛道
+	if _current_page() != GameMenu.Page.MAP:
+		_fail("点地图应该只是选中它（还在选地图页），实际在 %d" % _current_page())
+		return
+	if _menu._map_preview == null or _menu._map_preview.confirm_button == null:
+		_fail("地图预览面板上没有「确定」按钮")
+		return
+	_menu._map_preview.confirm_button.pressed.emit()
 	if _start_config.is_empty():
-		_fail("选完地图应该发出 start_game 信号")
+		_fail("点「确定」应该发出 start_game 信号")
 		return
 	if _start_config.get("mode") != "race" or _start_config.get("car") != "suv" \
 			or _start_config.get("map") != "desert":
 		_fail("start_game 的 config 不对: %s" % str(_start_config))
 		return
-	_ok("流程走通：开始游戏 → 竞速赛 → 越野赛车 → 沙漠环形赛道 → start_game(%s)" % str(_start_config))
+	_ok("流程走通：开始游戏 → 竞速赛 → 选车(确定) → 选地图(确定) → start_game(%s)" % str(_start_config))
 
 
 func _check_escape_goes_back() -> void:

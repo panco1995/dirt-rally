@@ -46,6 +46,7 @@
   "map.desert.desc": "320 m square · 564 m loop · 10 checkpoints · 3 laps",
   "map.canyon": "Canyon Sprint",
   "map.canyon.desc": "400 m square · 682 m loop · 10 checkpoints · 3 laps",
+  "map.preview_len": "Track length %d m",
   "action.throttle": "Throttle",
   "action.brake": "Brake",
   "action.steer_left": "Left",

@@ -1,5 +1,5 @@
 extends SceneTree
-## 选车预览门禁：预览面板要跟着焦点换车。
+## 菜单预览门禁：选车页的车模预览、选地图页的路线预览。
 ##
 ## 为什么要有这个门禁：
 ##   预览面板是自己写的 3D 视口，跟按钮的焦点是两条独立的链路
@@ -8,13 +8,20 @@ extends SceneTree
 ##   界面上就变成「预览跟选中的车对不上」—— 截图能看出来，但没门禁盯着就没人看。
 ##
 ## 判据：
+##   选车页
 ##   1. 选车页右边确实挂着预览面板
 ##   2. 进页时预览的是当前选中的车
 ##   3. 焦点移到别的车时，预览跟着换
 ##   4. 点车 = 选中它（打勾）并切预览，**不翻页**；翻页靠预览下面的「确定」
 ##   5. 预览里挂的是「只用来显示」的节点（没有物理）
 ##
-## 跑法: godot --headless --fixed-fps 60 --path . -s res://tools/test_car_preview.gd
+##   选地图页
+##   6. 地图页右边挂着路线预览
+##   7. 进页时预览的是当前选中的地图的路线
+##   8. 点图 = 选中它（打勾）并切预览，**不开赛**；开赛靠「确定」
+##   9. 预览画出来的路线点数 = 420（跟正式赛道同一条线的采样数）
+##
+## 跑法: godot --headless --fixed-fps 60 --path . -s res://tools/test_previews.gd
 
 const TIMEOUT_FRAMES := 600
 
@@ -27,7 +34,7 @@ var _shown_models: Array = []
 
 
 func _initialize() -> void:
-	print("=== 选车预览门禁 ===")
+	print("=== 菜单预览门禁 ===")
 	_menu = GameMenu.new()
 	_menu.name = "MenuUnderTest"
 	root.add_child(_menu)
@@ -45,7 +52,7 @@ func _process(_delta: float) -> bool:
 		_run_checks()
 		print("")
 		if _bad == 0:
-			print(">>> 选车预览门禁通过")
+			print(">>> 菜单预览门禁通过")
 		else:
 			print(">>> %d 项不合格" % _bad)
 		quit(0 if _bad == 0 else 1)
@@ -122,6 +129,66 @@ func _run_checks() -> void:
 			_fail("预览里挂了带物理的车（%s）—— 预览不该建物理车" % c.get_class())
 			return
 	_ok("预览里挂的是纯显示节点（没有 VehicleBody3D）")
+
+	_check_map_preview()
+
+
+## 选地图页的路线预览
+func _check_map_preview() -> void:
+	_menu.goto_page("map")
+	var preview := _menu._map_preview
+	if preview == null:
+		_fail("选地图页没有路线预览面板")
+		return
+	_ok("选地图页右边挂着路线预览面板")
+
+	# 进页时预览的是当前选中的地图
+	var want_id := _menu._map_id
+	var got := _preview_map_id(preview)
+	if got != want_id:
+		_fail("进选地图页时预览的是 %s，当前选中的却是 %s" % [got, want_id])
+		return
+	_ok("进页时预览的就是当前选中的图（%s）" % want_id)
+
+	# 预览画出来的点数 = 正式赛道的采样数（是同一条线）
+	if preview._points.size() != 420:
+		_fail("预览的路线采样点数是 %d，应为 420" % preview._points.size())
+		return
+	_ok("预览的路线是 420 个采样点（跟正式赛道同一条线）")
+
+	# 点图 = 选中它（打勾），不开赛
+	var buttons: Array = _menu._buttons[GameMenu.Page.MAP]
+	var target_idx := -1
+	for i in buttons.size():
+		if str(GameMenu.MAPS[i]["id"]) != _menu._map_id:
+			target_idx = i
+			break
+	if target_idx < 0:
+		return
+	var target_id := str(GameMenu.MAPS[target_idx]["id"])
+	(buttons[target_idx] as Button).pressed.emit()
+	if _menu._map_id != target_id:
+		_fail("点了 %s，但选中的还是 %s" % [target_id, _menu._map_id])
+		return
+	if _menu.current_page() != GameMenu.Page.MAP:
+		_fail("点地图就开赛了（应该在选地图页）")
+		return
+	var txt := (buttons[target_idx] as Button).text
+	if not txt.contains("✓"):
+		_fail("选中的图 %s 后面没有打勾（文字是「%s」）" % [target_id, txt])
+		return
+	_ok("点 %s = 选中它（打勾），不开赛" % target_id)
+
+
+## 从预览面板里读出当前是哪张图
+func _preview_map_id(preview) -> String:
+	var spec = preview._shown_spec
+	if spec == null:
+		return "(空)"
+	for m: Dictionary in GameMenu.MAPS:
+		if int(spec["seed"]) == int(m["seed"]):
+			return str(m["id"])
+	return "(未知)"
 
 
 ## 从预览面板里读出当前是哪台车

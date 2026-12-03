@@ -46,6 +46,7 @@
   "map.desert.desc": "320 m 见方 · 环形 564 m · 10 个检查点 · 3 圈",
   "map.canyon": "峡谷冲刺赛道",
   "map.canyon.desc": "400 m 见方 · 环形 682 m · 10 个检查点 · 3 圈",
+  "map.preview_len": "赛道长度 %d m",
   "action.throttle": "油门",
   "action.brake": "刹车",
   "action.steer_left": "左转",
