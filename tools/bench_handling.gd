@@ -1,5 +1,5 @@
 extends SceneTree
-## 操控手感基准：平整场地上量出极速 / 加速 / 稳态转弯 / 极限抓地 / 手刹甩尾 / 刹车。
+## 操控手感基准：平整场地上量出极速 / 加速 / 稳态转弯 / 极限抓地 / 手刹甩尾 / 刹车 / 倒车。
 ## 必须用 --fixed-fps 60 运行，保证每次结果完全一致，可直接对比调参前后。
 ##
 ## 这不是门禁，是**基准表**：只打印数字，没有判据、没有退出码（永远返回 0）。
@@ -7,7 +7,7 @@ extends SceneTree
 ## 真正会判红的门禁是 tools/test_*.gd（退出码非 0 时 CI 报红）。
 ##
 ## 用例字段：
-##   mode      极速 | 转向 | 手刹 | 刹车
+##   mode      极速 | 转向 | 手刹 | 刹车 | 倒车
 ##   speed     目标速度 (m/s)
 ##   steer     转向输入 0~1
 ##   throttle  油门（省略则按速度自动维持）
@@ -19,7 +19,9 @@ extends SceneTree
 const G := 9.8
 const DEFAULT_STEER_MAX := 0.42
 const TOP_SPEED_FRAMES := 900      ## 极速用例的加速时长（900 帧 = 15 s）
+const REVERSE_FRAMES := 600        ## 倒车用例的时长（600 帧 = 10 s，足够退到稳态）
 const KMH_100 := 27.7778           ## 100 km/h 的 m/s
+const KMH_20 := 5.5556             ## 20 km/h 的 m/s（倒车加速用时按它量）
 
 const TESTS := [
 	{"mode": "极速"},
@@ -34,6 +36,7 @@ const TESTS := [
 	{"mode": "手刹", "speed": 16.0, "steer": 1.0, "throttle": 0.45,
 		"hb_yaw": 1800.0, "hb_grip": 1.0},
 	{"mode": "刹车", "speed": 20.0, "steer": 0.0, "brake_force": 45.0},
+	{"mode": "倒车"},
 ]
 
 var _frame := 0
@@ -51,6 +54,9 @@ var _y0 := 0.0
 var _speed0 := 0.0
 var _top_speed := 0.0
 var _t_100 := -1.0
+var _t_rev20 := -1.0
+var _accel_hist: Array[float] = []
+var _max_accel := 0.0
 
 
 func _initialize() -> void:
@@ -71,7 +77,9 @@ func _initialize() -> void:
 	var car_path := OS.get_environment("BENCH_CAR")
 	var car_model: CarModel = null
 	if not car_path.is_empty():
-		car_model = CarModel.get_model(car_path)
+		# 自制的 glb 走 GAME 约定（导出时车头已经对到 -Z），FBX 车包要补 180° 翻转
+		var conv := CarModel.Convention.GAME if car_path.ends_with(".glb") else CarModel.Convention.FBX
+		car_model = CarModel.get_model(car_path, conv)
 	if car_model == null:
 		_car = CarFactory.build_default(lib, "H")
 	else:
@@ -113,6 +121,12 @@ func _process(_delta: float) -> bool:
 		_car.steer = 0.0
 		_car.handbrake = false
 		_top_speed = maxf(_top_speed, _car.speed)
+		# 峰值加速度：按 15 帧（0.25 s）窗口平滑，避免悬挂抖动造成的假峰值
+		_accel_hist.append(_car.speed)
+		if _accel_hist.size() > 15:
+			_accel_hist.pop_front()
+		if _accel_hist.size() == 15:
+			_max_accel = maxf(_max_accel, (_accel_hist[14] - _accel_hist[0]) / (14.0 / 60.0))
 		if _t_100 < 0.0 and _car.speed >= KMH_100:
 			_t_100 = float(_phase_frames) / 60.0
 		if String(_cur()["mode"]) == "极速":
@@ -123,6 +137,20 @@ func _process(_delta: float) -> bool:
 			_phase = 2
 			_hold = 0
 			_yaw0 = _yaw()
+		return false
+
+	if _phase == 3:
+		# 倒车：只按「刹车」键（低速时 = 倒挡），从静止一路退到稳态
+		_car.throttle = 0.0
+		_car.brake_input = 1.0
+		_car.steer = 0.0
+		_car.handbrake = false
+		var rev := _rev_speed()
+		_top_speed = maxf(_top_speed, rev)
+		if _t_rev20 < 0.0 and rev >= KMH_20:
+			_t_rev20 = float(_phase_frames) / 60.0
+		if _phase_frames >= REVERSE_FRAMES:
+			_record()
 		return false
 
 	if _phase == 2:
@@ -163,6 +191,13 @@ func _yaw() -> float:
 	return atan2(-b.z.x, -b.z.z)
 
 
+## 倒车速度（m/s）：车头方向的速度取负，只算「往后退」的那部分。
+## 不能用 _car.speed（总速率）—— 侧滑时它把横向分量也算进去。
+func _rev_speed() -> float:
+	var fwd := -_car.global_transform.basis.z
+	return maxf(0.0, -_car.linear_velocity.dot(fwd))
+
+
 func _record() -> void:
 	var dyaw := absf(_yaw() - _yaw0)
 	var dt := 30.0 / 60.0
@@ -201,6 +236,8 @@ func _record() -> void:
 		"brake_force": _car.max_brake_force,
 		"top_speed": _top_speed,
 		"t_100": _t_100,
+		"t_rev20": _t_rev20,
+		"max_accel": _max_accel,
 	})
 	_case += 1
 	_phase = 0
@@ -223,12 +260,22 @@ func _begin_case() -> void:
 	_max_y = _y0
 	_top_speed = 0.0
 	_t_100 = -1.0
+	_t_rev20 = -1.0
+	_accel_hist.clear()
+	_max_accel = 0.0
 	_phase_frames = 0
-	if String(_cur()["mode"]) == "刹车":
+	var mode := String(_cur()["mode"])
+	if mode == "刹车":
 		# 刹车用例：直接给定初速直线刹停，不走加速阶段
 		_car.linear_velocity = Vector3(0.0, 0.0, -float(_cur()["speed"]))
 		_speed0 = float(_cur()["speed"])
 		_phase = 2
+		_hold = 0
+		return
+	if mode == "倒车":
+		# 倒车用例：从静止开始，全程只按刹车键
+		_speed0 = 0.0
+		_phase = 3
 		_hold = 0
 		return
 	_speed0 = 0.0
@@ -245,15 +292,27 @@ func _report() -> void:
 		var t100_txt := "未达到"
 		if t100 >= 0.0:
 			t100_txt = "%.2f s" % t100
-		print("  极速 %.1f m/s (%.0f km/h)   0→100km/h 用时 %s" % [
-			float(r["top_speed"]), float(r["top_speed"]) * 3.6, t100_txt])
+		print("  极速 %.1f m/s (%.0f km/h)   0→100km/h 用时 %s   峰值加速度 %.1f m/s²" % [
+			float(r["top_speed"]), float(r["top_speed"]) * 3.6, t100_txt, float(r["max_accel"])])
+
+	print("")
+	print("=== 倒车（平整场地，只按刹车键，从静止开始）===")
+	for r in _results:
+		if String(r["mode"]) != "倒车":
+			continue
+		var t20 := float(r["t_rev20"])
+		var t20_txt := "未达到"
+		if t20 >= 0.0:
+			t20_txt = "%.2f s" % t20
+		print("  倒车极速 %.1f m/s (%.0f km/h)   0→20km/h 用时 %s" % [
+			float(r["top_speed"]), float(r["top_speed"]) * 3.6, t20_txt])
 
 	print("")
 	print("=== 操控手感基准 ===")
 	print("  用例   目标速度 转向  转向上限 实测速度   稳态横摆率    转弯半径   横向g   车身侧滑角")
 	for r in _results:
 		var mode := String(r["mode"])
-		if mode == "极速" or mode == "刹车":
+		if mode == "极速" or mode == "刹车" or mode == "倒车":
 			continue
 		var tag := ""
 		if mode == "手刹":

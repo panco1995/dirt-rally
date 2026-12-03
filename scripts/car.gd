@@ -15,25 +15,31 @@ const IMPACT_COOLDOWN := 0.22  ## 两次撞击音效的最小间隔（秒）
 const IMPACT_H_SPEED := 6.0    ## 单帧水平速度突变量超过此值(m/s)才判定为撞上障碍
 const IMPACT_H_FULL := 12.0    ## 单帧水平速度突变量达到此值即为满强度
 const IMPACT_V_SPEED := 6.0    ## 落地前垂直速度超过此值(m/s)才判定为硬着陆
+## 倒车：前进速度低于 REVERSE_ENGAGE_SPEED 时，按「刹车」键才挂倒挡
+## （还在往前滑就先当刹车用）。驱动力随倒车速度线性收到 0，
+## 稳态极速由 REVERSE_MAX_SPEED 和空气阻力一起决定，会略低于上限。
+const REVERSE_ENGAGE_SPEED := 1.5
+const REVERSE_MAX_SPEED := 10.0
+const REVERSE_FORCE_RATIO := 0.5   ## 倒挡驱动力 = 油门的一半
 ## 参赛车的分组名：AI 的前车避让靠它找到场上的所有车。
 const GROUP_RACE_CARS := "race_cars"
 @export var handbrake_brake := 1.4  ## handbrake rear brake force (x max_brake_force)
 @export var handbrake_grip := 1.0   ## handbrake rear friction param (smaller = more slide)
 @export var handbrake_yaw := 1800.0 ## handbrake yaw assist torque
 
-@export var max_engine_force := 1400.0   ## 每轮驱动力（4 轮驱动 → 整车 5600 N）
+@export var max_engine_force := 1600.0   ## 每轮驱动力（4 轮驱动 → 整车 6400 N）
 @export var max_brake_force := 45.0      ## 每轮制动力，Jolt 下 10~50 N 就接近饱和
 @export var max_steer_angle := 0.42
 @export var grip := 1.0                 ## 轮胎摩擦系数（1.0 ≈ 泥地）
 @export var is_player := false
-@export var drag := 3.5                 ## 空气阻力系数，给出自然极速
+@export var drag := 3.0                 ## 空气阻力系数，给出自然极速
 @export var rolling_damp := 0.004       ## 线性阻尼，模拟泥地滚动阻力
 
 # --- 车辆物理能力（全部由 tools/bench_handling.gd 实测得到，AI 限速要用）---
 @export var max_lateral_accel := 10.0   ## 最大横向加速度 m/s²（实测 1.02 g，含下压力）
-@export var max_brake_decel := 11.9     ## 最大制动减速度 m/s²
-@export var max_accel := 5.5            ## 最大加速度 m/s²
-@export var top_speed := 33.2           ## 极速 m/s（实测 120 km/h）
+@export var max_brake_decel := 11.7     ## 最大制动减速度 m/s²
+@export var max_accel := 7.1            ## 最大加速度 m/s²（0.25 s 窗口的峰值）
+@export var top_speed := 38.5           ## 极速 m/s（实测 139 km/h）
 
 var throttle := 0.0
 var brake_input := 0.0
@@ -97,25 +103,36 @@ func _physics_process(delta: float) -> void:
 	steering = -_steer_cur
 
 	# 油门 / 倒车（Godot 的 engine_force 正方向指向车尾，故前进取负）
+	#
+	# 倒车必须按**带符号的前进速度**判断，不能用总速率 speed：
+	# 早先写的是 `brake_input > 0.02 and speed < 1.6` —— 车一旦倒过 1.6 m/s，总速率就
+	# 超过 1.6，倒挡驱动力被切掉，车只能维持在 6 km/h 上下（实测倒车极速 1.7 m/s），
+	# 表现就是「倒车不能加速」。而且倒车时刹车（45 N/轮）还在同时施加，跟自己较劲。
+	var fwd_axis := -global_transform.basis.z
+	var fwd_speed := linear_velocity.dot(fwd_axis)   ## 前进为正、倒车为负
 	var force := 0.0
+	var brake_force := brake_input * max_brake_force
 	if hold_brake:
 		# 驻车：不给驱动力、也不倒车，四个轮子抱死。
 		# 倒计时期间必须用驻车而不是「踩刹车」——
-		# 低速踩刹车会走下面的倒车分支（engine_force = +700 N/轮），
+		# 低速踩刹车会走下面的倒车分支（engine_force = +800 N/轮），
 		# 车会反而往后挪（实测倒计时 4 s 后退 5.7 m）。
 		force = 0.0
-	elif throttle > 0.02:
-		force = -throttle * max_engine_force * (1.0 - 0.30 * sf)
-	elif brake_input > 0.02 and speed < 1.6:
-		force = brake_input * max_engine_force * 0.5
-
-	var brake_force := brake_input * max_brake_force
-	if hold_brake:
-		# 驻车：四个轮子抱死。
 		# 但光靠轮胎摩擦锁不住坡道 —— 10% 坡上重力沿坡分量约 878 N，
 		# Godot 的刹车在低速下还会抖（轮子 ±3 rpm 空转、车身 ±0.19 m/s 前后晃），
 		# 实测仍有 3.4 cm/s 的匀速后溜。所以真正锁车靠的是 park() 的物理锁死。
 		brake_force = max_brake_force
+	elif throttle > 0.02:
+		force = -throttle * max_engine_force * (1.0 - 0.30 * sf)
+	elif brake_input > 0.02:
+		if fwd_speed > REVERSE_ENGAGE_SPEED:
+			# 还在往前滑：刹车键先当刹车用，刹到快停再挂倒挡
+			brake_force = brake_input * max_brake_force
+		else:
+			# 倒挡：给驱动力，并且**不能同时踩刹车**（否则 45 N/轮 跟自己较劲）
+			var rev := clampf(-fwd_speed / REVERSE_MAX_SPEED, 0.0, 1.0)
+			force = brake_input * max_engine_force * REVERSE_FORCE_RATIO * (1.0 - rev)
+			brake_force = 0.0
 
 	# 注意：engine_force / brake 只能设一处。
 	# Godot 4 里 VehicleBody3D 的这两个属性会作用到每个轮子，

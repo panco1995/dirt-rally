@@ -131,7 +131,7 @@ func _physics_process(delta: float) -> void:
 	if not active:
 		# 倒计时 / 未起步：驻车锁住车。
 		# 不能用 brake_input=1.0 —— 低速踩刹车会触发 car.gd 里的「倒车」分支
-		# （engine_force = +700 N/轮），车反而往后挪（实测倒计时 4 s 后退 5.7 m）。
+		# （engine_force = +800 N/轮），车反而往后挪（实测倒计时 4 s 后退 5.7 m）。
 		# 光靠刹车也锁不住坡道（详见 RallyCar.park 的注释），所以直接物理锁死。
 		car.throttle = 0.0
 		car.brake_input = 0.0
