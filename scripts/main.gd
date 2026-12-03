@@ -44,9 +44,6 @@ var _stage_index := 0      ## 已经走了几个加载阶段（算进度条用�
 var _shot_path := ""
 var _shot_delay := 6.0
 var _demo_autopilot := false
-var _close_cam := false
-var _side_cam := false
-var _top_cam := false
 var _dbg_timer := 0.0
 var _no_shadow := false
 var _no_props := false
@@ -410,8 +407,6 @@ func _parse_cmdline() -> void:
 			_demo_autopilot = true
 		elif args[i] == "--autodrive":
 			_demo_autopilot = true
-		elif args[i] == "--close":
-			_close_cam = true
 		elif args[i] == "--pick" and i + 1 < args.size():
 			var parts := args[i + 1].split(",")
 			if parts.size() == 2:
@@ -422,11 +417,6 @@ func _parse_cmdline() -> void:
 			_no_props = true
 		elif args[i] == "--noshadow":
 			_no_shadow = true
-		elif args[i] == "--side":
-			_close_cam = true
-			_side_cam = true
-		elif args[i] == "--top":
-			_top_cam = true
 		elif args[i] == "--menu":
 			_force_menu = true
 		elif args[i] == "--nomenu":
@@ -711,14 +701,6 @@ func _build_hud() -> void:
 			if str(CameraRig.VIEWS[i]["id"]) == want_view:
 				camera.set_view(i)
 				break
-	# 调试用的机位开关，现在直接对应到视角表里的下标
-	if _close_cam:
-		camera.set_view(1)     ## 近身追尾
-	if _side_cam:
-		camera.set_view(5)     ## 侧视
-	if _top_cam:
-		camera.set_view(6)     ## 俯视
-		hud.visible = false
 
 	audio = EngineAudio.new()
 	audio.name = "EngineAudio"
@@ -855,12 +837,9 @@ func _handle_input() -> void:
 		_cycle_camera()
 
 
-## 切换视角，并在 HUD 上提示一下当前是哪个视角
+## 切换视角。不弹提示 —— 视角就两个，切一下自己看得出来。
 func _cycle_camera() -> void:
 	camera.cycle_view()
-	if hud:
-		hud.push_message(I18n.t("hud.view") % I18n.t(camera.view_name_key()), 1.4,
-			Color(0.85, 0.92, 1.0))
 
 
 func _reset_to_checkpoint() -> void:

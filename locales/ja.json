@@ -83,12 +83,6 @@
   "result.total_time": "合計",
   "result.best_lap": "最速",
   "result.rank": "順位",
-  "view.chase": "チェイス",
   "view.close": "近接チェイス",
-  "view.hood": "ボンネット",
-  "view.cockpit": "コックピット",
-  "view.far": "遠景チェイス",
-  "view.side": "サイド",
-  "view.top": "俯瞰",
-  "hud.view": "カメラ：%s"
+  "view.hood": "ボンネット"
 }

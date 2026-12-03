@@ -16,38 +16,24 @@ class_name CameraRig
 ##   offset   相对车的固定偏移：侧视 / 俯视，用于观察
 
 ## 视角定义。改这里就等于加一个视角，不用改别的代码。
+##
+## 只留了「近身追尾」和「引擎盖」两个：
+##   追尾 / 远景 / 侧视 / 俯视试过，手感都不如近身追尾 —— 追尾离车太远
+##   看不见自己的车，引擎盖视角又没有车身细节可看（车模没有内饰）。
+##   侧视和俯视是纯观察机位，驾驶时没什么用。
 ## offset 是**车身局部坐标**（x = 右，y = 上，z = 后；车头朝 -Z）。
 ## hide_body：第一人称视角要把自己车的车身藏起来 ——
 ##   车模没有内饰，相机坐在车厢里只会看到窗框、后视镜和车顶内衬，
 ##   跟挡风玻璃外面看完全是两回事。藏掉车身 = 干净的驾驶视角。
 const VIEWS := [
 	{
-		"id": "chase", "name": "view.chase", "kind": "follow",
-		"distance": 9.6, "height": 4.3, "look_ahead": 7.0, "fov": 66.0, "shake": true, "hide_body": false,
-	},
-	{
 		"id": "close", "name": "view.close", "kind": "follow",
 		"distance": 5.8, "height": 2.55, "look_ahead": 6.0, "fov": 70.0, "shake": true,
+		"hide_body": false,
 	},
 	{
 		"id": "hood", "name": "view.hood", "kind": "attached",
 		"offset": Vector3(0.0, 0.88, -1.45), "fov": 72.0, "shake": true, "hide_body": true,
-	},
-	{
-		"id": "cockpit", "name": "view.cockpit", "kind": "attached",
-		"offset": Vector3(-0.36, 1.08, -0.25), "fov": 66.0, "shake": true, "hide_body": true,
-	},
-	{
-		"id": "far", "name": "view.far", "kind": "follow",
-		"distance": 15.5, "height": 7.2, "look_ahead": 9.0, "fov": 58.0, "shake": true,
-	},
-	{
-		"id": "side", "name": "view.side", "kind": "offset",
-		"offset": Vector3(7.4, 1.9, 0.0), "fov": 52.0, "shake": false,
-	},
-	{
-		"id": "top", "name": "view.top", "kind": "offset",
-		"offset": Vector3(0.0, 24.0, 0.0), "fov": 60.0, "shake": false,
 	},
 ]
 

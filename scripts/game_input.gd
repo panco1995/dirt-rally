@@ -11,7 +11,7 @@ const ACTIONS := {
 	"handbrake": [KEY_SPACE],
 	"reset_car": [KEY_R],
 	"toggle_hud": [KEY_H],
-	"camera": [KEY_C],
+	"camera": [KEY_V],
 }
 
 ## 动作的 i18n key（菜单里显示的名字走翻译）
