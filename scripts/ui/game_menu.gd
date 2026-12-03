@@ -259,6 +259,7 @@ func _build_ui() -> void:
 	])
 	_car_preview = CarPreview.new()
 	_car_preview.name = "CarPreview"
+	_car_preview.confirm_pressed.connect(func() -> void: _push(Page.MAP))
 	_build_page(Page.CAR, "menu.car", _car_items(), false, false, false, _car_preview)
 	_build_page(Page.MAP, "menu.map", _map_items())
 	_build_page(Page.SETTINGS, "menu.settings", [
@@ -592,6 +593,7 @@ func _show_page(page: int) -> void:
 	if page == Page.CAR:
 		# 先摆上当前选中的车（键盘导航时焦点事件会接着刷新）
 		_preview_car(_car_id)
+		_refresh_car_page()
 	_focus_first(page)
 
 
@@ -680,6 +682,8 @@ func _refresh_texts() -> void:
 		_loading.text = I18n.t(str(_loading.get_meta("i18n_key", "menu.loading")))
 	# 动态页（控制 / 难度 / 语言）自己重建一遍
 	_refresh_dynamic(_stack[_stack.size() - 1])
+	# 选车页的勾是拼在文字里的，刷完文字要重新拼一次
+	_refresh_car_page()
 
 
 func _focus_first(page: int) -> void:
@@ -694,11 +698,6 @@ func _focus_first(page: int) -> void:
 func _select_mode(id: String) -> void:
 	_mode_id = id
 	_push(Page.CAR)
-
-
-func _select_car(id: String) -> void:
-	_car_id = id
-	_push(Page.MAP)
 
 
 func _select_map(id: String) -> void:
@@ -729,11 +728,23 @@ func _car_items() -> Array:
 		out.append({
 			"key": c["name"],
 			"enabled": c["enabled"],
+			# 点一下 = 选中这台车（打勾），**不**翻页。
+			# 翻页交给预览面板下面的「确定」按钮 —— 点完车直接跳页的话，
+			# 手滑点错一台车就直接开跑了，连改的机会都没有。
 			"cb": func(): _select_car(str(c["id"])),
-			# 焦点移到这台车时，右边预览就换成它
+			# 焦点在这台车上时，右边预览换成它。
+			# 鼠标点一下也会拿到焦点，所以「点一下换预览」是自动成立的；
+			# 鼠标**划过**不换（划过不给焦点），符合「悬停不切，点击才切」。
 			"on_focus": func(): _preview_car(str(c["id"])),
 		})
 	return out
+
+
+## 选中一台车：打勾 + 预览切过去。**不翻页**。
+func _select_car(id: String) -> void:
+	_car_id = id
+	_refresh_car_page()
+	_preview_car(id)
 
 
 ## 把预览面板换成指定车型的车模
@@ -744,6 +755,24 @@ func _preview_car(id: String) -> void:
 		if str(c["id"]) == id:
 			_car_preview.show_car(CarModel.get_model(str(c["model"])))
 			return
+
+
+## 刷新选车页的按钮文字：选中的那台打个勾
+##
+## 跟语言页同一套做法（当前项后面加「✓」）。
+## 文字是按 i18n key 现拼的，所以切语言之后也要再刷一遍，
+## 否则勾会丢（_apply_language → _refresh_texts 之后会调到）。
+func _refresh_car_page() -> void:
+	var btns: Array = _buttons.get(Page.CAR, [])
+	for i in mini(btns.size(), CARS.size()):
+		var b := btns[i] as Button
+		var key := str(b.get_meta("i18n_key", ""))
+		if key.is_empty():
+			continue
+		var text := I18n.t(key)
+		if str(CARS[i]["id"]) == _car_id:
+			text += "  ✓"
+		b.text = text
 
 
 func _launch() -> void:

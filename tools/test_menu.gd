@@ -369,9 +369,17 @@ func _check_navigation() -> void:
 		_fail("点「竞速赛」应该进选车页，实际在 %d" % _current_page())
 		return
 
-	_click(GameMenu.Page.CAR, 0)       # 越野赛车
+	# 点车 = 选中它，不翻页；翻页要按预览面板下面的「确定」
+	_click(GameMenu.Page.CAR, 0)       # 越野 SUV
+	if _current_page() != GameMenu.Page.CAR:
+		_fail("点车应该只是选中它（还在选车页），实际在 %d" % _current_page())
+		return
+	if _menu._car_preview == null or _menu._car_preview.confirm_button == null:
+		_fail("预览面板上没有「确定」按钮")
+		return
+	_menu._car_preview.confirm_button.pressed.emit()
 	if _current_page() != GameMenu.Page.MAP:
-		_fail("点「越野赛车」应该进选地图页，实际在 %d" % _current_page())
+		_fail("点「确定」应该进选地图页，实际在 %d" % _current_page())
 		return
 
 	_click(GameMenu.Page.MAP, 0)       # 沙漠环形赛道 -> 开赛

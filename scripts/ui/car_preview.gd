@@ -9,11 +9,25 @@ class_name CarPreview
 ##
 ## 换车不卡：车模的加载和拆分只要 8~11 ms（实测七台共 62 ms），
 ## 所以切焦点时直接换，不用预加载也不用转圈。
+##
+## 「确定」按钮放在预览面板里（车下方），不在列表末尾：
+##   鼠标：点列表里的车 = 选中它（打勾），点车下方的「确定」= 下一步。
+##   列表末尾放确定按钮的话，鼠标要点完列表再移到右边才找得到；
+##   放预览下面，选完车视线不用挪窝就能点。
+##   键盘：列表里按 Tab 一下就到「确定」，不用按 7 次下方向键。
 
 ## 展台转速（弧度 / 秒）。慢一点，看得清细节。
 const SPIN_SPEED := 0.5
+## 「确定」按钮的宽度
+const CONFIRM_WIDTH := 300.0
 ## 视口分辨率（会被 SubViewportContainer 缩放到实际大小）
 const VIEW_SIZE := Vector2i(420, 300)
+
+## 点了「确定」——菜单接上这个信号去翻下一页
+signal confirm_pressed
+
+## 「确定」按钮（门禁要点它）
+var confirm_button: Button = null
 
 var _viewport: SubViewport
 var _pivot: Node3D            ## 旋转支点：车挂在它下面，它绕 Y 转
@@ -33,13 +47,22 @@ func _ready() -> void:
 	back.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(back)
 
+	# 上车下按钮：视口 + 「确定」
+	var stack := VBoxContainer.new()
+	stack.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	# 底部留 8 px：按钮的样式本身带一点外扩，贴死底边会溢出展台底板
+	stack.offset_bottom = -8.0
+	stack.add_theme_constant_override("separation", 10)
+	stack.alignment = BoxContainer.ALIGNMENT_CENTER
+	add_child(stack)
+
 	# 视口容器：把视口纹理铺满本控件
 	var holder := SubViewportContainer.new()
 	holder.stretch = true
 	holder.stretch_shrink = 1
 	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	holder.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	add_child(holder)
+	holder.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	stack.add_child(holder)
 
 	_viewport = SubViewport.new()
 	_viewport.size = VIEW_SIZE
@@ -91,6 +114,12 @@ func _ready() -> void:
 	# 不预转的话开场看到的是车尾，开场就该是前侧四分之三视角。
 	_pivot.rotation.y = deg_to_rad(140.0)
 	_viewport.add_child(_pivot)
+
+	# 「确定」按钮：选完车按它才进下一页
+	var confirm := MenuTheme.make_option_button(I18n.t("menu.confirm"), CONFIRM_WIDTH, 24, 46)
+	confirm.pressed.connect(func() -> void: confirm_pressed.emit())
+	stack.add_child(confirm)
+	confirm_button = confirm
 
 
 ## 换一台车预览。传 null 清空。

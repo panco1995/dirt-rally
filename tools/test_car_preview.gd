@@ -11,7 +11,8 @@ extends SceneTree
 ##   1. 选车页右边确实挂着预览面板
 ##   2. 进页时预览的是当前选中的车
 ##   3. 焦点移到别的车时，预览跟着换
-##   4. 预览里挂的是「只用来显示」的节点（没有物理）
+##   4. 点车 = 选中它（打勾）并切预览，**不翻页**；翻页靠预览下面的「确定」
+##   5. 预览里挂的是「只用来显示」的节点（没有物理）
 ##
 ## 跑法: godot --headless --fixed-fps 60 --path . -s res://tools/test_car_preview.gd
 
@@ -89,7 +90,29 @@ func _run_checks() -> void:
 		return
 	_ok("焦点移到 %s，预览跟着换了" % target_id)
 
-	# 4. 预览里挂的是没有物理的显示节点
+	# 4. 点车 = 选中它（打勾），不翻页
+	var buttons2: Array = _menu._buttons[GameMenu.Page.CAR]
+	var other_idx := -1
+	for i in buttons2.size():
+		if str(GameMenu.CARS[i]["id"]) != _menu._car_id:
+			other_idx = i
+			break
+	if other_idx >= 0:
+		var other_id := str(GameMenu.CARS[other_idx]["id"])
+		(buttons2[other_idx] as Button).pressed.emit()
+		if _menu._car_id != other_id:
+			_fail("点了 %s，但选中的还是 %s" % [other_id, _menu._car_id])
+			return
+		if _menu.current_page() != GameMenu.Page.CAR:
+			_fail("点车就翻页了（应该在 %d 页）" % GameMenu.Page.CAR)
+			return
+		var txt := (buttons2[other_idx] as Button).text
+		if not txt.contains("✓"):
+			_fail("选中的车 %s 后面没有打勾（文字是「%s」）" % [other_id, txt])
+			return
+		_ok("点 %s = 选中它（打勾），不翻页" % other_id)
+
+	# 5. 预览里挂的是没有物理的显示节点
 	var car := preview._car
 	if car == null:
 		_fail("预览里没有车")
