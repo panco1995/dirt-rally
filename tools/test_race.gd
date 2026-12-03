@@ -13,7 +13,7 @@ func _initialize() -> void:
 	race.total_laps = 3
 	race.gate_count = 10
 	var lib := MaterialLib.new(77)
-	car = CarFactory.build_car(lib, Color.RED, "P")
+	car = CarFactory.build_default(lib, "P")
 	root.add_child(car)
 	race.player = car
 	race.racers.append({"node": car, "progress": 0.0})

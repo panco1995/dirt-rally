@@ -61,7 +61,7 @@ func _start_case() -> void:
 	_body.add_child(cs)
 	root.add_child(_body)
 
-	_car = CarFactory.build_car(_lib, Color(0.9, 0.22, 0.10), "T")
+	_car = CarFactory.build_default(_lib, "T")
 	_car.grip = 1.0
 	var idx := _path.sample_count - 8
 	var p := _path.points[idx]

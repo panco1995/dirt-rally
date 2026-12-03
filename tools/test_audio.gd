@@ -68,7 +68,7 @@ func _initialize() -> void:
 	root.add_child(wall)
 
 	var lib := MaterialLib.new(20260901)
-	_car = CarFactory.build_car(lib, Color(0.9, 0.22, 0.10), "A")
+	_car = CarFactory.build_default(lib, "A")
 	_car.place_on_ground(Vector3.ZERO, 0.0, PI)   # 朝 +Z，甩尾段不会撞到后方的墙
 	root.add_child(_car)
 

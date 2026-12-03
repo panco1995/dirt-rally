@@ -76,14 +76,36 @@ func _initialize() -> void:
 	print("  种子        胎底平齐   胎底偏差   悬挂净空   底盘角嵌入   放置偏差   横截面   最高速   判定")
 
 
-## 4 个轮子的悬挂挂点在车身局部坐标下的位置
-func _wheel_locals() -> Array[Vector3]:
-	return [
-		Vector3(-RallyCar.WHEEL_X, RallyCar.WHEEL_ATTACH_Y, RallyCar.FRONT_Z),
-		Vector3(RallyCar.WHEEL_X, RallyCar.WHEEL_ATTACH_Y, RallyCar.FRONT_Z),
-		Vector3(-RallyCar.WHEEL_X, RallyCar.WHEEL_ATTACH_Y, RallyCar.REAR_Z),
-		Vector3(RallyCar.WHEEL_X, RallyCar.WHEEL_ATTACH_Y, RallyCar.REAR_Z),
-	]
+## 4 个轮子的悬挂挂点 + 轮半径（从车上的实际轮子读，不写死常量）
+##
+## 为什么不写死：车模的轮距 / 轮半径每台车都不一样，
+## 拿旧常量去量新车，量出来的「胎底陷入量」全是假的。
+func _wheel_locals() -> Array:
+	var out: Array = []
+	for c in _car.get_children():
+		if c is VehicleWheel3D:
+			var w := c as VehicleWheel3D
+			out.append({"pos": w.position, "radius": w.wheel_radius})
+	return out
+
+
+## 底盘碰撞盒的 4 个底角（局部坐标）。盒体尺寸从车上的 CollisionShape3D 读。
+func _chassis_corners() -> Array:
+	var out: Array = []
+	for c in _car.get_children():
+		if c is CollisionShape3D:
+			var cs := c as CollisionShape3D
+			var box := cs.shape as BoxShape3D
+			if box == null:
+				continue
+			var hx := box.size.x * 0.5
+			var hz := box.size.z * 0.5
+			var y := cs.position.y - box.size.y * 0.5
+			for sx: float in [-hx, hx]:
+				for sz: float in [-hz, hz]:
+					out.append(Vector3(cs.position.x + sx, y, cs.position.z + sz))
+			break
+	return out
 
 
 func _start_case() -> void:
@@ -116,7 +138,7 @@ func _start_case() -> void:
 	if n_bodies != 1:
 		push_error("物理空间里有 %d 个地形体（应为 1）—— 测试结果不可信！" % n_bodies)
 
-	_car = CarFactory.build_car(_lib, Color(0.9, 0.22, 0.10), "T")
+	_car = CarFactory.build_default(_lib, "T")
 	_car.grip = 1.0
 	var idx := _path.sample_count - 8
 	var p := _path.points[idx]
@@ -213,13 +235,14 @@ func _measure_spawn() -> void:
 	_sinks.clear()
 	var susp := 99.0
 	for wl in _wheel_locals():
-		var attach: Vector3 = _spawn_tf * wl
+		var attach: Vector3 = _spawn_tf * wl["pos"]
 		var g := WorldGen.ground_y_ray(space, attach.x, attach.z, skip)
 		if is_nan(g):
 			continue
 		susp = minf(susp, attach.y - g)
 		# 接地点 = 挂点沿车身 up 方向下沉（静长 + 轮半径）
-		var bottom := attach - _spawn_tf.basis.y * (RallyCar.WHEEL_REST + RallyCar.WHEEL_RADIUS)
+		var radius: float = wl["radius"]
+		var bottom: Vector3 = attach - _spawn_tf.basis.y * (RallyCar.WHEEL_REST + radius)
 		_sinks.append(g - bottom.y)
 	_susp_clear = susp
 	if _sinks.size() >= 2:
@@ -232,14 +255,13 @@ func _measure_spawn() -> void:
 			sum += s
 		_skew = hi - lo
 		_dev = sum / float(_sinks.size()) - RallyCar.REST_SAG
-	# 底盘盒 4 个底角（盒体 1.80×0.80×3.90，中心在 y=0.78 → 底面 y=0.38）
-	for sx: float in [-0.90, 0.90]:
-		for sz: float in [-1.95, 1.95]:
-			var c: Vector3 = _spawn_tf * Vector3(sx, 0.38, sz)
-			var g := WorldGen.ground_y_ray(space, c.x, c.z, skip)
-			if is_nan(g):
-				continue
-			_embed = maxf(_embed, g - c.y)
+	# 底盘盒 4 个底角（尺寸从车上的碰撞盒读）
+	for lc in _chassis_corners():
+		var c: Vector3 = _spawn_tf * lc
+		var g := WorldGen.ground_y_ray(space, c.x, c.z, skip)
+		if is_nan(g):
+			continue
+		_embed = maxf(_embed, g - c.y)
 	_measure_place_dev(space, skip)
 
 

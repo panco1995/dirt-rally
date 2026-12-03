@@ -83,7 +83,7 @@ func _start_case() -> void:
 		push_error("物理空间里有 %d 个地形体（应为 1）—— 测试结果不可信！" % n_bodies)
 
 	# 与 main.gd 完全一致的出生点与放置方式
-	_car = CarFactory.build_car(_lib, Color(0.9, 0.22, 0.10), "T")
+	_car = CarFactory.build_default(_lib, "T")
 	_car.grip = 1.0
 	var idx := _path.sample_count - 8
 	var p := _path.points[idx]

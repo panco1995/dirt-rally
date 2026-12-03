@@ -76,7 +76,7 @@ func _start_case() -> void:
 	var tan := _path.tangent_at(idx)
 	var gy := WorldGen.place_height(root.get_world_3d().direct_space_state, _world["heights"], _world["res"], _world["world_size"], p.x, p.z)
 
-	_car = CarFactory.build_car(_lib, Color(0.9, 0.22, 0.10), "T")
+	_car = CarFactory.build_default(_lib, "T")
 	_car.grip = 1.0
 	_car.place_on_ground(Vector3(p.x, 0, p.z), gy, atan2(-tan.x, -tan.z), _path.surface_normal(idx))
 	root.add_child(_car)

@@ -1,0 +1,497 @@
+class_name CarModel
+extends RefCounted
+## 载入 Quaternius 车模 FBX，拆成「车身 + 4 个轮子」，并换算到游戏坐标系。
+##
+## 模型格式（7 台车结构完全一致）：
+##   <Name>                  车身网格，6~8 个 surface（车漆 / 车窗 / 轮胎 / 轮毂 / 大灯 / 尾灯）
+##   <Name>_FrontLeftWheel   前左轮，单个轮子
+##   <Name>_FrontRightWheel  前右轮，单个轮子
+##   <Name>_BackWheels       **两个后轮合在一个网格里**，必须拆开才能单独转 / 单独转向
+##
+## 坐标系换算（模型原生 vs 游戏）：
+##   模型   Z-up、车头朝 +Z、地面在 y≈0
+##   游戏   Y-up、车头朝 -Z、地面在 y=0（车头朝 -Z 是 RallyCar 的约定）
+## FBX 节点自带 -90°X / -180°Y 的旋转，已经把 Z-up 转成 Y-up 了，
+## 所以这里只需要在**根空间**再补一个 180° 的 Y 翻转把车头掰到 -Z。
+##
+## ⚠️ 变换的合成顺序必须是 flip * node_transform，不能写成 node_transform * flip：
+##   后者会把翻转作用在节点的局部空间里，等于多翻一次，车身会整个躺到地底下。
+##
+## 为什么轮心/半径要从几何算而不是从节点变换算：
+##   NormalCar2 的 FrontRightWheel 节点本地位置是错的（跟 BackWheels 一样），
+##   但网格几何本身是对的。信几何不信变换。
+##
+## 拆轮子用「连通块 + 轮子本体」两段式：
+##   轮子网格里轮胎是一个连通块（396 面），轮毂是十几个互不相连的辐条碎片。
+##   所以：先按连通性分块 → 挑出「扁盘状且半径最大」的块当轮子本体
+##   → 其余碎片按 y-z 投影包含关系 + x 距离归给最近的那个轮子。
+##   直接按包围盒相交归并不行：轮毂碎片是零厚度的，正好贴在轮胎外侧面上，
+##   包围盒只共面不重叠，会被漏掉，拆出 40 多个碎片。
+
+## 车头翻转：+Z → -Z（作用在根空间）
+const FLIP := PI
+## 所有车归一后的车长（米）。
+##
+## 为什么按**车长**归一而不是按轴距或轮半径：
+##   整个世界（路肩标柱的位置、轮胎墙、AI 的走线、道具的间距）都是按
+##   原来那台 3.90 m 的方块车调的。车模原生长 4.2~4.7 m，直接放进去的话：
+##     · AI 的走线更飘（实测横向偏移从 3.6 m 涨到 4.4 m）
+##     · 车尾会扫到离中线 4.6 m 的路肩标柱，撞上就急减速，
+##       三台 AI 挤成一团被「前车限速」压到 4~7 m/s 爬行（圈数从 5.5 掉到 3.9）
+##   按车长归一到 3.90 m，尺寸跟旧车一致，上面这些全部回到原来的状态。
+const TARGET_LENGTH := 3.90
+## 缓存：同一份模型只拆一次（拆网格不便宜，主菜单预览 + 4 台车会重复用到）
+static var _cache: Dictionary = {}
+
+
+## 单个轮子的规格
+class WheelSpec:
+	var center: Vector3 = Vector3.ZERO   ## 轮心（游戏坐标，地面 y=0）
+	var radius: float = 0.0               ## 轮胎半径（米）
+	var width: float = 0.0                ## 轮胎宽度（米）
+	var mesh: ArrayMesh = null            ## 已居中的单轮网格（轴向 X，轮心在原点）
+	var front: bool = false               ## 前轮？
+	var left: bool = false                ## 左轮？（车头朝 -Z 时左侧是 -X）
+
+
+var body_mesh: ArrayMesh = null         ## 车身网格（已烘焙到游戏坐标，节点在原点）
+var body_aabb: AABB = AABB()            ## 车身包围盒（游戏坐标）
+var wheels: Array = []                  ## Array[WheelSpec]，4 个
+var source := ""                        ## 来源文件（写进 README 的致谢用）
+
+
+## 取一份车模（带缓存）。path 指向 FBX。
+static func get_model(path: String) -> CarModel:
+	if _cache.has(path):
+		return _cache[path]
+	var m := CarModel.new()
+	m._load(path)
+	_cache[path] = m
+	return m
+
+
+func _load(path: String) -> void:
+	var packed := load(path) as PackedScene
+	if packed == null:
+		push_error("车模载入失败：%s" % path)
+		return
+	var inst := packed.instantiate()
+	source = path
+
+	# 收齐所有网格节点及其相对模型根的变换
+	var bodies: Array = []
+	var wheel_src: Array = []
+	_collect(inst, Transform3D.IDENTITY, bodies, wheel_src)
+	inst.free()
+
+	var flip := Transform3D(Basis(Vector3.UP, FLIP), Vector3.ZERO)
+
+	# 车身：整块烘焙
+	for b in bodies:
+		var xf: Transform3D = flip * b["xform"]
+		var mesh := _bake(b["mesh"], xf)
+		if mesh.get_surface_count() == 0:
+			continue
+		body_mesh = mesh
+		body_aabb = _mesh_aabb(mesh)
+		break
+
+	# 轮子：拆成单个轮子
+	var blobs: Array = []
+	for w in wheel_src:
+		var xf: Transform3D = flip * w["xform"]
+		var baked := _bake(w["mesh"], xf)
+		for blob in _connected_blobs(baked):
+			blobs.append(blob)
+	for wheel in _group_wheels(blobs):
+		var spec := WheelSpec.new()
+		var center: Vector3 = wheel["aabb"].get_center()
+		spec.center = center
+		spec.radius = maxf(wheel["aabb"].size.y, wheel["aabb"].size.z) * 0.5
+		spec.width = wheel["aabb"].size.x
+		# 轮子网格要**以轮心为原点**：后轮那两个轮子的几何在 FBX 里是绕
+		# BackWheels 节点原点摆的（节点在两轮中点），不重新居中的话
+		# 挂到 VehicleWheel3D 上会整体偏出去半个轮距。
+		spec.mesh = _bake(wheel["mesh"], Transform3D(Basis.IDENTITY, -center))
+		spec.front = center.z < 0.0     ## 车头 -Z → 前轮 z 为负
+		spec.left = center.x < 0.0       ## 车头 -Z → 左侧 -X
+		wheels.append(spec)
+
+	# 归一尺寸：把所有车缩放到统一车长（见 TARGET_LENGTH 的说明）
+	if body_aabb.size.z > 0.01:
+		_apply_scale(TARGET_LENGTH / body_aabb.size.z)
+
+	# 归一地面：让最低的轮子接地点落在 y=0（模型自身的地面高度有零几厘米误差）
+	if not wheels.is_empty():
+		var lowest := INF
+		for s in wheels:
+			lowest = minf(lowest, s.center.y - s.radius)
+		var dy := -lowest
+		if absf(dy) > 0.0001:
+			_shift(Vector3(0, dy, 0))
+
+	# 大灯 / 尾灯发光（车模的灯材质只有反照率，没有自发光）
+	if body_mesh != null:
+		_make_lights_glow(body_mesh)
+
+
+## 让大灯 / 尾灯材质带自发光。
+## 车模的灯是普通的不发光表面（Headlights / TailLights / WhiteLights / BlueLights），
+## 复制一份材质开自发光，别直接改导入的资源 —— 那是所有车共用的。
+static func _make_lights_glow(mesh: ArrayMesh) -> void:
+	for s in mesh.get_surface_count():
+		var mat := mesh.surface_get_material(s)
+		if mat == null or not mat is StandardMaterial3D:
+			continue
+		if not mat.resource_name.to_lower().contains("light"):
+			continue
+		var sm := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+		sm.emission_enabled = true
+		sm.emission = sm.albedo_color
+		sm.emission_energy_multiplier = 1.6
+		mesh.surface_set_material(s, sm)
+
+
+## 等比缩放整车（车身网格 + 轮心 + 轮半径）
+func _apply_scale(s: float) -> void:
+	for w in wheels:
+		w.center *= s
+		w.radius *= s
+		w.width *= s
+		w.mesh = _bake(w.mesh, Transform3D(Basis.from_scale(Vector3(s, s, s)), Vector3.ZERO))
+	body_mesh = _bake(body_mesh, Transform3D(Basis.from_scale(Vector3(s, s, s)), Vector3.ZERO))
+	body_aabb = _mesh_aabb(body_mesh)
+
+
+## 整体上移/平移，让轮子接地点贴地
+func _shift(delta: Vector3) -> void:
+	for s in wheels:
+		s.center += delta
+	body_mesh = _bake(body_mesh, Transform3D(Basis.IDENTITY, delta))
+	body_aabb = _mesh_aabb(body_mesh)
+
+
+# ---------------------------------------------------------------- 收集 / 烘焙
+
+static func _collect(node: Node, xform: Transform3D, bodies: Array, wheels: Array) -> void:
+	var world: Transform3D = xform * node.transform
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh == null:
+			return
+		var entry := {"mesh": mi.mesh, "xform": world, "name": str(node.name)}
+		if str(node.name).to_lower().contains("wheel"):
+			wheels.append(entry)
+		else:
+			bodies.append(entry)
+		return
+	for c in node.get_children():
+		_collect(c, world, bodies, wheels)
+
+
+## 把变换烘进网格顶点，输出一个可以直接当静态模型用的 ArrayMesh
+static func _bake(mesh: Mesh, xform: Transform3D) -> ArrayMesh:
+	var out := ArrayMesh.new()
+	if mesh == null:
+		return out
+	var nm := xform.basis.orthonormalized().inverse().transposed()
+	for s in mesh.get_surface_count():
+		var arrays := mesh.surface_get_arrays(s)
+		var verts := _arr3(arrays, Mesh.ARRAY_VERTEX)
+		if verts.is_empty():
+			continue
+		var norms := _arr3(arrays, Mesh.ARRAY_NORMAL)
+		var uvs := _arr2(arrays, Mesh.ARRAY_TEX_UV)
+		var idx := _arri(arrays, Mesh.ARRAY_INDEX)
+		if idx.is_empty():
+			idx = PackedInt32Array()
+			idx.resize(verts.size())
+			for i in verts.size():
+				idx[i] = i
+		var nv := PackedVector3Array()
+		nv.resize(verts.size())
+		for i in verts.size():
+			nv[i] = xform * verts[i]
+		var nn := PackedVector3Array()
+		if not norms.is_empty():
+			nn.resize(norms.size())
+			for i in norms.size():
+				nn[i] = (nm * norms[i]).normalized()
+		var arr := []
+		arr.resize(Mesh.ARRAY_MAX)
+		arr[Mesh.ARRAY_VERTEX] = nv
+		if not nn.is_empty():
+			arr[Mesh.ARRAY_NORMAL] = nn
+		if not uvs.is_empty():
+			arr[Mesh.ARRAY_TEX_UV] = uvs
+		arr[Mesh.ARRAY_INDEX] = idx
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		out.surface_set_material(out.get_surface_count() - 1, mesh.surface_get_material(s))
+	return out
+
+
+# ---------------------------------------------------------------- 拆轮子
+
+## 按三角形连通性把一个 mesh 拆成碎片（跨 surface 不合并）。
+## 返回 [{surface: int, arrays: Array, aabb: AABB, material: Material}]
+static func _connected_blobs(mesh: Mesh) -> Array:
+	var blobs: Array = []
+	for s in mesh.get_surface_count():
+		var arrays := mesh.surface_get_arrays(s)
+		var verts := _arr3(arrays, Mesh.ARRAY_VERTEX)
+		if verts.is_empty():
+			continue
+		var norms := _arr3(arrays, Mesh.ARRAY_NORMAL)
+		var uvs := _arr2(arrays, Mesh.ARRAY_TEX_UV)
+		var idx := _arri(arrays, Mesh.ARRAY_INDEX)
+		if idx.is_empty():
+			idx = PackedInt32Array()
+			idx.resize(verts.size())
+			for i in verts.size():
+				idx[i] = i
+		var parent := PackedInt32Array()
+		parent.resize(verts.size())
+		for i in verts.size():
+			parent[i] = i
+		for t in range(0, idx.size(), 3):
+			_union(parent, idx[t], idx[t + 1])
+			_union(parent, idx[t], idx[t + 2])
+		# 按根分桶
+		var groups := {}
+		for t in range(0, idx.size(), 3):
+			var r := _find(parent, idx[t])
+			if not groups.has(r):
+				groups[r] = []
+			groups[r].append_array([idx[t], idx[t + 1], idx[t + 2]])
+		for r: int in groups:
+			var tris: PackedInt32Array = PackedInt32Array(groups[r])
+			var used := {}
+			for v in tris:
+				used[v] = true
+			var vlist: Array = used.keys()
+			vlist.sort()
+			var remap := {}
+			var nv := PackedVector3Array()
+			var nn := PackedVector3Array()
+			var nuv := PackedVector2Array()
+			for v: int in vlist:
+				remap[v] = nv.size()
+				nv.append(verts[v])
+				if not norms.is_empty():
+					nn.append(norms[v])
+				if not uvs.is_empty():
+					nuv.append(uvs[v])
+			var ni := PackedInt32Array()
+			ni.resize(tris.size())
+			for i in tris.size():
+				ni[i] = remap[tris[i]]
+			var arr := []
+			arr.resize(Mesh.ARRAY_MAX)
+			arr[Mesh.ARRAY_VERTEX] = nv
+			if not nn.is_empty():
+				arr[Mesh.ARRAY_NORMAL] = nn
+			if not nuv.is_empty():
+				arr[Mesh.ARRAY_TEX_UV] = nuv
+			arr[Mesh.ARRAY_INDEX] = ni
+			blobs.append({
+				"surface": s, "arrays": arr,
+				"aabb": _arrays_aabb(arr),
+				"material": mesh.surface_get_material(s),
+			})
+	return blobs
+
+
+## 把碎片归成「轮子」。
+##
+## 第一步：挑轮子本体 —— 扁盘状（x 方向薄、y-z 近似圆）且半径最大。
+## 第二步：其余碎片（轮毂辐条等）按 y-z 投影落在某个本体的圆盘内、且 x 距离很近来归属。
+## 返回 [{mesh: ArrayMesh, aabb: AABB}]
+static func _group_wheels(blobs: Array) -> Array:
+	if blobs.is_empty():
+		return []
+	# --- 第一步：轮子本体 ---
+	var max_r := 0.0
+	for b in blobs:
+		var a: AABB = b["aabb"]
+		if _is_disc(a):
+			max_r = maxf(max_r, maxf(a.size.y, a.size.z) * 0.5)
+	var hubs: Array = []
+	for b in blobs:
+		var a: AABB = b["aabb"]
+		if _is_disc(a) and maxf(a.size.y, a.size.z) * 0.5 >= max_r * 0.9:
+			hubs.append(b)
+	if hubs.is_empty():
+		# 没有明显的盘（比如网格被压成了别的形状）：整块当一个轮子，别瞎拆
+		hubs = [blobs[0]]
+
+	# --- 第二步：碎片归属 ---
+	var members: Array = []
+	for h in hubs:
+		members.append([h])
+	for b in blobs:
+		if hubs.has(b):
+			continue
+		var best := -1
+		var best_d := INF
+		for i in hubs.size():
+			var ha: AABB = hubs[i]["aabb"]
+			var ba: AABB = b["aabb"]
+			if _overlap_yz(ha, ba) and _x_within(ba, ha, 0.04):
+				best = i
+				break
+			var d := ha.get_center().distance_squared_to(ba.get_center())
+			if d < best_d:
+				best_d = d
+				best = i
+		if best >= 0:
+			members[best].append(b)
+
+	# --- 拼装 ---
+	var out: Array = []
+	for m in members:
+		out.append(_build_mesh(m))
+	return out
+
+
+## 把一组碎片拼成一个 ArrayMesh（保留各自的 surface 与材质）
+static func _build_mesh(members: Array) -> Dictionary:
+	var by_surface := {}
+	for b in members:
+		var s: int = b["surface"]
+		if not by_surface.has(s):
+			by_surface[s] = []
+		by_surface[s].append(b)
+	var mesh := ArrayMesh.new()
+	# 注意：不能用空 AABB() 起头做 merge —— 空 AABB 的原点在 (0,0,0)，
+	# merge 会把原点也并进去，包围盒凭空长出一截（轮子半径会算成 0.8 而不是 0.33）。
+	var aabb := AABB()
+	var started := false
+	for s: int in by_surface:
+		var first: Dictionary = by_surface[s][0]
+		var arr := _merge_arrays(by_surface[s])
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		mesh.surface_set_material(mesh.get_surface_count() - 1, first["material"])
+		var sa := _arrays_aabb(arr)
+		if not started:
+			aabb = sa
+			started = true
+		else:
+			aabb = aabb.merge(sa)
+	return {"mesh": mesh, "aabb": aabb}
+
+
+## 合并同 surface 的多份 arrays（顶点接在后面，索引要偏移）
+static func _merge_arrays(list: Array) -> Array:
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var idx := PackedInt32Array()
+	var has_n := false
+	var has_uv := false
+	for e in list:
+		var a: Array = e["arrays"]
+		var off := verts.size()
+		verts.append_array(_arr3(a, Mesh.ARRAY_VERTEX))
+		var ns := _arr3(a, Mesh.ARRAY_NORMAL)
+		if not ns.is_empty():
+			has_n = true
+			norms.append_array(ns)
+		var us := _arr2(a, Mesh.ARRAY_TEX_UV)
+		if not us.is_empty():
+			has_uv = true
+			uvs.append_array(us)
+		for v in _arri(a, Mesh.ARRAY_INDEX):
+			idx.append(v + off)
+	var out := []
+	out.resize(Mesh.ARRAY_MAX)
+	out[Mesh.ARRAY_VERTEX] = verts
+	if has_n:
+		out[Mesh.ARRAY_NORMAL] = norms
+	if has_uv:
+		out[Mesh.ARRAY_TEX_UV] = uvs
+	out[Mesh.ARRAY_INDEX] = idx
+	return out
+
+
+## 扁盘状：x 方向薄、y-z 近似圆（轮子 / 轮胎）
+static func _is_disc(a: AABB) -> bool:
+	var r := maxf(a.size.y, a.size.z)
+	if r <= 0.0:
+		return false
+	if a.size.x > r * 0.6:
+		return false
+	return absf(a.size.y - a.size.z) <= r * 0.2
+
+
+## y-z 投影是否相交（忽略 x）
+static func _overlap_yz(a: AABB, b: AABB) -> bool:
+	return a.position.y < b.position.y + b.size.y and b.position.y < a.position.y + a.size.y \
+			and a.position.z < b.position.z + b.size.z and b.position.z < a.position.z + a.size.z
+
+
+## a 的 x 范围是否落在 b 的 x 范围附近
+static func _x_within(a: AABB, b: AABB, eps: float) -> bool:
+	return a.position.x >= b.position.x - eps \
+			and a.position.x + a.size.x <= b.position.x + b.size.x + eps
+
+
+# ---------------------------------------------------------------- 基础工具
+
+static func _union(parent: PackedInt32Array, a: int, b: int) -> void:
+	var ra := _find(parent, a)
+	var rb := _find(parent, b)
+	if ra != rb:
+		parent[rb] = ra
+
+
+static func _find(parent: PackedInt32Array, i: int) -> int:
+	var r := i
+	while parent[r] != r:
+		r = parent[r]
+	var c := i
+	while parent[c] != c:
+		var nxt := parent[c]
+		parent[c] = r
+		c = nxt
+	return r
+
+
+static func _mesh_aabb(mesh: Mesh) -> AABB:
+	var mn := Vector3(INF, INF, INF)
+	var mx := Vector3(-INF, -INF, -INF)
+	for s in mesh.get_surface_count():
+		var arrays := mesh.surface_get_arrays(s)
+		for v in _arr3(arrays, Mesh.ARRAY_VERTEX):
+			mn = mn.min(v)
+			mx = mx.max(v)
+	if mn.x == INF:
+		return AABB()
+	return AABB(mn, mx - mn)
+
+
+static func _arrays_aabb(arr: Array) -> AABB:
+	var mn := Vector3(INF, INF, INF)
+	var mx := Vector3(-INF, -INF, -INF)
+	for v in _arr3(arr, Mesh.ARRAY_VERTEX):
+		mn = mn.min(v)
+		mx = mx.max(v)
+	if mn.x == INF:
+		return AABB()
+	return AABB(mn, mx - mn)
+
+
+# surface_get_arrays 里没 UV / 法线时对应槽位是 null，直接 as 转换会报
+# "Invalid cast"，所以统一走这三个包装。
+static func _arr3(arrays: Array, idx: int) -> PackedVector3Array:
+	var v = arrays[idx]
+	return v if v != null else PackedVector3Array()
+
+
+static func _arr2(arrays: Array, idx: int) -> PackedVector2Array:
+	var v = arrays[idx]
+	return v if v != null else PackedVector2Array()
+
+
+static func _arri(arrays: Array, idx: int) -> PackedInt32Array:
+	var v = arrays[idx]
+	return v if v != null else PackedInt32Array()

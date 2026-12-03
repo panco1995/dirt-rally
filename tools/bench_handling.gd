@@ -65,7 +65,17 @@ func _initialize() -> void:
 	ground.add_child(cs)
 	root.add_child(ground)
 
-	_car = CarFactory.build_car(lib, Color(0.9, 0.22, 0.10), "H")
+	# BENCH_CAR 环境变量可以指定要测哪台车（车模 FBX 路径）。
+	# 不设就用默认车型。七台车的轮距 / 轮半径不一样，抓地力也会不一样，
+	# AI 的限速常数得按最差的那台来。
+	var car_path := OS.get_environment("BENCH_CAR")
+	var car_model: CarModel = null
+	if not car_path.is_empty():
+		car_model = CarModel.get_model(car_path)
+	if car_model == null:
+		_car = CarFactory.build_default(lib, "H")
+	else:
+		_car = CarFactory.build_car(lib, car_model, "H")
 	_car.place_on_ground(Vector3.ZERO, 0.0, 0.0)
 	root.add_child(_car)
 

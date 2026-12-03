@@ -29,10 +29,9 @@ const TIMEOUT_FRAMES := 600   ## 60 fps 下 10 秒还没跑完就判超时
 const EXPECT_BUTTONS := {
 	GameMenu.Page.MAIN: 3,        ## Start / Settings / Quit
 	GameMenu.Page.MODE: 3,        ## Race / Time Trial / Back
-	GameMenu.Page.CAR: 1,         ## Rally Car
-	# MAP 页的按钮数 = 地图数（选地图页没有「返回」，它是主菜单的一级页面）。
-	# 不写成常量：每加一张地图都得回来改这里的数字，改漏了就是假红。
-	# 真正的期望值是 GameMenu.MAPS 的长度，见 _check_button_counts()。
+	# CAR / MAP 页的按钮数 = 各自的条目数（这两个页没有「返回」，是一级页面）。
+	# 不写成常量：每加一辆车 / 一张地图都得回来改这里的数字，改漏了就是假红。
+	# 真正的期望值来自 GameMenu.CARS / GameMenu.MAPS，见 _check_button_counts()。
 	GameMenu.Page.SETTINGS: 5,    ## Controls / Difficulty / Language / Graphics / Back
 	GameMenu.Page.CONTROLS: 16,   ## 7 个动作 x 2 个绑定格子 + 恢复默认按键 + 返回
 	GameMenu.Page.DIFFICULTY: 4,  ## Easy / Normal / Hard / Back
@@ -211,7 +210,8 @@ func _run_checks() -> void:
 func _check_option_labels() -> void:
 	var names := {
 		GameMenu.Page.MODE: ["Race", "Time Trial"],
-		GameMenu.Page.CAR: ["Rally Car"],
+		GameMenu.Page.CAR: ["SUV", "Sports Car", "Sports Coupe", "Family Sedan",
+			"Compact Hatch", "Taxi", "Police Cruiser"],
 		GameMenu.Page.MAP: ["Desert Loop"],
 		GameMenu.Page.DIFFICULTY: ["Easy", "Normal", "Hard"],
 	}
@@ -257,13 +257,19 @@ func _check_button_counts() -> void:
 			_fail("页面 %d 应有 %d 个按钮，实际 %d" % [page, want, got])
 			return
 
+	# 选车页单独比：期望值直接来自 CARS 表，加一辆车不用改门禁
+	var car_want := GameMenu.CARS.size()
+	var car_got := _btns(GameMenu.Page.CAR).size()
+	if car_got != car_want:
+		_fail("选车页应有 %d 个按钮（= CARS 的条目数），实际 %d" % [car_want, car_got])
+		return
 	# 地图页单独比：期望值直接来自 MAPS 表，加一张图不用改门禁
 	var map_want := GameMenu.MAPS.size()
 	var map_got := _btns(GameMenu.Page.MAP).size()
 	if map_got != map_want:
 		_fail("地图页应有 %d 个按钮（= MAPS 的条目数），实际 %d" % [map_want, map_got])
 		return
-	_ok("八个页面的按钮数量都对（地图页 = MAPS 的 %d 项，子页末尾各带一个「返回」）" % map_want)
+	_ok("八个页面的按钮数量都对（选车页 = CARS 的 %d 项，地图页 = MAPS 的 %d 项，子页末尾各带一个「返回」）" % [car_want, map_want])
 
 
 func _check_main_items() -> void:
@@ -372,7 +378,7 @@ func _check_navigation() -> void:
 	if _start_config.is_empty():
 		_fail("选完地图应该发出 start_game 信号")
 		return
-	if _start_config.get("mode") != "race" or _start_config.get("car") != "rally" \
+	if _start_config.get("mode") != "race" or _start_config.get("car") != "suv" \
 			or _start_config.get("map") != "desert":
 		_fail("start_game 的 config 不对: %s" % str(_start_config))
 		return

@@ -58,6 +58,7 @@ GATES_FULL := \
 # 诊断脚本：只出数据不判红，用来调参 / 定位问题。
 DIAGS := \
 	bench_handling \
+	diag_cars \
 	diag_terrain_fit \
 	diag_track_bands \
 	diag_track_profile \
@@ -250,6 +251,9 @@ diag:
 
 diag-list:
 	@for t in $(DIAGS); do echo "  $$t"; done
+
+diag_cars:
+	@$(GODOT) --headless --path . -s res://tools/diag_cars.gd 2>&1 | tee $(LOG_DIR)/diag_cars.log
 
 diag_terrain_fit:
 	@mkdir -p $(LOG_DIR)

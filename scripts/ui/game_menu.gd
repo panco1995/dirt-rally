@@ -73,9 +73,26 @@ const MODES := [
 	{"id": "time", "name": "mode.time", "desc": "mode.time.desc", "enabled": false},
 ]
 
-## 可选车辆。目前只有一辆。
+## 可选车辆。
+##
+## model 指向 assets/cars/ 下的 FBX 车模（Quaternius 低模车包，CC0）。
+## 车模的轮子位置、轮半径、车身尺寸由 CarModel 从几何里算出来，
+## 所以这里只需要给 id 和显示名，不用手写任何物理参数。
 const CARS := [
-	{"id": "rally", "name": "car.rally", "desc": "car.rally.desc", "enabled": true},
+	{"id": "suv", "name": "car.suv", "desc": "car.suv.desc", "enabled": true,
+		"model": "res://assets/cars/SUV.fbx"},
+	{"id": "sports", "name": "car.sports", "desc": "car.sports.desc", "enabled": true,
+		"model": "res://assets/cars/SportsCar.fbx"},
+	{"id": "sports2", "name": "car.sports2", "desc": "car.sports2.desc", "enabled": true,
+		"model": "res://assets/cars/SportsCar2.fbx"},
+	{"id": "sedan", "name": "car.sedan", "desc": "car.sedan.desc", "enabled": true,
+		"model": "res://assets/cars/NormalCar1.fbx"},
+	{"id": "compact", "name": "car.compact", "desc": "car.compact.desc", "enabled": true,
+		"model": "res://assets/cars/NormalCar2.fbx"},
+	{"id": "taxi", "name": "car.taxi", "desc": "car.taxi.desc", "enabled": true,
+		"model": "res://assets/cars/Taxi.fbx"},
+	{"id": "cop", "name": "car.cop", "desc": "car.cop.desc", "enabled": true,
+		"model": "res://assets/cars/Cop.fbx"},
 ]
 
 ## 可选地图。
@@ -135,7 +152,7 @@ var _control_buttons: Dictionary = {}
 
 ## 当前选择结果
 var _mode_id := "race"
-var _car_id := "rally"
+var _car_id := "suv"
 var _map_id := "desert"
 
 
@@ -239,10 +256,7 @@ func _build_ui() -> void:
 		{"key": MODES[1]["name"], "enabled": MODES[1]["enabled"],
 			"cb": func(): _select_mode(MODES[1]["id"])},
 	])
-	_build_page(Page.CAR, "menu.car", [
-		{"key": CARS[0]["name"], "enabled": CARS[0]["enabled"],
-			"cb": func(): _select_car(CARS[0]["id"])},
-	])
+	_build_page(Page.CAR, "menu.car", _car_items())
 	_build_page(Page.MAP, "menu.map", _map_items())
 	_build_page(Page.SETTINGS, "menu.settings", [
 		{"key": "menu.controls", "enabled": true, "cb": func(): _push(Page.CONTROLS)},
@@ -679,6 +693,19 @@ func _map_items() -> Array:
 			"key": m["name"],
 			"enabled": m["enabled"],
 			"cb": func(): _select_map(str(m["id"])),
+		})
+	return out
+
+
+## 车辆页的条目：遍历 CARS 表，跟地图页一个套路。
+## 加一辆车 = 在 CARS 里加一行，不用改建页面的代码。
+func _car_items() -> Array:
+	var out: Array = []
+	for c: Dictionary in CARS:
+		out.append({
+			"key": c["name"],
+			"enabled": c["enabled"],
+			"cb": func(): _select_car(str(c["id"])),
 		})
 	return out
 

@@ -29,7 +29,7 @@ func _initialize() -> void:
 	body.add_child(cs)
 	root.add_child(body)
 
-	car = CarFactory.build_car(lib, Color(0.9, 0.2, 0.1), "T")
+	car = CarFactory.build_default(lib, "T")
 	var idx := path.sample_count - 8
 	var p := path.points[idx]
 	var tan := path.tangent_at(idx)
@@ -65,7 +65,8 @@ func _process(delta: float) -> bool:
 		for w in car.get_children():
 			if w is VehicleWheel3D:
 				var mi := w.get_child(0) as MeshInstance3D
-				var tire_bottom := mi.global_position.y - RallyCar.WHEEL_RADIUS
+				# 用轮子自己的半径：车模每台车的轮子大小不一样
+				var tire_bottom := mi.global_position.y - (w as VehicleWheel3D).wheel_radius
 				var ground := WorldGen.sample_height(heights, res, ws, mi.global_position.x, mi.global_position.z)
 				var sink := ground - tire_bottom
 				if sink > _worst_tire:

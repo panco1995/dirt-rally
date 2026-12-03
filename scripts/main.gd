@@ -73,6 +73,9 @@ var _menu_capture := ""       ## --menucapture <动作>：进控制页并直接�
 var _menu_capture_slot := 0   ## --menucapture 的槽位（0 = 绑定1，1 = 绑定2）
 var _open_pause := false      ## --pause：世界建好就把暂停菜单弹出来（调试 / 截图用）
 var _selection: Dictionary = {} ## 菜单里选好的模式 / 车 / 地图 / 难度
+var car_id := "suv"         ## 玩家开的车（GameMenu.CARS 的 id）
+var _car_model: CarModel = null  ## 玩家车模（AI 的车模在 _build_cars 里现取）
+var _car_path := ""              ## 玩家车模的 FBX 路径（_apply_car 填）
 
 
 func _ready() -> void:
@@ -152,6 +155,32 @@ func _apply_map(id: String) -> void:
 			map_id, _rim_start, _rim_width, _world_size * 0.5])
 
 
+## 选定玩家开哪台车。
+##
+## 这里只记 id 和车模路径，**不载入车模** —— 拆网格要几百毫秒，
+## 放在加载阶段里做，玩家看到的是进度条而不是卡顿。
+## 未知 id 回落到第一台（跟 _apply_map 一样）。
+func _apply_car(id: String) -> void:
+	var chosen: Dictionary = GameMenu.CARS[0]
+	for c: Dictionary in GameMenu.CARS:
+		if str(c["id"]) == id:
+			chosen = c
+			break
+	car_id = str(chosen["id"])
+	_car_path = str(chosen["model"])
+
+
+## AI 拿第几台车（避开玩家那台，从下一台开始轮着取）
+func _ai_car_spec(i: int) -> Dictionary:
+	var n := GameMenu.CARS.size()
+	var start := 0
+	for j in n:
+		if str(GameMenu.CARS[j]["id"]) == car_id:
+			start = j + 1
+			break
+	return GameMenu.CARS[(start + i) % n]
+
+
 ## 构建世界并开赛（菜单路径与测试直连共用）
 func _build_world() -> void:
 	# 从主菜单再开一局时，上一局的世界已经被拆掉了，但几个数组里可能还留着
@@ -162,6 +191,7 @@ func _build_world() -> void:
 	prop_spots.clear()
 	prop_types_seen.clear()
 	_apply_map(_selection.get("map", "") as String)
+	_apply_car(_selection.get("car", "") as String)
 	# 加载页两种路径都要有：从主菜单进来时它盖在主菜单上面，
 	# 直接起（--nomenu）时它就是唯一的界面。
 	_setup_loading()
@@ -406,6 +436,11 @@ func _parse_cmdline() -> void:
 			# 也方便 CI 逐张跑。未知 id 会在 _apply_map 里回落到第一张图。
 			_selection["map"] = args[i + 1]
 			i += 1
+		elif args[i] == "--car" and i + 1 < args.size():
+			# 直接指定车型 id（跳过菜单）。配合 --nomenu 用来单独验证某台车。
+			# 未知 id 会在 _apply_car 里回落到第一台。
+			_selection["car"] = args[i + 1]
+			i += 1
 		elif args[i] == "--menupage" and i + 1 < args.size():
 			_menu_page = args[i + 1]
 			i += 1
@@ -552,14 +587,12 @@ func _build_gate_mesh() -> ArrayMesh:
 
 
 func _build_cars() -> void:
-	var colors := [
-		Color(0.90, 0.22, 0.10),
-		Color(0.15, 0.45, 0.90),
-		Color(0.95, 0.75, 0.10),
-		Color(0.35, 0.75, 0.35),
-	]
+	_car_model = CarModel.get_model(_car_path)
+	if _car_model == null:
+		push_error("车模载入失败：%s" % _car_path)
+		return
 
-	player = CarFactory.build_car(lib, colors[0], "PlayerCar") as RallyCar
+	player = CarFactory.build_car(lib, _car_model, "PlayerCar") as RallyCar
 	player.is_player = true
 	player.grip = 1.0
 	var start_idx := path.sample_count - 8
@@ -584,7 +617,10 @@ func _build_cars() -> void:
 		var idx := (start_idx + 4 + i * 5) % path.sample_count
 		var ap := path.points[idx]
 		var atan := path.tangent_at(idx)
-		var car := CarFactory.build_car(lib, colors[1 + i], "AICar%d" % i) as RallyCar
+		# AI 开玩家没选的那几台车，一台一个车型，场上好认
+		var spec := _ai_car_spec(i)
+		var model := CarModel.get_model(str(spec["model"]))
+		var car := CarFactory.build_car(lib, model, "AICar%d" % i) as RallyCar
 		car.is_player = false
 		car.grip = 1.0
 		car.place_on_ground(Vector3(ap.x, 0, ap.z), _place_y(ap.x, ap.z), atan2(-atan.x, -atan.z),

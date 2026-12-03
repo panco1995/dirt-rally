@@ -7,13 +7,7 @@ signal speed_changed(speed: float)
 signal impact(strength: float)   ## 碰撞强度 0~1（撞障碍物 / 硬着陆），用于音效与镜头震动
 
 const DUST_SPEED_THRESHOLD := 5.0
-const WHEEL_RADIUS := 0.42
-const WHEEL_WIDTH := 0.34
-const WHEEL_REST := 0.20
-const WHEEL_X := 0.92
-const FRONT_Z := -1.35
-const REAR_Z := 1.35
-const WHEEL_ATTACH_Y := WHEEL_RADIUS + WHEEL_REST
+const WHEEL_REST := 0.20     ## 悬挂静长：轮心比悬挂挂点低多少
 const REST_SAG := 0.09        ## 静态悬架下沉量：车身原点比轮胎接地点低多少
 const STEER_REF_SPEED := 8.0  ## 低于此速度不衰减转向角（低速大角度便于越野掉头）
 const IMPACT_COOLDOWN := 0.22  ## 两次撞击音效的最小间隔（秒）
@@ -246,7 +240,9 @@ func _update_wheel_visuals() -> void:
 			var n := w.get_contact_normal()
 			if n.length_squared() < 0.0001:
 				n = Vector3.UP
-			mi.global_position = w.get_contact_point() + n * WHEEL_RADIUS
+			# 用轮子自己的半径，不是常量：车模的轮子大小不一样（0.29~0.34 m），
+			# 用错半径轮胎就会陷进地面或者悬空。
+			mi.global_position = w.get_contact_point() + n * w.wheel_radius
 		else:
 			var attach := global_transform * _wheel_attach[i]
 			mi.global_position = attach - up * WHEEL_REST

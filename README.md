@@ -1,7 +1,8 @@
 # 越野狂飙 Dirt Rally
 
 一款 **3D 越野竞速游戏**，用 Godot 4.7.2 + Jolt Physics 开发。
-**全部美术资源由代码程序化生成**——没有任何外部图片 / 模型 / 音频文件，地形、赛道、贴图、车辆、道具、天空、音效全部在运行时算出来。
+**除车模外，所有美术资源都由代码程序化生成**——地形、赛道、贴图、道具、天空、音效全部在运行时算出来，没有外部图片 / 音频文件。
+车辆用的是 **Quaternius 低模车包（CC0 1.0）**的 7 台车（assets/cars/），运行时从 FBX 里拆出车身和四个轮子，详见「车模管线」。
 
 ---
 
@@ -371,7 +372,9 @@ MeshBuilder     盒体 / 圆柱 / 形变球体 → 多材质 ArrayMesh
 PropFactory     道具类型表 → 岩石 / 巨石 / 仙人掌 / 枯木 / 灌木 / 油桶 / 废车壳
                   木栅栏 / 弯道提示牌 / 路肩标柱 / 旗阵 / 轮胎墙（MultiMesh 批量）
      ↓
-CarFactory      越野卡车网格 + VehicleWheel3D 物理 + 扬尘粒子
+CarModel        FBX → 车身网格 + 4 个轮子（位置 / 半径从几何算，统一缩放到 3.90 m 车长）
+     ↓
+CarFactory      按车模几何装车：碰撞盒 + VehicleWheel3D 物理 + 扬尘粒子
      ↓
 EngineAudio     合成 PCM 循环 + pitch_scale 变调
 ```
@@ -385,8 +388,69 @@ EngineAudio     合成 PCM 循环 + pitch_scale 变调
 - **贴图必须自带 mipmap 链、而且必须严格无缝**：路面泥土沿赛道每 8.3 m 就重复一次，贴图不无缝就是一圈等距硬接缝；没有 mipmap 链时远处线性过滤退化成单像素采样，高频噪点乱闪，看着就像「材质在跳」。所以噪声不是 FastNoiseLite（它不周期），而是自写的**周期性 Perlin**（格点索引按周期取模，`f(x)=f(x+1)` 数学上保证无缝），多倍频再按 `sqrt(倍频数)` 补回增益，让颗粒强度和 FastNoiseLite 版本对齐（实测标准差 0.35 vs 0.35）。
 - **贴图生成按行区间多线程**：噪声是纯 GDScript 算的，8 张贴图串行要 520 ms。像素之间没有任何依赖（每个像素只用自己的坐标查噪声），所以按行区间切给多个线程，降到 147 ms，且与串行**逐像素完全一致**（`tools/test_road_uv.gd` 里守着这条：并行 vs 串行 0 像素差异）。
 - **地形碰撞用 `HeightMapShape3D`**（1 m 格）：Jolt 对高度场的查询远快于三角网格；可视网格与碰撞共用同一份高度数组。
-- **轮胎外观跟随引擎真实接触点**：每物理帧按 `get_contact_point() + get_contact_normal() * WHEEL_RADIUS` 摆放，不用固定偏移（固定偏移会导致轮胎陷入地面）。
+- **轮胎外观跟随引擎真实接触点**：每物理帧按 `get_contact_point() + get_contact_normal() * w.wheel_radius` 摆放，不用固定偏移（固定偏移会导致轮胎陷入地面）。用轮子自己的半径而不是常量——七台车的轮子大小不一样（0.24~0.30 m）。
 - **岩石形变用连续位移场**，不是逐顶点随机半径——后者会把相邻三角形撕开成 33:1 的细长尖刺。
+
+### 车模管线
+
+车模来自 **Quaternius 低模车包**（CC0 1.0，公版，不需要署名），7 台车放在 `assets/cars/`。
+运行时由 `scripts/gen/car_model.gd` 从 FBX 里拆出「车身 + 4 个轮子」，再由 `CarFactory` 装成车。
+
+**FBX 的原始结构**（七台车完全一致）
+
+```
+<Name>                  车身网格，6~8 个 surface（车漆 / 车窗 / 轮胎 / 轮毂 / 大灯 / 尾灯）
+<Name>_FrontLeftWheel   前左轮，单个轮子
+<Name>_FrontRightWheel  前右轮，单个轮子
+<Name>_BackWheels       两个后轮合在一个网格里
+```
+
+**四个坑**
+
+- **坐标系要翻两次**：模型原生 Z-up、车头朝 +Z，游戏约定 Y-up、车头朝 -Z。
+  FBX 节点自带 -90°X / -180°Y 的旋转（已经把 Z-up 转成 Y-up 了），所以只需要在**根空间**
+  再补一个 180° 的 Y 翻转。变换必须写成 `flip * node_transform` ——
+  写成 `node_transform * flip` 等于把翻转作用在节点的局部空间里，车身会整个躺到地底下。
+- **轮心要从几何算，不能信节点变换**：`NormalCar2` 的 `FrontRightWheel` 节点本地位置是错的
+  （跟 `BackWheels` 一样），但网格几何本身是对的。所以轮心 / 半径一律从网格包围盒算。
+- **后轮必须拆**：`<Name>_BackWheels` 一个网格里塞了两个轮子，不拆就没法单独转 / 单独转向。
+  拆法是「连通块 → 挑轮子本体 → 碎片归位」三步：
+  先按三角形连通性分块（轮胎是几十块碎片拼的，轮毂是十几个互不相连的辐条），
+  挑出「扁盘状且半径最大」的当轮子本体，其余碎片按 y-z 投影包含关系 + x 距离归给最近的那个。
+  **不能按包围盒相交归并**：轮毂碎片是零厚度的，正好贴在轮胎外侧面上，
+  包围盒只共面不重叠，会被漏掉，拆出 40 多个碎片。
+  合并包围盒时也**不能用空 `AABB()` 起头** —— 空 AABB 的原点在 (0,0,0)，
+  merge 会把原点并进去，轮子半径会算成 0.8 而不是 0.33。
+- **车长必须归一**：车模原生 4.2~4.7 m，而整个世界（路肩标柱离中线 4.6 m、轮胎墙 9.8 m、
+  AI 的走线）都是按原来那台 3.90 m 的方块车调的。直接放进去的后果实测过：
+  AI 的横向偏移从 3.6 m 涨到 4.4 m → 车尾扫到路肩标柱 → 急减速 →
+  三台 AI 挤成一团被「前车限速」压到 4~7 m/s 爬行 → 200 秒只跑 3.9 圈（原来 5.5 圈）。
+  统一缩放到 3.90 m 车长之后，AI 跑 7 / 5 / 6 圈，最长停滞从 19.5 s 降到 5.5 s。
+
+**底盘碰撞盒不跟车模的车底走**
+
+车模的裙边压得很低（车底离地只有 0.11~0.24 m），而赛道是搓板路，
+底盘一刮地就推不动，AI 会卡在原地（实测有一台停了 56 s）。
+所以碰撞盒的底面固定抬到 **0.38 m**（跟旧车一致），高度按车身高取 55%。
+
+**手感没有因为换车模而变**
+
+`tools/bench_handling.gd` 实测七台车：极速都是 33.2 m/s（120 km/h），
+最大横向加速度 1.02~1.21 g，刹车减速度 11.7~11.9 m/s²。
+极速和刹车由空气阻力 / 刹车力决定，跟车模无关；横向加速度略高于旧车，
+是因为归一后轴距从 2.70 m 缩到 2.25~2.49 m，车更灵活了。
+AI 用的 `max_lateral_accel := 10.0` 比实测值保守，所以 AI 反而开得更稳。
+
+**换车流程**：主菜单「选择车辆」页列出七台车 → `GameMenu.CARS` 表 → `start_game` 信号 →
+`MainGame._apply_car()` → `CarModel.get_model()` → `CarFactory.build_car()`。
+命令行 `--car <id>` 可以跳过菜单直接指定（配合 `--nomenu` 单独验证某台车）。
+AI 拿玩家没选的那几台车，一台一个车型，场上好认。
+
+**第三方资源**
+
+| 资源 | 来源 | 许可 |
+|---|---|---|
+| 车辆模型（7 台） | Quaternius Low Poly Cars（`assets/cars/`） | CC0 1.0（公版，无需署名） |
 
 ### 目录结构
 
@@ -415,9 +479,11 @@ scripts/
     texture_gen.gd    全部程序化贴图
     material_lib.gd   材质集中管理
     mesh_builder.gd   网格拼装器
+    car_model.gd      车模加载：FBX → 车身 + 4 个轮子，坐标换算 + 统一缩放
     car_factory.gd    车辆组装
     prop_factory.gd   道具与路侧设施
     terrain.gdshader  地形分色 shader
+assets/cars/           车模（Quaternius 低模车包，CC0 1.0）：*.fbx + obj/ + blend/ 原始文件
 locales/               翻译表：en.json / zh_CN.json / ja.json
 tools/                 回归门禁（test_*.gd）与诊断脚本（bench_*.gd / diag_*.gd）
 export_presets.cfg     导出预设（Windows / macOS / Linux），CI 打包靠它
@@ -1492,8 +1558,9 @@ PROFILE_SMOOTH   := 5     # 半径剖面平滑窗口半径（采样点）
 # flat_height()：路面高度用折线精确投影 + 沿线插值（不是最近采样点的离散高度）
 
 # scripts/car.gd
-WHEEL_RADIUS := 0.42   WHEEL_REST := 0.20   WHEEL_X := 0.92
-FRONT_Z := -1.35       REAR_Z := 1.35       REST_SAG := 0.09
+WHEEL_REST := 0.20     REST_SAG := 0.09
+# 轮半径 / 轮距 / 轴距不再写死：每台车从车模几何里算（scripts/gen/car_model.gd）
+# 车长统一归一到 3.90 m，跟世界（路肩标柱 4.6 m、轮胎墙 9.8 m、AI 走线）的调校对齐
 STEER_REF_SPEED := 8.0    # 转向角按 1/v² 衰减的参考速度
 # place_on_ground(xz, ground_y, yaw, ground_normal)：车身姿态对齐路面坡度
 # park() / unpark()：倒计时与结束时把车锁在原地（物理锁死，不靠轮胎摩擦）
