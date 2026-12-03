@@ -20,6 +20,12 @@ func _initialize() -> void:
 	_export("sfx_skid.wav", fx._build_skid_loop())
 	_export("sfx_gravel.wav", fx._build_gravel_loop())
 	_export("sfx_impact.wav", fx._build_impact_sound())
+
+	# 引擎声也导出来：路面音和引擎音要分开听、一起听才知道有没有叠在一起
+	var eng := EngineAudio.new()
+	root.add_child(eng)
+	await process_frame
+	_export("sfx_engine.wav", eng._build_engine_loop())
 	quit()
 
 

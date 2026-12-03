@@ -13,6 +13,17 @@ var _target_db := -20.0
 var enabled := true
 
 
+## 引擎音量（分贝）：油门越大声，车速越高也越响。
+##
+## 做成纯函数是有原因的：**路面音要靠它让路**。
+## 砂砾滚动音那层「丝丝」的低频会盖住引擎的谐波，
+## 所以 AudioFx.gravel_db_with_duck 拿这个函数算出引擎当前有多响，
+## 再决定把路面音压下去多少（引擎优先）。
+## 纯函数才能脱离音频设备做量化验收。
+static func db_for(speed: float, throttle: float) -> float:
+	return clampf(-22.0 + throttle * 9.0 + speed * 0.16, -24.0, -8.0)
+
+
 func _ready() -> void:
 	_player = AudioStreamPlayer.new()
 	_player.stream = _build_engine_loop()
@@ -46,7 +57,7 @@ func update_engine(speed: float, throttle: float) -> void:
 	var frac := gear - float(g)
 	var base := 0.75 + float(g) * 0.22
 	_target_pitch = clampf(base + frac * 0.20 + throttle * 0.10, 0.6, 3.0)
-	_target_db = clampf(-22.0 + throttle * 9.0 + speed * 0.16, -24.0, -8.0)
+	_target_db = db_for(speed, throttle)
 
 
 func _process(delta: float) -> void:

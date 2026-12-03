@@ -14,20 +14,70 @@ const IMPACT_SECONDS := 0.40
 const MIN_SKID_SPEED := 3.0   ## 低于此速度不打滑（低速轮胎是滚的不是滑的）
 const IMPACT_POOL := 2        ## 撞击音播放器数量（连续撞击可叠加）
 
-## 侧滑角 → 胎噪音量（分贝）：0~2° 静音，8° → -20 dB，30° → -6 dB。
+## 让路给引擎用的三档（路面音和胎噪共用）：
+##   引擎低于 ENGINE_QUIET_DB 时不压（收油时轮胎声反而更突出）
+##   引擎到 ENGINE_LOUD_DB 时压满
+##   路面音最多退 MAX_ROAD_DUCK，胎噪最多退 MAX_SKID_DUCK
+const ENGINE_QUIET_DB := -18.0
+const ENGINE_LOUD_DB := -8.0
+const MAX_ROAD_DUCK := 4.0
+const MAX_SKID_DUCK := 6.0
+const SKID_UNDER_ENGINE_GAP := 2.0   ## 引擎响起来时，胎噪至少要比它低这么多
+
+## 侧滑角 → 胎噪音量（分贝）：0~2° 静音，8° → -20 dB，30° 起饱和在 -13 dB。
 ## 做成纯函数是为了能脱离音频设备做量化验收。
+##
+## 饱和值是 **-13 dB**，不是早先的 -6 dB：
+##   甩尾时胎噪那层是最响的（满油门 20 m/s 时引擎才 -9.8 dB），
+##   -6 dB 的话胎噪比引擎还响 3.8 dB，而且它那 1.6 kHz 的高频
+##   把整个 800 Hz 以上的频段糊死 —— 引擎的谐波全被盖住。
+##   压到 -13 再加上让路，引擎才听得清。
 static func slip_db_for(slip_deg: float) -> float:
 	if slip_deg <= 2.0:
 		return -60.0
 	if slip_deg <= 8.0:
 		return -60.0 + (slip_deg - 2.0) * (40.0 / 6.0)
 	if slip_deg <= 30.0:
-		return -20.0 + (slip_deg - 8.0) * (14.0 / 22.0)
-	return -6.0
+		return -20.0 + (slip_deg - 8.0) * (7.0 / 22.0)
+	return -13.0
+
+## 胎噪的实际音量：跟路面音一样要让路给引擎。
+##
+## 引擎越大声（油门越深），胎噪退得越多 —— 引擎优先。
+## 不给油甩尾时引擎在怠速，胎噪几乎不让，轮胎打滑声最突出。
+##
+## 还要再压一道上限：引擎响到「值得被听见」（高于 ENGINE_QUIET_DB）时，
+## 胎噪不能高过它 —— 半油门低速甩尾时引擎只有 -16 dB，
+## 只按比例让路会让胎噪反过来高 2 dB，引擎的谐波就被埋了。
+## 但最多让 MAX_SKID_DUCK，保住不给油甩尾时那种轮胎声最响的戏剧感。
+static func skid_db_with_duck(slip_deg: float, speed: float, throttle: float) -> float:
+	var base := slip_db_for(slip_deg)
+	var eng := EngineAudio.db_for(speed, throttle)
+	var t := clampf((eng - ENGINE_QUIET_DB) / (ENGINE_LOUD_DB - ENGINE_QUIET_DB), 0.0, 1.0)
+	var skid := base - t * MAX_SKID_DUCK
+	if eng > ENGINE_QUIET_DB:
+		skid = minf(skid, eng - SKID_UNDER_ENGINE_GAP)
+	return maxf(skid, base - MAX_SKID_DUCK)
 
 ## 车速 → 砂砾滚动音音量（分贝）
+##
+## 上限是 **-16 dB**，不是早先的 -8 dB：
+##   满油门时引擎是 -8 dB（EngineAudio.db_for）。路面音要是也爬到 -8，
+##   两层就贴在一起 —— 路面音那 500 Hz 的「丝丝」正好压在引擎的谐波上，
+##   听起来像一团糊（这就是「摩擦音跟引擎音重叠」）。
+##   压到 -16 之后两者差 8 dB，引擎的谐波才听得清。
 static func gravel_db_for(speed: float) -> float:
-	return -30.0 + 22.0 * clampf(speed / 30.0, 0.0, 1.0)
+	return -30.0 + 14.0 * clampf(speed / 30.0, 0.0, 1.0)
+
+## 砂砾滚动音的实际音量：路面音要让路给引擎。
+##
+## 引擎越大声（油门越深），路面音退得越多 —— 引擎优先。
+## 松油门时引擎安静，路面音不被压，轮胎滚动声反而更突出（有收油的感觉）。
+static func gravel_db_with_duck(speed: float, throttle: float) -> float:
+	var road := gravel_db_for(speed)
+	var eng := EngineAudio.db_for(speed, throttle)
+	var t := clampf((eng - ENGINE_QUIET_DB) / (ENGINE_LOUD_DB - ENGINE_QUIET_DB), 0.0, 1.0)
+	return road - t * MAX_ROAD_DUCK
 
 ## 撞击强度 → 撞击音音量（分贝）
 static func impact_db_for(strength: float) -> float:
@@ -101,15 +151,17 @@ func update_vehicle(car: RallyCar) -> void:
 		return
 	var spd := car.speed
 	var slipping := car.slip_angle > 2.0 and spd > MIN_SKID_SPEED
-	_skid_db = slip_db_for(car.slip_angle) if slipping else -60.0
+	# 胎噪也要让路给引擎（跟路面音同一套逻辑）
+	_skid_db = skid_db_with_duck(car.slip_angle, spd, car.throttle) if slipping else -60.0
 	# 胎噪的亮度随车速上升（噪声变尖），滑得越狠越"毛"
-	_skid_pitch = clampf(0.85 + spd * 0.022 + car.slip_angle * 0.006, 0.8, 2.0)
+	# 涨幅收窄了一点：胎噪本来就比路面音亮，再往上推就糊到引擎谐波上去了
+	_skid_pitch = clampf(0.85 + spd * 0.018 + car.slip_angle * 0.004, 0.8, 1.6)
 	# 砂砾滚动音：只在着地且在动时响
 	if car.grounded and spd > 0.8:
-		_gravel_db = gravel_db_for(spd)
+		_gravel_db = gravel_db_with_duck(spd, car.throttle)
 	else:
 		_gravel_db = -60.0
-	_gravel_pitch = clampf(0.80 + spd * 0.016, 0.8, 1.5)
+	_gravel_pitch = clampf(0.80 + spd * 0.010, 0.8, 1.25)
 
 
 ## 播放一次撞击音
@@ -178,6 +230,12 @@ func _build_skid_loop() -> AudioStreamWAV:
 
 
 ## 砂砾滚动音：低通噪声 + 轻微低频隆隆，随速度由 pitch_scale 提亮
+##
+## 低通是**两级**的（一阶 × 2 = -12 dB/oct），不是一级：
+##   一级只有 -6 dB/oct，1~3 kHz 还剩不少，出来就是「丝丝」的 hiss。
+##   那段高频又正好落在引擎的谐波上（30 m/s 时引擎基频 97 Hz，
+##   谐波 194 / 291 / 486 Hz），两层一叠就是「摩擦音跟引擎音重叠」。
+##   两级把 1 kHz 以上压下去，留住低频的"滚滚"，引擎的谐波就干净了。
 func _build_gravel_loop() -> AudioStreamWAV:
 	var count := int(MIX_RATE * LOOP_SECONDS)
 	var rng := RandomNumberGenerator.new()
@@ -185,11 +243,13 @@ func _build_gravel_loop() -> AudioStreamWAV:
 	var raw := PackedFloat32Array()
 	raw.resize(count)
 	var lp := 0.0
+	var lp2 := 0.0
 	for i in count:
 		var t := float(i) / float(MIX_RATE)
 		var n := rng.randf_range(-1.0, 1.0)
-		lp += (n - lp) * 0.14   # 约 500 Hz 低通：碎石滚动的闷响
-		var s := lp * (0.72 + 0.28 * sin(t * TAU * 14.0)) * 0.9
+		lp += (n - lp) * 0.14    # 一阶低通，约 490 Hz
+		lp2 += (lp - lp2) * 0.14 # 再一阶：-12 dB/oct，压掉刺耳的高频
+		var s := lp2 * (0.72 + 0.28 * sin(t * TAU * 14.0)) * 0.9
 		raw[i] = _apply_fade(s, t, LOOP_SECONDS)
 	return _render(raw, 0.55, AudioStreamWAV.LOOP_FORWARD)
 
