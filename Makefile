@@ -48,6 +48,7 @@ GATES := \
 	test_pause_flow \
 	test_i18n \
 	test_camera_views \
+	test_camera_distance \
 	test_previews \
 	test_breakable_fence
 
@@ -127,7 +128,7 @@ help:
 	@echo "  单个门禁（名字见 make gates-list）："
 	@echo "    make test_spawn_fit / test_countdown_hold / test_track / test_maps / test_road_uv"
 	@echo "    make test_race / test_prop_collision / test_audio / test_menu / test_menu_flow"
-	@echo "    make test_pause_menu / test_pause_flow / test_i18n / test_camera_views / test_previews / test_breakable_fence"
+	@echo "    make test_pause_menu / test_pause_flow / test_i18n / test_camera_views / test_camera_distance / test_previews / test_breakable_fence"
 	@echo "    make test_ai_long_run / test_ai_seeds / test_ai_hard_track / test_ai_safety"
 	@echo ""
 	@echo "诊断（只出数据，不判红）："
@@ -229,6 +230,10 @@ test_i18n:
 # 视角门禁：七个视角切得到、FOV 不随速度变、第一人称藏车身。
 test_camera_views:
 	@$(call RUN_GATE,test_camera_views,--fixed-fps 60)
+
+# 机位距离门禁：镜头离车的距离恒定，不随车速越拉越远。
+test_camera_distance:
+	@$(call RUN_GATE,test_camera_distance,--fixed-fps 60)
 
 # 选车预览门禁：预览面板跟着焦点换车。
 test_previews:

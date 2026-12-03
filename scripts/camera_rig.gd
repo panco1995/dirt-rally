@@ -10,8 +10,20 @@ class_name CameraRig
 ## 速度感靠的是贴地机位和震动，不是拉宽画面）。
 ## 相机方向也不再混入速度方向：漂移时镜头跟着甩，看着晕。
 ##
+## ⚠️ 机位到车的**距离也必须恒定**，理由同上，而且更明显：
+##   早先的 follow 机位是在**世界坐标**里平滑机位
+##   （_base_pos.lerp(want_pos, 1 - exp(-6.5·dt))）。
+##   直线加速时 want_pos 以车速往前跑，_base_pos 追不上，
+##   稳态滞后 = 车速 × 时间常数 = v / 6.5 米：
+##     15.6 m/s 时水平距离 5.80 → 8.24 m
+##     33 m/s（极速）时是 10.9 m，车在画面里小了一半 ——
+##     看着像「镜头自己往后跑」，其实是滞后。
+##   现在改成：**平滑方向、用车当前的位置重建机位**。
+##   方向有滞后 → 转向时镜头还是会甩到车后面；距离恒定 → 跟速度无关。
+##   判据钉在 tools/test_camera_distance.gd 里（距离必须等于视角表写的值）。
+##
 ## 三种机位类型（kind）：
-##   follow   跟在车后：位置和视点都做平滑，镜头不跟车的侧倾
+##   follow   跟在车后：平滑方向、用车的当前位置重建机位，镜头不跟车的侧倾
 ##   attached 刚性挂在车上：车头 / 车内，连侧倾俯仰一起跟着
 ##   offset   相对车的固定偏移：侧视 / 俯视，用于观察
 
@@ -43,14 +55,19 @@ const BLEND_TIME := 0.32
 var target: RallyCar
 var view: int = 0              ## 当前视角在 VIEWS 里的下标
 
-var _look_pos := Vector3.ZERO
-var _base_pos := Vector3.ZERO   ## 平滑后的机位（震动偏移不参与平滑，避免残留漂移）
+var _look_pos := Vector3.ZERO   ## 当前视点（切视角的过渡要用）
+var _back_dir := Vector3.BACK   ## 平滑后的「车后方向」（水平单位向量）
+var _fwd_dir := Vector3.FORWARD ## 平滑后的「车头方向」（水平单位向量）
 var _initialized := false
 var _shake := 0.0              ## 当前震动强度 0~1
 var _shake_t := 0.0
 var _blend := 0.0              ## 切换视角的过渡剩余时间
 var _blend_from_pos := Vector3.ZERO
 var _blend_from_look := Vector3.ZERO
+var _focus_dist := 0.0         ## 镜头到车的空间距离（实测，含撞击抖动）
+var _focus_dist_h := 0.0       ## 镜头到车的水平距离（实测）
+var _focus_clean := false      ## 采样那一帧机位干净吗（无抖动、无切视角过渡）
+var _focus_view := 0           ## 采样那一帧用的是哪个视角
 
 
 func setup(p_target: RallyCar) -> void:
@@ -68,6 +85,31 @@ func view_id() -> String:
 ## 当前视角的 i18n key
 func view_name_key() -> String:
 	return str(VIEWS[view]["name"])
+
+
+## 镜头到车的水平距离（米）—— 实测值，机位实际变换算出来的。
+##
+## 门禁靠它钉死「距离不随速度变」（见 tools/test_camera_distance.gd）。
+## 取的是**机位实际的变换**，不是按公式反推的，所以能验出真实的行为。
+func focus_distance_h() -> float:
+	return _focus_dist_h
+
+
+## 镜头到车的空间距离（米）—— 实测值。
+func focus_distance() -> float:
+	return _focus_dist
+
+
+## 采样那一帧机位干不干净：没有撞击抖动，也没有切视角的过渡。
+##
+## 抖动和过渡期间机位本来就会偏离，测距离时要排除这些帧。
+func focus_clean() -> bool:
+	return _focus_clean
+
+
+## 采样那一帧用的是哪个视角（下标）。防止把切换前后的数据算到一起。
+func focus_view() -> int:
+	return _focus_view
 
 
 ## 切到下一个视角（循环）
@@ -129,17 +171,30 @@ func _process(delta: float) -> void:
 
 	match kind:
 		"follow":
-			want_pos = tp - fwd * float(spec["distance"]) + Vector3.UP * float(spec["height"])
-			want_look = tp + fwd * float(spec["look_ahead"]) + Vector3.UP * 1.15
+			# 机位在**车头朝向系**里算：平滑方向，用车当前的位置重建机位。
+			#
+			# 为什么不平滑世界坐标（早先版本是 _base_pos.lerp(want_pos, …)）：
+			#   世界坐标平滑 = 追一个以车速前进的目标，稳态滞后 = 车速 × 时间常数。
+			#   时间常数 1/6.5 s，于是镜头越跑越远（15.6 m/s 时 5.8 → 8.24 m，
+			#   极速时 10.9 m），车在画面里越缩越小。
+			#   现在机位每帧用车**当前**位置重建 → 距离恒定，与速度无关。
+			#
+			# 平滑的是方向，不是位置：
+			#   转向时方向有滞后 → 镜头还是会甩到车后面（追尾机位的手感在这）。
+			#   方向是单位向量，长度不会因为 lerp 缩短，所以水平距离恒等于 distance。
+			var want_back := -fwd
+			var want_fwd := fwd
 			if not _initialized:
-				_base_pos = want_pos
-				_look_pos = want_look
+				_back_dir = want_back
+				_fwd_dir = want_fwd
 				_initialized = true
-			# 位置和视点各自平滑：镜头不跟车的侧倾，但跟得上车的移动
-			_base_pos = _base_pos.lerp(want_pos, 1.0 - exp(-6.5 * delta))
-			_look_pos = _look_pos.lerp(want_look, 1.0 - exp(-9.0 * delta))
-			want_pos = _base_pos
-			want_look = _look_pos
+			else:
+				_back_dir = _smooth_dir(_back_dir, want_back, 6.5, delta)
+				_fwd_dir = _smooth_dir(_fwd_dir, want_fwd, 9.0, delta)
+			var dist := float(spec["distance"])
+			var height := float(spec["height"])
+			want_pos = tp + _back_dir * dist + Vector3.UP * height
+			want_look = tp + _fwd_dir * float(spec["look_ahead"]) + Vector3.UP * 1.15
 		"attached":
 			# 刚性挂车上：位置和朝向都取车身的变换，侧倾俯仰一起跟
 			want_pos = target.global_transform * (spec["offset"] as Vector3)
@@ -148,6 +203,9 @@ func _process(delta: float) -> void:
 			# 相对车的固定偏移（侧视 / 俯视）
 			want_pos = tp + tb * (spec["offset"] as Vector3)
 			want_look = tp
+
+	# 记下当前视点：切视角的过渡要用它做起点
+	_look_pos = want_look
 
 	# 切换视角的过渡
 	if _blend > 0.0:
@@ -164,6 +222,30 @@ func _process(delta: float) -> void:
 		_aim(want_pos, want_look)
 
 	_apply_shake(delta)
+
+	# 记下这一帧「镜头离车多远」—— 门禁靠它钉死距离不随速度变。
+	# 取的是机位**实际**的变换（撞击抖动也算进去），不是按公式反推的。
+	var off := global_position - tp
+	_focus_dist = global_position.distance_to(tp)
+	_focus_dist_h = Vector2(off.x, off.z).length()
+	_focus_clean = _shake <= 0.001 and _blend <= 0.0
+	_focus_view = view
+
+
+## 平滑方向：把当前方向朝目标方向转过去，并保持单位长度。
+##
+## 为什么平滑的是方向而不是位置：
+##   平滑位置 = 追一个在动的目标，稳态滞后 = 速度 × 时间常数，
+##   车速越高镜头离车越远（见文件头注释）。
+##   方向是单位向量，lerp 完再归一化，长度恒为 1 ——
+##   机位到车的距离就不会被平滑过程改掉。
+##   转向时方向仍然有滞后，追尾机位「镜头甩到车后面」的手感保留。
+func _smooth_dir(cur: Vector3, want: Vector3, rate: float, delta: float) -> Vector3:
+	var v := cur.lerp(want, 1.0 - exp(-rate * delta))
+	if v.length_squared() < 1e-6:
+		# 正好差 180° 且插值系数为 0.5 时会算出零向量，直接用目标方向兜底
+		return want
+	return v.normalized()
 
 
 ## 对准目标点。视线正好竖直时 look_at 会报错（up 向量和视线平行），单独处理。
