@@ -31,6 +31,8 @@
   "car.rally.desc": "4WD · グリップ 1.0 · 最高速 120 km/h · 900 kg",
   "map.desert": "砂漠コース",
   "map.desert.desc": "320 m 四方 · 全長 564 m · チェックポイント 10 · 3 周",
+  "map.canyon": "キャニオンコース",
+  "map.canyon.desc": "400 m 四方 · 全長 682 m · チェックポイント 10 · 3 周",
   "action.throttle": "アクセル",
   "action.brake": "ブレーキ",
   "action.steer_left": "左",

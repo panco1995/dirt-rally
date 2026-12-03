@@ -30,7 +30,9 @@ const EXPECT_BUTTONS := {
 	GameMenu.Page.MAIN: 3,        ## Start / Settings / Quit
 	GameMenu.Page.MODE: 3,        ## Race / Time Trial / Back
 	GameMenu.Page.CAR: 1,         ## Rally Car
-	GameMenu.Page.MAP: 1,         ## Desert Loop
+	# MAP 页的按钮数 = 地图数（选地图页没有「返回」，它是主菜单的一级页面）。
+	# 不写成常量：每加一张地图都得回来改这里的数字，改漏了就是假红。
+	# 真正的期望值是 GameMenu.MAPS 的长度，见 _check_button_counts()。
 	GameMenu.Page.SETTINGS: 5,    ## Controls / Difficulty / Language / Graphics / Back
 	GameMenu.Page.CONTROLS: 16,   ## 7 个动作 x 2 个绑定格子 + 恢复默认按键 + 返回
 	GameMenu.Page.DIFFICULTY: 4,  ## Easy / Normal / Hard / Back
@@ -254,7 +256,14 @@ func _check_button_counts() -> void:
 		if got != want:
 			_fail("页面 %d 应有 %d 个按钮，实际 %d" % [page, want, got])
 			return
-	_ok("八个页面的按钮数量都对（子页末尾各带一个「返回」）")
+
+	# 地图页单独比：期望值直接来自 MAPS 表，加一张图不用改门禁
+	var map_want := GameMenu.MAPS.size()
+	var map_got := _btns(GameMenu.Page.MAP).size()
+	if map_got != map_want:
+		_fail("地图页应有 %d 个按钮（= MAPS 的条目数），实际 %d" % [map_want, map_got])
+		return
+	_ok("八个页面的按钮数量都对（地图页 = MAPS 的 %d 项，子页末尾各带一个「返回」）" % map_want)
 
 
 func _check_main_items() -> void:

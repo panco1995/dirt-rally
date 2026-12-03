@@ -7,7 +7,6 @@ const ROAD_FEATHER := 15.0        ## 平直区向外过渡到自然地形的距�
 const DIRT_TILE_SCALE := 0.12     ## 路面泥土贴图每米重复的块数（越大纹理越碎）
 const SAND_TILE_SCALE := 0.08     ## 沙地贴图每米重复的块数
 
-
 ## 高度场盒式模糊：只用于计算法线，让着色平滑（碰撞面仍用原始高度）
 static func _blur_heights(heights: PackedFloat32Array, res: int, radius: int) -> PackedFloat32Array:
 	var out := heights.duplicate()
@@ -27,11 +26,9 @@ static func _blur_heights(heights: PackedFloat32Array, res: int, radius: int) ->
 		out = tmp
 	return out
 
-
 ## 某点的最终地形高度（含赛道压平），供外部查询
 static func height_at(field: TerrainField, path: TrackPath, x: float, z: float) -> float:
 	return _height_at(field, path, x, z)
-
 
 ## 用射线取「真实碰撞面」的高度。
 ##
@@ -52,7 +49,6 @@ static func ground_y_ray(space: PhysicsDirectSpaceState3D, x: float, z: float,
 		return NAN
 	return float(hit["position"].y)
 
-
 ## 放置车辆用的地面高度：优先用射线取真实碰撞面，射线不可用时退回网格插值
 static func place_height(space: PhysicsDirectSpaceState3D, heights: PackedFloat32Array,
 		res: int, world_size: float, x: float, z: float, exclude: Array[RID] = []) -> float:
@@ -60,7 +56,6 @@ static func place_height(space: PhysicsDirectSpaceState3D, heights: PackedFloat3
 	if is_nan(y):
 		y = sample_height(heights, res, world_size, x, z)
 	return y
-
 
 ## 单点高度：自然地形 + 赛道压平
 static func _height_at(field: TerrainField, path: TrackPath, x: float, z: float) -> float:
@@ -81,14 +76,12 @@ static func _height_at(field: TerrainField, path: TrackPath, x: float, z: float)
 	# 写成 lerpf(base, flat, t) 会在路边留下 1 米多高的垂直悬崖，车会卡死在坎上。
 	return lerpf(flat, base, t)
 
-
 ## 顶点色：只做明暗/色偏微调，主色交给沙地贴图
 static func _vertex_color(h: float, road_dist: float) -> Color:
 	var t := clampf((h + 12.0) / 46.0, 0.0, 1.0)
 	var low := Color(0.98, 0.92, 0.84)
 	var high := Color(0.80, 0.82, 0.90)
 	return low.lerp(high, t * t)
-
 
 ## 打包一个面的顶点数组
 static func _surface_arrays(verts: PackedVector3Array, norms: PackedVector3Array, uvs: PackedVector2Array, cols: PackedColorArray, uv2: PackedVector2Array, idx: PackedInt32Array) -> Array:
@@ -101,7 +94,6 @@ static func _surface_arrays(verts: PackedVector3Array, norms: PackedVector3Array
 	arrays[Mesh.ARRAY_TEX_UV2] = uv2
 	arrays[Mesh.ARRAY_INDEX] = idx
 	return arrays
-
 
 ## 主入口：返回 {mesh, shape, heights, res, world_size, minimap}
 static func build_terrain(field: TerrainField, path: TrackPath, lib: MaterialLib, world_size: float) -> Dictionary:
@@ -211,7 +203,6 @@ static func build_terrain(field: TerrainField, path: TrackPath, lib: MaterialLib
 		"minimap": _build_minimap(heights, res, path, world_size),
 	}
 
-
 ## 从高度场采样高度（世界坐标）
 static func sample_height(heights: PackedFloat32Array, res: int, world_size: float, x: float, z: float) -> float:
 	var half := world_size * 0.5
@@ -228,7 +219,6 @@ static func sample_height(heights: PackedFloat32Array, res: int, world_size: flo
 	var h01 := heights[j2 * res + i]
 	var h11 := heights[j2 * res + i2]
 	return lerpf(lerpf(h00, h10, tx), lerpf(h01, h11, tx), tz)
-
 
 ## 小地图贴图：由高度场着色，叠加赛道
 static func _build_minimap(heights: PackedFloat32Array, res: int, path: TrackPath, world_size: float) -> ImageTexture:

@@ -37,6 +37,7 @@ GATES := \
 	test_spawn_fit \
 	test_countdown_hold \
 	test_track \
+	test_maps \
 	test_road_uv \
 	test_race \
 	test_prop_collision \
@@ -49,6 +50,7 @@ GATES := \
 
 # 完整门禁：CI 的 gate-full job，打 tag 时跑（耗时约 20 分钟）。
 GATES_FULL := \
+	test_ai_long_run \
 	test_ai_seeds \
 	test_ai_hard_track \
 	test_ai_safety
@@ -119,10 +121,10 @@ help:
 	@echo "  make headless      无头全量运行，检查 0 脚本错误"
 	@echo ""
 	@echo "  单个门禁（名字见 make gates-list）："
-	@echo "    make test_spawn_fit / test_countdown_hold / test_track / test_road_uv"
+	@echo "    make test_spawn_fit / test_countdown_hold / test_track / test_maps / test_road_uv"
 	@echo "    make test_race / test_prop_collision / test_audio / test_menu / test_menu_flow"
 	@echo "    make test_pause_menu / test_pause_flow / test_i18n"
-	@echo "    make test_ai_seeds / test_ai_hard_track / test_ai_safety"
+	@echo "    make test_ai_long_run / test_ai_seeds / test_ai_hard_track / test_ai_safety"
 	@echo ""
 	@echo "诊断（只出数据，不判红）："
 	@echo "  make bench         操控手感基准（极速 / 加速 / 转向 / 手刹 / 刹车）"
@@ -189,6 +191,10 @@ test_countdown_hold:
 test_track:
 	@$(call RUN_GATE,test_track,)
 
+# 多地图门禁：菜单里每张可选地图的几何参数都要能生成出可跑的世界。
+test_maps:
+	@$(call RUN_GATE,test_maps,)
+
 test_road_uv:
 	@$(call RUN_GATE,test_road_uv,)
 
@@ -215,6 +221,11 @@ test_pause_flow:
 
 test_i18n:
 	@$(call RUN_GATE,test_i18n,--fixed-fps 60)
+
+# AI 长跑门禁：整场 200 秒不能有车永久卡死。
+# 短跑门禁抓不到「多圈后车头横在赛道上」那类死锁，见脚本头部说明。
+test_ai_long_run:
+	@$(call RUN_GATE,test_ai_long_run,--fixed-fps 60)
 
 test_ai_seeds:
 	@$(call RUN_GATE,test_ai_seeds,--fixed-fps 60)

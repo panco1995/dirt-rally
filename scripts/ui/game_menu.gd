@@ -78,9 +78,31 @@ const CARS := [
 	{"id": "rally", "name": "car.rally", "desc": "car.rally.desc", "enabled": true},
 ]
 
-## 可选地图。目前只有一张。
+## 可选地图。
+##
+## ⚠️ 四个几何参数必须一起改，不能只动 world_size：
+##   world_size   世界边长（米）。地形网格是 world_size+1 个顶点，即 1 m 一格。
+##   track_radius 赛道基准半径。赛道控制在 ±24% 的随机起伏内（TrackPath.generate）。
+##   rim_start    外圈山脊的起始半径。地形在 dist > rim_start 处开始隆起。
+##   rim_width    山脊从 rim_start 到完全成型的宽度。
+##
+## 为什么必须一起改：山脊是「把赛道围在盆地边缘」用的。只放大 world_size 而
+## 不动 rim_start，山脊会被推到地图外面，赛道周围剩一片平地；
+## 只放大 track_radius 而不动 world_size，赛道会撞到世界边界。
+## 三者的约束是：track_radius * 1.24 + 缓冲 < rim_start < world_size * 0.5。
 const MAPS := [
-	{"id": "desert", "name": "map.desert", "desc": "map.desert.desc", "enabled": true},
+	{
+		"id": "desert", "name": "map.desert", "desc": "map.desert.desc", "enabled": true,
+		"seed": 20260901, "world_size": 320.0,
+		"track_radius": 95.0, "rim_start": 126.0, "rim_width": 70.0,
+	},
+	{
+		# 大图：世界 400 m、赛道基准半径 118 m。赛道长 682 m（比沙漠图长 21%），
+		# 最急弯半径 52 m（比沙漠图的 35 m 缓），是更偏高速的一版布局。
+		"id": "canyon", "name": "map.canyon", "desc": "map.canyon.desc", "enabled": true,
+		"seed": 771033, "world_size": 400.0,
+		"track_radius": 118.0, "rim_start": 155.0, "rim_width": 85.0,
+	},
 ]
 
 var _stack: Array[int] = [Page.MAIN]
@@ -221,10 +243,7 @@ func _build_ui() -> void:
 		{"key": CARS[0]["name"], "enabled": CARS[0]["enabled"],
 			"cb": func(): _select_car(CARS[0]["id"])},
 	])
-	_build_page(Page.MAP, "menu.map", [
-		{"key": MAPS[0]["name"], "enabled": MAPS[0]["enabled"],
-			"cb": func(): _select_map(MAPS[0]["id"])},
-	])
+	_build_page(Page.MAP, "menu.map", _map_items())
 	_build_page(Page.SETTINGS, "menu.settings", [
 		{"key": "menu.controls", "enabled": true, "cb": func(): _push(Page.CONTROLS)},
 		{"key": "menu.difficulty", "enabled": true, "cb": func(): _push(Page.DIFFICULTY)},
@@ -647,6 +666,21 @@ func _select_car(id: String) -> void:
 func _select_map(id: String) -> void:
 	_map_id = id
 	_launch()
+
+
+## 地图页的条目：遍历 MAPS 表，而不是只写第一项。
+## 这样加一张地图 = 在 MAPS 里加一行，不用再改建页面的代码。
+## 注意 lambda 要捕获 id 的值而不是 m 本身 —— 用 _select_map(m["id"]) 这种
+## 写法在 GDScript 里是安全的，每次循环都会捕获当次的 m。
+func _map_items() -> Array:
+	var out: Array = []
+	for m: Dictionary in MAPS:
+		out.append({
+			"key": m["name"],
+			"enabled": m["enabled"],
+			"cb": func(): _select_map(str(m["id"])),
+		})
+	return out
 
 
 func _launch() -> void:

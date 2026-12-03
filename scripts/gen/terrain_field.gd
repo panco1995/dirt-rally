@@ -8,9 +8,17 @@ var _n_medium: FastNoiseLite
 var _n_detail: FastNoiseLite
 var _n_ridge: FastNoiseLite
 
+## 外圈山脊的几何。由地图配置传入（见 GameMenu.MAPS），不是硬编码。
+## 山脊的作用是「把赛道围在盆地边缘」：赛道外面先有一段缓坡，
+## 再往外才隆起成山，这样玩家有视野、也不会开到世界边界。
+var rim_start := 126.0   ## 从哪个半径开始隆起（米）
+var rim_width := 70.0    ## 隆起完成需要多宽（米）
 
-func _init(p_seed: int = 20260901) -> void:
+
+func _init(p_seed: int = 20260901, p_rim_start: float = 126.0, p_rim_width: float = 70.0) -> void:
 	seed_value = p_seed
+	rim_start = p_rim_start
+	rim_width = p_rim_width
 	_n_large = FastNoiseLite.new()
 	_n_large.seed = p_seed
 	_n_large.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
@@ -46,7 +54,7 @@ func base_height(x: float, z: float) -> float:
 	# 用平滑起伏而非脊状噪声，否则山脊会形成刀锋般的细长尖刺，远看像渲染瑕疵
 	var ridge := _n_ridge.get_noise_2d(x, z) * 0.5 + 0.5
 	var dist := sqrt(x * x + z * z)
-	var rim := clampf((dist - 126.0) / 70.0, 0.0, 1.0)
+	var rim := clampf((dist - rim_start) / maxf(rim_width, 1.0), 0.0, 1.0)
 	h += ridge * ridge * 26.0 * rim
 	return h
 

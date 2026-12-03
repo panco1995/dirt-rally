@@ -56,7 +56,7 @@ func _report() -> void:
 	var spots: Dictionary = _main.get("prop_spots")
 	var path: TrackPath = _main.get("path")
 	var world: Dictionary = _main.get("world")
-	var ws := float(_main.get("WORLD_SIZE")) if _main.get("WORLD_SIZE") != null else 320.0
+	var ws: float = world["world_size"]
 	var heights: PackedFloat32Array = world["heights"]
 	var res: int = world["res"]
 

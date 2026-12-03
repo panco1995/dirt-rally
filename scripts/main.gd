@@ -2,13 +2,23 @@ class_name MainGame
 extends Node3D
 ## 越野狂飙 —— 主流程：程序化生成世界 -> 组装车辆 -> 比赛流程。
 
-const WORLD_SIZE := 320.0
 const TOTAL_LAPS := 3
 const GATE_COUNT := 10
 const AI_COUNT := 3
-const SEED := 20260901
 ## 加载阶段总数（进度条按这个算百分比）
 const STAGE_TOTAL := 8
+
+## 当前地图的几何参数。
+##
+## 以前这几个是 const，被 10 处直接引用，等于「一张地图焊死在代码里」。
+## 现在从 GameMenu.MAPS 里按菜单选择的 id 查表，赋值给这几个成员变量。
+## 默认值 = 沙漠图，保证 --nomenu 直连（无头门禁）走的是同一条参数路径。
+var map_id := "desert"
+var _seed := 20260901
+var _world_size := 320.0
+var _track_radius := 95.0
+var _rim_start := 126.0
+var _rim_width := 70.0
 
 var lib: MaterialLib
 var field: TerrainField
@@ -111,6 +121,37 @@ func _on_menu_start(config: Dictionary) -> void:
 	_enable_pause()
 
 
+## 按菜单选的地图 id 套用几何参数。
+##
+## 为什么要有这个函数而不是直接在 _build_world 里查表：
+##   1) 地图 id 可能来自旧存档 / 测试脚本 / 命令行，需要兜底到第一张图；
+##   2) 无头门禁走 --nomenu，_selection 是空字典，必须有一条确定的回落路径，
+##      否则门禁跑的是「未初始化的参数」，测出来的东西没有意义；
+##   3) 参数之间的耦合（见 GameMenu.MAPS 的注释）集中在这里校验一次。
+func _apply_map(id: String) -> void:
+	var chosen: Dictionary = GameMenu.MAPS[0]
+	for m: Dictionary in GameMenu.MAPS:
+		if str(m["id"]) == id:
+			chosen = m
+			break
+	map_id = str(chosen["id"])
+	_seed = int(chosen["seed"])
+	_world_size = float(chosen["world_size"])
+	_track_radius = float(chosen["track_radius"])
+	_rim_start = float(chosen["rim_start"])
+	_rim_width = float(chosen["rim_width"])
+	# 参数耦合自检：赛道的最外圈（基准半径 × 1.24 的随机上限）必须留在
+	# 山脊起点以内，山脊起点又必须留在世界边界以内。违反的话会生出一张
+	# 「赛道插进山体」或「山脊被裁掉」的图，而且不报错 —— 只能靠这里拦。
+	var track_outer := _track_radius * 1.24
+	if track_outer >= _rim_start:
+		push_error("地图 %s 参数不合理：赛道最外圈 %.1f m 顶到了山脊起点 %.1f m" % [
+			map_id, track_outer, _rim_start])
+	if _rim_start + _rim_width > _world_size * 0.5 + _rim_width * 0.5:
+		push_warning("地图 %s：山脊（%.1f + %.1f）超出世界半宽 %.1f，外圈会被裁掉" % [
+			map_id, _rim_start, _rim_width, _world_size * 0.5])
+
+
 ## 构建世界并开赛（菜单路径与测试直连共用）
 func _build_world() -> void:
 	# 从主菜单再开一局时，上一局的世界已经被拆掉了，但几个数组里可能还留着
@@ -120,17 +161,18 @@ func _build_world() -> void:
 	ai_drivers.clear()
 	prop_spots.clear()
 	prop_types_seen.clear()
+	_apply_map(_selection.get("map", "") as String)
 	# 加载页两种路径都要有：从主菜单进来时它盖在主菜单上面，
 	# 直接起（--nomenu）时它就是唯一的界面。
 	_setup_loading()
 	await _stage(I18n.t("load.textures"))
-	lib = MaterialLib.new(SEED)
+	lib = MaterialLib.new(_seed)
 	await _stage(I18n.t("load.path"))
-	field = TerrainField.new(SEED)
-	path = TrackPath.generate(field, SEED, 420, 95.0)
+	field = TerrainField.new(_seed, _rim_start, _rim_width)
+	path = TrackPath.generate(field, _seed, 420, _track_radius)
 	_make_race()
 	await _stage(I18n.t("load.terrain"))
-	world = WorldGen.build_terrain(field, path, lib, WORLD_SIZE)
+	world = WorldGen.build_terrain(field, path, lib, _world_size)
 	await _stage(I18n.t("load.road"))
 	_build_terrain()
 	await _stage(I18n.t("load.props"))
@@ -359,6 +401,11 @@ func _parse_cmdline() -> void:
 			_force_menu = true
 		elif args[i] == "--nomenu":
 			_no_menu = true
+		elif args[i] == "--map" and i + 1 < args.size():
+			# 直接指定地图 id（跳过菜单）。配合 --nomenu 用来单独验证某张图，
+			# 也方便 CI 逐张跑。未知 id 会在 _apply_map 里回落到第一张图。
+			_selection["map"] = args[i + 1]
+			i += 1
 		elif args[i] == "--menupage" and i + 1 < args.size():
 			_menu_page = args[i + 1]
 			i += 1
@@ -435,7 +482,7 @@ func _build_props() -> void:
 	# 这里只遍历类型表：加一类道具只改 PropFactory.prop_types()，不碰这个函数。
 	# 视觉 / 碰撞 / prop_spots 三者由同一份变换生成，不可能再漏掉某一条
 	# （以前漏掉 prop_spots 的话，碰撞门禁就找不到这类道具）。
-	for spec: Dictionary in PropFactory.prop_types(lib, SEED, WORLD_SIZE, heights, res, path):
+	for spec: Dictionary in PropFactory.prop_types(lib, _seed, _world_size, heights, res, path):
 		var nm: String = spec["name"]
 		prop_types_seen.append(nm)
 		var spots: Dictionary = (spec["place"] as Callable).call()
@@ -452,14 +499,14 @@ func _build_props() -> void:
 
 ## 取某点处的地形高度（网格插值，仅供一般查询）
 func _ground_y(x: float, z: float) -> float:
-	return WorldGen.sample_height(world["heights"], world["res"], WORLD_SIZE, x, z)
+	return WorldGen.sample_height(world["heights"], world["res"], _world_size, x, z)
 
 
 ## 取某点处的「真实碰撞面」高度（放车用）。
 ## 网格插值比三角化后的碰撞面低两三百毫米，车按那个高度放会出生即陷地。
 func _place_y(x: float, z: float) -> float:
 	var space := get_world_3d().direct_space_state
-	return WorldGen.place_height(space, world["heights"], world["res"], WORLD_SIZE, x, z)
+	return WorldGen.place_height(space, world["heights"], world["res"], _world_size, x, z)
 
 
 func _build_gates() -> void:
@@ -608,7 +655,7 @@ func _build_hud() -> void:
 	hud.race = race
 	hud.player = player
 	hud.minimap = world["minimap"]
-	hud.world_size = WORLD_SIZE
+	hud.world_size = _world_size
 	hud.ai_cars = ai_cars
 	layer.add_child(hud)
 

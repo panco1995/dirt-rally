@@ -31,6 +31,8 @@
   "car.rally.desc": "四驱 · 抓地 1.0 · 极速 120 km/h · 质量 900 kg",
   "map.desert": "沙漠环形赛道",
   "map.desert.desc": "320 m 见方 · 环形 564 m · 10 个检查点 · 3 圈",
+  "map.canyon": "峡谷冲刺赛道",
+  "map.canyon.desc": "400 m 见方 · 环形 682 m · 10 个检查点 · 3 圈",
   "action.throttle": "油门",
   "action.brake": "刹车",
   "action.steer_left": "左转",

@@ -31,6 +31,8 @@
   "car.rally.desc": "4WD · Grip 1.0 · Top speed 120 km/h · 900 kg",
   "map.desert": "Desert Loop",
   "map.desert.desc": "320 m square · 564 m loop · 10 checkpoints · 3 laps",
+  "map.canyon": "Canyon Sprint",
+  "map.canyon.desc": "400 m square · 682 m loop · 10 checkpoints · 3 laps",
   "action.throttle": "Throttle",
   "action.brake": "Brake",
   "action.steer_left": "Left",
