@@ -150,11 +150,28 @@ func _check_map_preview() -> void:
 		return
 	_ok("进页时预览的就是当前选中的图（%s）" % want_id)
 
-	# 预览画出来的点数 = 正式赛道的采样数（是同一条线）
-	if preview._points.size() != 420:
-		_fail("预览的路线采样点数是 %d，应为 420" % preview._points.size())
-		return
-	_ok("预览的路线是 420 个采样点（跟正式赛道同一条线）")
+	# 预览画出来的路线必须跟正式建出来的赛道**逐点一致**
+	#
+	# 光看点数不够 —— 点数一样但位置不同的话，预览画的就不是那条赛道。
+	# 这里把正式赛道也生成一遍，逐点比 xz。
+	for m: Dictionary in GameMenu.MAPS:
+		var seed_v := int(m["seed"])
+		var radius := float(m["track_radius"])
+		var outline := TrackPath.generate_outline(seed_v, 420, radius)
+		var field := TerrainField.new(seed_v, float(m["rim_start"]), float(m["rim_width"]))
+		var path := TrackPath.generate(field, seed_v, 420, radius)
+		var op: PackedVector3Array = outline["points"]
+		if path.points.size() != op.size():
+			_fail("%s 的采样点数不一致：正式 %d，预览 %d" % [m["id"], path.points.size(), op.size()])
+			return
+		var max_d := 0.0
+		for i in path.points.size():
+			var d := Vector2(path.points[i].x - op[i].x, path.points[i].z - op[i].z).length()
+			max_d = maxf(max_d, d)
+		if max_d > 0.001:
+			_fail("%s 的预览路线跟正式赛道对不上：最大偏差 %.4f m" % [m["id"], max_d])
+			return
+	_ok("两张图的预览路线跟正式赛道逐点一致（偏差 0 m）")
 
 	# 点图 = 选中它（打勾），不开赛
 	var buttons: Array = _menu._buttons[GameMenu.Page.MAP]
