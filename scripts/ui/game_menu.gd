@@ -454,6 +454,11 @@ func _make_option_button(o: Dictionary) -> Button:
 		float(o.get("row_height", 52)))
 	b.disabled = not o.get("enabled", true)
 	b.set_meta("orig_disabled", b.disabled)
+	# 「选中」用按钮自己的按下样式来表示（强调色底 + 橙边），
+	# 不在文字后面加「✓」——打勾是列表里的字，跟菜单的按钮风格是两套东西。
+	# toggle_mode 的按钮按下后保持按下态，正好当单选指示器用。
+	if o.get("toggle", false):
+		b.toggle_mode = true
 	b.set_meta("i18n_key", key)
 	var cb: Callable = o.get("cb", Callable())
 	if cb.is_valid():
@@ -628,14 +633,14 @@ func _rebuild_language() -> void:
 	var list: Array[Button] = []
 	for code in I18n.SUPPORTED:
 		var text := I18n.t("language." + str(code))
-		if code == cur:
-			text += "  ✓"
 		var picked := str(code)
 		var b := _make_option_button({
-			"text": text,
+			"text": text, "toggle": true,
 			"cb": func():
 				_apply_language(picked),
 		})
+		# 当前语言：按下去（走菜单的「选中」样式）
+		b.button_pressed = code == cur
 		rows.add_child(b)
 		list.append(b)
 
@@ -722,6 +727,8 @@ func _map_items() -> Array:
 			# 开赛交给预览面板下面的「确定」—— 先看清楚路线再开。
 			"cb": func(): _select_map(str(m["id"])),
 			"on_focus": func(): _preview_map(str(m["id"])),
+			# 「选中」用按钮自己的按下样式表示
+			"toggle": true,
 		})
 	return out
 
@@ -743,18 +750,12 @@ func _preview_map(id: String) -> void:
 			return
 
 
-## 刷新选地图页的按钮文字：选中的那张打个勾
+## 刷新选地图页的「选中」标记：选中的那张按下去（同选车页）
 func _refresh_map_page() -> void:
 	var btns: Array = _buttons.get(Page.MAP, [])
 	for i in mini(btns.size(), MAPS.size()):
 		var b := btns[i] as Button
-		var key := str(b.get_meta("i18n_key", ""))
-		if key.is_empty():
-			continue
-		var text := I18n.t(key)
-		if str(MAPS[i]["id"]) == _map_id:
-			text += "  ✓"
-		b.text = text
+		b.button_pressed = str(MAPS[i]["id"]) == _map_id
 
 
 ## 车辆页的条目：遍历 CARS 表，跟地图页一个套路。
@@ -773,6 +774,9 @@ func _car_items() -> Array:
 			# 鼠标点一下也会拿到焦点，所以「点一下换预览」是自动成立的；
 			# 鼠标**划过**不换（划过不给焦点），符合「悬停不切，点击才切」。
 			"on_focus": func(): _preview_car(str(c["id"])),
+			# 「选中」用按钮自己的按下样式表示（强调色底 + 橙边），
+			# 不在文字后面加「✓」
+			"toggle": true,
 		})
 	return out
 
@@ -794,22 +798,15 @@ func _preview_car(id: String) -> void:
 			return
 
 
-## 刷新选车页的按钮文字：选中的那台打个勾
+## 刷新选车页的「选中」标记：选中的那台按下去
 ##
-## 跟语言页同一套做法（当前项后面加「✓」）。
-## 文字是按 i18n key 现拼的，所以切语言之后也要再刷一遍，
-## 否则勾会丢（_apply_language → _refresh_texts 之后会调到）。
+## 用按钮自己的按下样式（强调色底 + 橙边）表示选中，
+## 不用文字后面的「✓」——打勾是列表里的字，跟菜单的按钮风格是两套东西。
 func _refresh_car_page() -> void:
 	var btns: Array = _buttons.get(Page.CAR, [])
 	for i in mini(btns.size(), CARS.size()):
 		var b := btns[i] as Button
-		var key := str(b.get_meta("i18n_key", ""))
-		if key.is_empty():
-			continue
-		var text := I18n.t(key)
-		if str(CARS[i]["id"]) == _car_id:
-			text += "  ✓"
-		b.text = text
+		b.button_pressed = str(CARS[i]["id"]) == _car_id
 
 
 func _launch() -> void:
@@ -903,16 +900,15 @@ func _rebuild_difficulty() -> void:
 	for i in GameSettings.DIFFICULTY_KEYS.size():
 		var name_s: String = I18n.t(str(GameSettings.DIFFICULTY_KEYS[i]))
 		var supported: bool = GameSettings.DIFFICULTY_SUPPORTED[i]
-		var text := name_s
-		if i == cur:
-			text += "  ✓"
 		var idx := i
 		var b := _make_option_button({
-			"text": text, "enabled": supported,
+			"text": name_s, "enabled": supported, "toggle": true,
 			"cb": func():
 				GameSettings.set_difficulty(idx)
 				_rebuild_difficulty(),
 		})
+		# 当前难度：按下去（走菜单的「选中」样式）
+		b.button_pressed = i == cur
 		rows.add_child(b)
 		list.append(b)
 

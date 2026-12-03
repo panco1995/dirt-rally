@@ -113,11 +113,18 @@ func _run_checks() -> void:
 		if _menu.current_page() != GameMenu.Page.CAR:
 			_fail("点车就翻页了（应该在 %d 页）" % GameMenu.Page.CAR)
 			return
-		var txt := (buttons2[other_idx] as Button).text
-		if not txt.contains("✓"):
-			_fail("选中的车 %s 后面没有打勾（文字是「%s」）" % [other_id, txt])
+		# 「选中」用按钮的按下态表示（不是文字后面的「✓」）
+		var sel := buttons2[other_idx] as Button
+		if not sel.button_pressed:
+			_fail("选中的车 %s 没有按下态" % other_id)
 			return
-		_ok("点 %s = 选中它（打勾），不翻页" % other_id)
+		for i in buttons2.size():
+			if i == other_idx:
+				continue
+			if (buttons2[i] as Button).button_pressed:
+				_fail("只有一台车该是选中态，但第 %d 项也是按下的" % i)
+				return
+		_ok("点 %s = 选中它（按下态），不翻页" % other_id)
 
 	# 5. 预览里挂的是没有物理的显示节点
 	var car := preview._car
@@ -190,11 +197,17 @@ func _check_map_preview() -> void:
 	if _menu.current_page() != GameMenu.Page.MAP:
 		_fail("点地图就开赛了（应该在选地图页）")
 		return
-	var txt := (buttons[target_idx] as Button).text
-	if not txt.contains("✓"):
-		_fail("选中的图 %s 后面没有打勾（文字是「%s」）" % [target_id, txt])
+	var sel := buttons[target_idx] as Button
+	if not sel.button_pressed:
+		_fail("选中的图 %s 没有按下态" % target_id)
 		return
-	_ok("点 %s = 选中它（打勾），不开赛" % target_id)
+	for i in buttons.size():
+		if i == target_idx:
+			continue
+		if (buttons[i] as Button).button_pressed:
+			_fail("只有一张图该是选中态，但第 %d 项也是按下的" % i)
+			return
+	_ok("点 %s = 选中它（按下态），不开赛" % target_id)
 
 
 ## 从预览面板里读出当前是哪张图
