@@ -11,6 +11,7 @@ const ACTIONS := {
 	"handbrake": [KEY_SPACE],
 	"reset_car": [KEY_R],
 	"toggle_hud": [KEY_H],
+	"camera": [KEY_C],
 }
 
 ## 动作的 i18n key（菜单里显示的名字走翻译）
@@ -22,6 +23,7 @@ const ACTION_LABEL_KEYS := {
 	"handbrake": "action.handbrake",
 	"reset_car": "action.reset_car",
 	"toggle_hud": "action.toggle_hud",
+	"camera": "action.camera",
 }
 
 ## 常用键的显示名。键码是逻辑键码（转换过物理键码之后的那个）。

@@ -33,7 +33,7 @@ const EXPECT_BUTTONS := {
 	# 不写成常量：每加一辆车 / 一张地图都得回来改这里的数字，改漏了就是假红。
 	# 真正的期望值来自 GameMenu.CARS / GameMenu.MAPS，见 _check_button_counts()。
 	GameMenu.Page.SETTINGS: 5,    ## Controls / Difficulty / Language / Graphics / Back
-	GameMenu.Page.CONTROLS: 16,   ## 7 个动作 x 2 个绑定格子 + 恢复默认按键 + 返回
+	GameMenu.Page.CONTROLS: 18,   ## 8 个动作 x 2 个绑定格子 + 恢复默认按键 + 返回
 	GameMenu.Page.DIFFICULTY: 4,  ## Easy / Normal / Hard / Back
 	GameMenu.Page.LANGUAGE: 4,    ## English / 中文 / 日本語 / Back
 }

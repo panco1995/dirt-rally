@@ -52,6 +52,7 @@
   "action.handbrake": "ハンドブレーキ",
   "action.reset_car": "復帰",
   "action.toggle_hud": "HUD",
+  "action.camera": "カメラ切替",
   "key.space": "スペース",
   "key.enter": "エンター",
   "difficulty.easy": "簡単",
@@ -81,5 +82,13 @@
   "load.ready": "準備完了",
   "result.total_time": "合計",
   "result.best_lap": "最速",
-  "result.rank": "順位"
+  "result.rank": "順位",
+  "view.chase": "チェイス",
+  "view.close": "近接チェイス",
+  "view.hood": "ボンネット",
+  "view.cockpit": "コックピット",
+  "view.far": "遠景チェイス",
+  "view.side": "サイド",
+  "view.top": "俯瞰",
+  "hud.view": "カメラ：%s"
 }

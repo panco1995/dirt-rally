@@ -1,25 +1,125 @@
 extends Camera3D
 class_name CameraRig
-## 跟随相机：位置平滑 + 速度方向混合 + 随速度变化的 FOV。
+## 跟随相机：多视角可切换（跟别的赛车游戏一样，按键循环）。
+##
+## 视角表在 VIEWS 里，每个视角有自己的机位参数和 **固定** FOV。
+##
+## ⚠️ FOV 不再随速度变。早先版本是 66°→82° 跟着速度线性涨，
+## 高速时整个画面被拉宽，看着像镜头在抖 —— 实际是 FOV 在动，
+## 而且和「速度越高视野越宽」的直觉相反（真实赛车 FOV 通常是固定的，
+## 速度感靠的是贴地机位和震动，不是拉宽画面）。
+## 相机方向也不再混入速度方向：漂移时镜头跟着甩，看着晕。
+##
+## 三种机位类型（kind）：
+##   follow   跟在车后：位置和视点都做平滑，镜头不跟车的侧倾
+##   attached 刚性挂在车上：车头 / 车内，连侧倾俯仰一起跟着
+##   offset   相对车的固定偏移：侧视 / 俯视，用于观察
+
+## 视角定义。改这里就等于加一个视角，不用改别的代码。
+## offset 是**车身局部坐标**（x = 右，y = 上，z = 后；车头朝 -Z）。
+## hide_body：第一人称视角要把自己车的车身藏起来 ——
+##   车模没有内饰，相机坐在车厢里只会看到窗框、后视镜和车顶内衬，
+##   跟挡风玻璃外面看完全是两回事。藏掉车身 = 干净的驾驶视角。
+const VIEWS := [
+	{
+		"id": "chase", "name": "view.chase", "kind": "follow",
+		"distance": 9.6, "height": 4.3, "look_ahead": 7.0, "fov": 66.0, "shake": true, "hide_body": false,
+	},
+	{
+		"id": "close", "name": "view.close", "kind": "follow",
+		"distance": 5.8, "height": 2.55, "look_ahead": 6.0, "fov": 70.0, "shake": true,
+	},
+	{
+		"id": "hood", "name": "view.hood", "kind": "attached",
+		"offset": Vector3(0.0, 0.88, -1.45), "fov": 72.0, "shake": true, "hide_body": true,
+	},
+	{
+		"id": "cockpit", "name": "view.cockpit", "kind": "attached",
+		"offset": Vector3(-0.36, 1.08, -0.25), "fov": 66.0, "shake": true, "hide_body": true,
+	},
+	{
+		"id": "far", "name": "view.far", "kind": "follow",
+		"distance": 15.5, "height": 7.2, "look_ahead": 9.0, "fov": 58.0, "shake": true,
+	},
+	{
+		"id": "side", "name": "view.side", "kind": "offset",
+		"offset": Vector3(7.4, 1.9, 0.0), "fov": 52.0, "shake": false,
+	},
+	{
+		"id": "top", "name": "view.top", "kind": "offset",
+		"offset": Vector3(0.0, 24.0, 0.0), "fov": 60.0, "shake": false,
+	},
+]
+
+## 切换视角时的过渡时长（秒）。硬切太生硬，从追尾甩到车头有个滑的过程。
+const BLEND_TIME := 0.32
 
 var target: RallyCar
-var distance := 9.6
-var height := 4.3
-var look_ahead := 7.0
-var debug_view := 0        ## 0=跟随  1=侧视检视  2=俯视检视
+var view: int = 0              ## 当前视角在 VIEWS 里的下标
 
 var _look_pos := Vector3.ZERO
 var _base_pos := Vector3.ZERO   ## 平滑后的机位（震动偏移不参与平滑，避免残留漂移）
 var _initialized := false
 var _shake := 0.0              ## 当前震动强度 0~1
 var _shake_t := 0.0
+var _blend := 0.0              ## 切换视角的过渡剩余时间
+var _blend_from_pos := Vector3.ZERO
+var _blend_from_look := Vector3.ZERO
 
 
 func setup(p_target: RallyCar) -> void:
 	target = p_target
-	fov = 66.0
 	near = 0.15
 	far = 900.0
+	_apply_view(true)
+
+
+## 当前视角的 id（写进设置 / 调试输出用）
+func view_id() -> String:
+	return str(VIEWS[view]["id"])
+
+
+## 当前视角的 i18n key
+func view_name_key() -> String:
+	return str(VIEWS[view]["name"])
+
+
+## 切到下一个视角（循环）
+func cycle_view() -> void:
+	set_view((view + 1) % VIEWS.size())
+
+
+func set_view(i: int) -> void:
+	var n := VIEWS.size()
+	view = clampi(i, 0, n - 1)
+	_apply_view(false)
+
+
+## 第一人称视角要不要把自己车的车身藏起来
+func hides_target_body() -> bool:
+	return bool(VIEWS[view].get("hide_body", false))
+
+
+## 撞击时要不要抖这个视角（侧视 / 俯视是观察用的，不抖）
+func wants_shake() -> bool:
+	return bool(VIEWS[view]["shake"])
+
+
+## 切视角：记下当前机位和视点，用来做过渡
+##
+## 车身显隐也在这里管 —— 谁改视角谁负责同步，
+## 不然「命令行指定视角」和「按键切换」两条路会走出两种结果。
+func _apply_view(instant: bool) -> void:
+	fov = float(VIEWS[view]["fov"])
+	if target != null and target.has_method("set_body_visible"):
+		target.set_body_visible(not bool(VIEWS[view].get("hide_body", false)))
+	if instant:
+		_blend = 0.0
+		_initialized = false
+		return
+	_blend_from_pos = global_position
+	_blend_from_look = _look_pos if _initialized else global_position
+	_blend = BLEND_TIME
 
 
 func _process(delta: float) -> void:
@@ -27,51 +127,74 @@ func _process(delta: float) -> void:
 		return
 
 	var tp := target.global_position
+	var tb := target.global_transform.basis
+	var spec: Dictionary = VIEWS[view]
+	var kind := str(spec["kind"])
 
-	if debug_view == 1:
-		global_position = tp + Vector3(4.6, 1.9, 3.4)
-		look_at(tp + Vector3(0, 0.85, 0), Vector3.UP)
-		fov = 55.0
-		return
-
-	if debug_view == 2:
-		# 俯视：直接看清赛道走廊的分层与边界
-		global_position = tp + Vector3(0, 60.0, 0)
-		look_at_from_position(tp + Vector3(0, 60.0, 0), tp, Vector3.FORWARD)
-		fov = 60.0
-		return
-
-	var fwd := -target.global_transform.basis.z
+	# 车头方向（水平面）。车头朝 -Z。
+	var fwd := -tb.z
 	fwd.y = 0.0
 	if fwd.length_squared() < 0.001:
 		fwd = Vector3.FORWARD
 	fwd = fwd.normalized()
 
-	# 速度方向混入一点，漂移时镜头会略微"甩"出去
-	var vel := target.linear_velocity
-	vel.y = 0.0
-	if vel.length() > 5.0:
-		fwd = (fwd * 0.78 + vel.normalized() * 0.22).normalized()
+	var want_pos := Vector3.ZERO
+	var want_look := Vector3.ZERO
 
-	var desired := tp - fwd * distance + Vector3.UP * height
-	if not _initialized:
-		_base_pos = desired
-		_look_pos = tp + fwd * look_ahead
-		_initialized = true
+	match kind:
+		"follow":
+			want_pos = tp - fwd * float(spec["distance"]) + Vector3.UP * float(spec["height"])
+			want_look = tp + fwd * float(spec["look_ahead"]) + Vector3.UP * 1.15
+			if not _initialized:
+				_base_pos = want_pos
+				_look_pos = want_look
+				_initialized = true
+			# 位置和视点各自平滑：镜头不跟车的侧倾，但跟得上车的移动
+			_base_pos = _base_pos.lerp(want_pos, 1.0 - exp(-6.5 * delta))
+			_look_pos = _look_pos.lerp(want_look, 1.0 - exp(-9.0 * delta))
+			want_pos = _base_pos
+			want_look = _look_pos
+		"attached":
+			# 刚性挂车上：位置和朝向都取车身的变换，侧倾俯仰一起跟
+			want_pos = target.global_transform * (spec["offset"] as Vector3)
+			want_look = want_pos + (-tb.z) * 40.0
+		_:
+			# 相对车的固定偏移（侧视 / 俯视）
+			want_pos = tp + tb * (spec["offset"] as Vector3)
+			want_look = tp
 
-	_base_pos = _base_pos.lerp(desired, 1.0 - exp(-6.5 * delta))
-	global_position = _base_pos
-	var look_target := tp + fwd * look_ahead + Vector3.UP * 1.15
-	_look_pos = _look_pos.lerp(look_target, 1.0 - exp(-9.0 * delta))
-	if global_position.distance_to(_look_pos) > 0.6:
-		look_at(_look_pos, Vector3.UP)
+	# 切换视角的过渡
+	if _blend > 0.0:
+		_blend = maxf(0.0, _blend - delta)
+		var k := 1.0 - _blend / BLEND_TIME
+		want_pos = _blend_from_pos.lerp(want_pos, k)
+		want_look = _blend_from_look.lerp(want_look, k)
 
-	fov = lerpf(66.0, 82.0, clampf(target.speed / 46.0, 0.0, 1.0))
+	if kind == "attached":
+		# 车内 / 车头：相机基向量直接用车身的，视线才会随车身侧倾
+		global_transform = Transform3D(tb, want_pos)
+	else:
+		global_position = want_pos
+		_aim(want_pos, want_look)
+
 	_apply_shake(delta)
+
+
+## 对准目标点。视线正好竖直时 look_at 会报错（up 向量和视线平行），单独处理。
+func _aim(pos: Vector3, look: Vector3) -> void:
+	var d := look - pos
+	if d.length_squared() < 0.0001:
+		return
+	if absf(d.normalized().dot(Vector3.UP)) > 0.999:
+		look_at_from_position(pos, look, Vector3.FORWARD)
+	else:
+		look_at(look, Vector3.UP)
 
 
 ## 撞击震动：位置抖动 + 轻微滚转
 func shake(amount: float) -> void:
+	if not wants_shake():
+		return
 	_shake = clampf(_shake + amount, 0.0, 1.0)
 
 

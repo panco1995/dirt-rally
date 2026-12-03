@@ -248,6 +248,22 @@ func _update_wheel_visuals() -> void:
 			mi.global_position = attach - up * WHEEL_REST
 
 
+## 显示 / 隐藏车身网格（第一人称视角用）。
+##
+## 车模没有内饰，相机坐进车厢只会看到窗框和后视镜 ——
+## 第一人称视角要把车身整个藏起来，才是干净的驾驶视野。
+## 轮子的外观网格也一起藏：车内视角贴着前轮，能看到一大坨黑色轮拱。
+func set_body_visible(v: bool) -> void:
+	var body := get_node_or_null("Body")
+	if body is VisualInstance3D:
+		(body as VisualInstance3D).visible = v
+	for c in get_children():
+		if c is VehicleWheel3D:
+			for gc in c.get_children():
+				if gc is MeshInstance3D:
+					(gc as MeshInstance3D).visible = v
+
+
 ## 放到指定地面高度上（出生/复位时用，避免悬着落下把行程压死）
 ##
 ## ground_normal 是该点的地面法线，用来把车身的俯仰/侧倾对齐路面坡度。

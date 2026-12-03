@@ -35,6 +35,11 @@ func push_message(text: String, duration: float = 2.0, color: Color = ACCENT) ->
 		_messages.pop_front()
 
 
+## 当前有哪些提示（门禁 / 调试用）
+func messages() -> Array:
+	return _messages
+
+
 ## 清掉所有临时提示。
 ##
 ## 暂停菜单要用：提示文字画在屏幕正中偏下，而暂停菜单也居中 ——

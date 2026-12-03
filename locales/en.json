@@ -52,6 +52,7 @@
   "action.handbrake": "Handbrake",
   "action.reset_car": "Reset",
   "action.toggle_hud": "HUD",
+  "action.camera": "Camera",
   "key.space": "Space",
   "key.enter": "Enter",
   "difficulty.easy": "Easy",
@@ -81,5 +82,13 @@
   "load.ready": "Ready",
   "result.total_time": "Total",
   "result.best_lap": "Best",
-  "result.rank": "Pos"
+  "result.rank": "Pos",
+  "view.chase": "Chase",
+  "view.close": "Close Chase",
+  "view.hood": "Bonnet",
+  "view.cockpit": "Cockpit",
+  "view.far": "Far Chase",
+  "view.side": "Side",
+  "view.top": "Top-down",
+  "hud.view": "Camera: %s"
 }

@@ -52,6 +52,7 @@
   "action.handbrake": "手刹",
   "action.reset_car": "复位",
   "action.toggle_hud": "HUD",
+  "action.camera": "切换视角",
   "key.space": "空格",
   "key.enter": "回车",
   "difficulty.easy": "简单",
@@ -81,5 +82,13 @@
   "load.ready": "准备就绪",
   "result.total_time": "总用时",
   "result.best_lap": "最快圈",
-  "result.rank": "名次"
+  "result.rank": "名次",
+  "view.chase": "追尾",
+  "view.close": "近身追尾",
+  "view.hood": "引擎盖",
+  "view.cockpit": "车内",
+  "view.far": "远景追尾",
+  "view.side": "侧视",
+  "view.top": "俯视",
+  "hud.view": "视角：%s"
 }

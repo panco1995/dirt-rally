@@ -436,6 +436,11 @@ func _parse_cmdline() -> void:
 			# 也方便 CI 逐张跑。未知 id 会在 _apply_map 里回落到第一张图。
 			_selection["map"] = args[i + 1]
 			i += 1
+		elif args[i] == "--view" and i + 1 < args.size():
+			# 直接指定视角 id（chase / close / hood / cockpit / far / side / top）
+			# 配合 --shot 用来逐个视角截图核对
+			_selection["view"] = args[i + 1]
+			i += 1
 		elif args[i] == "--car" and i + 1 < args.size():
 			# 直接指定车型 id（跳过菜单）。配合 --nomenu 用来单独验证某台车。
 			# 未知 id 会在 _apply_car 里回落到第一台。
@@ -699,13 +704,20 @@ func _build_hud() -> void:
 	camera.name = "Camera"
 	add_child(camera)
 	camera.setup(player)
+	# 命令行指定的视角（--view <id>）
+	var want_view := _selection.get("view", "") as String
+	if not want_view.is_empty():
+		for i in CameraRig.VIEWS.size():
+			if str(CameraRig.VIEWS[i]["id"]) == want_view:
+				camera.set_view(i)
+				break
+	# 调试用的机位开关，现在直接对应到视角表里的下标
 	if _close_cam:
-		camera.distance = 4.4
-		camera.height = 2.0
+		camera.set_view(1)     ## 近身追尾
 	if _side_cam:
-		camera.debug_view = 1
+		camera.set_view(5)     ## 侧视
 	if _top_cam:
-		camera.debug_view = 2
+		camera.set_view(6)     ## 俯视
 		hud.visible = false
 
 	audio = EngineAudio.new()
@@ -772,7 +784,7 @@ func _physics_process(delta: float) -> void:
 func _on_player_impact(strength: float) -> void:
 	if sfx:
 		sfx.play_impact(strength)
-	if camera and camera.debug_view == 0:
+	if camera:
 		camera.shake(strength)
 
 
@@ -839,6 +851,16 @@ func _handle_input() -> void:
 		_reset_to_checkpoint()
 	if Input.is_action_just_pressed("toggle_hud") and hud:
 		hud.visible = not hud.visible
+	if Input.is_action_just_pressed("camera") and camera:
+		_cycle_camera()
+
+
+## 切换视角，并在 HUD 上提示一下当前是哪个视角
+func _cycle_camera() -> void:
+	camera.cycle_view()
+	if hud:
+		hud.push_message(I18n.t("hud.view") % I18n.t(camera.view_name_key()), 1.4,
+			Color(0.85, 0.92, 1.0))
 
 
 func _reset_to_checkpoint() -> void:
