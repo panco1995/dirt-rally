@@ -115,12 +115,19 @@ static func build_arrow_board_mesh(lib: MaterialLib) -> ArrayMesh:
 ## `along_path` 的 yaw_follow 让局部 Z 对齐赛道切线（局部 X 是横跨赛道的方向），
 ## 早先栅栏的长轴在 X，于是每段栅栏都是**垂直插在路边**的 —— 一排栅栏像栅栏牙。
 ## 改成 Z 之后才是沿着赛道铺过去的一排。
+##
+## 段长是**唯一的一份**：网格、摆放时的坡度测量、门禁的基线都用它，
+## 三处各写一份的话，改了网格忘了改基线，门禁就会拿错基线误判。
+const FENCE_SEG_LEN := 2.30
+const RAILING_SEG_LEN := 3.40
+
+
 static func build_fence_mesh(lib: MaterialLib) -> ArrayMesh:
 	var b := MeshBuilder.new()
 	for sz: float in [-1.1, 1.1]:
 		b.add_cylinder(Vector3(0, 0, sz), Vector3(0, 1.05, sz), 0.06, lib.wood_mat, 6, true, 0.05)
-	b.add_box(Vector3(0, 0.86, 0), Vector3(0.05, 0.10, 2.30), lib.wood_mat)
-	b.add_box(Vector3(0, 0.48, 0), Vector3(0.05, 0.09, 2.30), lib.wood_mat)
+	b.add_box(Vector3(0, 0.86, 0), Vector3(0.05, 0.10, FENCE_SEG_LEN), lib.wood_mat)
+	b.add_box(Vector3(0, 0.48, 0), Vector3(0.05, 0.09, FENCE_SEG_LEN), lib.wood_mat)
 	return b.build()
 
 
@@ -133,8 +140,8 @@ static func build_fence_mesh(lib: MaterialLib) -> ArrayMesh:
 ## 局部 Z 是长轴（跟赛道切线同向），理由同 build_fence_mesh。
 static func build_iron_railing_mesh(lib: MaterialLib) -> ArrayMesh:
 	var b := MeshBuilder.new()
-	b.add_box(Vector3(0, 0.90, 0), Vector3(0.10, 0.22, 3.40), lib.metal_mat)
-	b.add_box(Vector3(0, 0.46, 0), Vector3(0.10, 0.18, 3.40), lib.metal_mat)
+	b.add_box(Vector3(0, 0.90, 0), Vector3(0.10, 0.22, RAILING_SEG_LEN), lib.metal_mat)
+	b.add_box(Vector3(0, 0.46, 0), Vector3(0.10, 0.18, RAILING_SEG_LEN), lib.metal_mat)
 	b.add_box(Vector3(0, 0.54, 0), Vector3(0.16, 1.08, 0.16), lib.metal_mat)
 	return b.build()
 
@@ -395,7 +402,11 @@ static func scatter(world_size: float, heights: PackedFloat32Array, res: int, pa
 ##   both_sides  两侧都放；只放单侧时用 side（-1 左 / +1 右）
 ##   yaw_follow  朝向是否跟着赛道切线（轮胎墙是圆的，可以不跟）
 ##   sink        往下埋多少（斜坡上防止悬空）
-static func along_path(path: TrackPath, heights: PackedFloat32Array, res: int, world_size: float, offset: float, spacing: int, yaw_follow: bool = true, both_sides: bool = true, side: float = 1.0, sink: float = 0.0) -> Dictionary:
+##   follow_slope 朝向是否**连坡度**一起跟（护栏要，标柱 / 旗帜 / 轮胎墙不要）
+##   slope_len   follow_slope 时量坡度用的段长（米）：
+##                护栏自己两端的地面对齐了，横杆才跟地面平行。
+##                传 0 就退回用赛道中线的坡度（不推荐，见 _slope_basis）。
+static func along_path(path: TrackPath, heights: PackedFloat32Array, res: int, world_size: float, offset: float, spacing: int, yaw_follow: bool = true, both_sides: bool = true, side: float = 1.0, sink: float = 0.0, follow_slope: bool = false, slope_len: float = 0.0) -> Dictionary:
 	var xforms: Array[Transform3D] = []
 	# 每段的「朝外方向」（从赛道中心指向该段的那一侧）。
 	# 可撞断的道具要用它把感应区挪到外侧 —— 提前触发，车才撞得穿而不是被弹停。
@@ -416,10 +427,47 @@ static func along_path(path: TrackPath, heights: PackedFloat32Array, res: int, w
 			var q := p + right * (offset * side_f)
 			var h := WorldGen.sample_height(heights, res, world_size, q.x, q.z)
 			var basis := Basis(Vector3.UP, yaw) if yaw_follow else Basis.IDENTITY
+			if yaw_follow and follow_slope:
+				basis = _slope_basis(heights, res, world_size, q, tan, slope_len)
 			xforms.append(Transform3D(basis, Vector3(q.x, h - sink, q.z)))
 			# right = -basis.x（推导见 README「道具的朝向」），所以朝外方向是 -basis.x * side
 			outward.append((-basis.x * signf(side_f)).normalized() if yaw_follow else right * signf(side_f))
 	return {"xforms": xforms, "cols": [], "outward": outward}
+
+
+## 顺着**当地地面**坡度的基向量：局部 Z 跟地面平行，局部 X 仍是水平的横跨方向。
+##
+## 坡度不能取赛道中线的 grade_profile：
+##   护栏在离中线 6.0 m 处，已经出了路面（半宽 4.0 m），
+##   落在「路面 → 自然地形」的过渡带上，那里的地面坡度跟中线不一样
+##   （实测差到 2.8°，用中线坡度的话护栏两端还差 11 cm 高低）。
+##   所以改成量**这段护栏自己两端**的地面高度：差值除以段长就是这段的地面坡度，
+##   两端正好落在地面上（横杆跟地面平行 → 斜坡上也是连贯的）。
+##
+## 立柱会跟着一起倾斜 —— 立柱垂直于**斜面**，跟真实坡道上的护栏一个道理。
+static func _slope_basis(heights: PackedFloat32Array, res: int, world_size: float, center: Vector3, tan: Vector3, seg_len: float) -> Basis:
+	var yaw := atan2(tan.x, tan.z)
+	var grade := 0.0
+	if seg_len > 0.01:
+		var half := seg_len * 0.5
+		var a := center - tan * half
+		var b := center + tan * half
+		var ha := WorldGen.sample_height(heights, res, world_size, a.x, a.z)
+		var hb := WorldGen.sample_height(heights, res, world_size, b.x, b.z)
+		grade = (hb - ha) / seg_len
+	else:
+		# 没给段长就量不出这段的坡度。退成水平 = 斜坡上的台阶，
+		# 所以这里必须喊一声，不能静默退化。
+		push_warning("PropFactory._slope_basis: 没给段长，护栏退回水平（斜坡上会变成台阶）")
+	var fwd := Vector3(tan.x, grade, tan.z)
+	if fwd.length_squared() < 1e-6:
+		return Basis(Vector3.UP, yaw)
+	fwd = fwd.normalized()
+	# 局部 X：跟原来 Basis(UP, yaw) 的 X 完全一致（水平、垂直于赛道）
+	var x_axis := Vector3(tan.z, 0.0, -tan.x).normalized()
+	# 局部 Y = 当地地面法线：fwd × x_axis，平地时正好是 UP
+	var y_axis := fwd.cross(x_axis).normalized()
+	return Basis(x_axis, y_axis, fwd)
 
 
 ## 弯道提示牌：只立在急弯外侧，一个弯一块。
@@ -561,7 +609,7 @@ static func prop_types(lib: MaterialLib, seed_v: int, world_size: float, heights
 			"mesh": func() -> ArrayMesh: return build_fence_mesh(lib),
 			"shape": SHAPE_FENCE,
 			"place": func() -> Dictionary:
-				return along_path(pt, hs, rs, ws, 6.0, 2, true, true, 1.0, 0.10),
+				return along_path(pt, hs, rs, ws, 6.0, 2, true, true, 1.0, 0.10, true, FENCE_SEG_LEN),
 			"breakable": true,
 			# 封闭赛道用铁栅栏，木栅栏就不放了（两种不同时出现）
 			"only_barrier": "fence",
@@ -619,7 +667,7 @@ static func prop_types(lib: MaterialLib, seed_v: int, world_size: float, heights
 			"mesh": func() -> ArrayMesh: return build_iron_railing_mesh(lib),
 			"shape": SHAPE_IRON_RAILING,
 			"place": func() -> Dictionary:
-				return along_path(pt, hs, rs, ws, 6.0, 2, true, true, 1.0, 0.10),
+				return along_path(pt, hs, rs, ws, 6.0, 2, true, true, 1.0, 0.10, true, RAILING_SEG_LEN),
 		})
 
 	# 拦车道具二选一：木栅栏（开放赛道）或者铁栅栏（封闭赛道），**不同时出现**。

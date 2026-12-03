@@ -41,6 +41,7 @@ GATES := \
 	test_road_uv \
 	test_race \
 	test_prop_collision \
+	test_prop_slope \
 	test_audio \
 	test_menu \
 	test_menu_flow \
@@ -127,7 +128,7 @@ help:
 	@echo ""
 	@echo "  单个门禁（名字见 make gates-list）："
 	@echo "    make test_spawn_fit / test_countdown_hold / test_track / test_maps / test_road_uv"
-	@echo "    make test_race / test_prop_collision / test_audio / test_menu / test_menu_flow"
+	@echo "    make test_race / test_prop_collision / test_prop_slope / test_audio / test_menu / test_menu_flow"
 	@echo "    make test_pause_menu / test_pause_flow / test_i18n / test_camera_views / test_camera_distance / test_previews / test_breakable_fence"
 	@echo "    make test_ai_long_run / test_ai_seeds / test_ai_hard_track / test_ai_safety"
 	@echo ""
@@ -206,8 +207,13 @@ test_road_uv:
 test_race:
 	@$(call RUN_GATE,test_race,--fixed-fps 60)
 
+# 道具碰撞门禁：车撞到障碍物不能穿过去。
 test_prop_collision:
 	@$(call RUN_GATE,test_prop_collision,--fixed-fps 60)
+
+# 护栏坡度门禁：护栏必须跟着路面坡度走，不能在斜坡上变成一级级台阶。
+test_prop_slope:
+	@$(call RUN_GATE,test_prop_slope,--fixed-fps 60)
 
 test_audio:
 	@$(call RUN_GATE,test_audio,--fixed-fps 60)
