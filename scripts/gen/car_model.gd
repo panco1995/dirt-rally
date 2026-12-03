@@ -60,6 +60,30 @@ var wheels: Array = []                  ## Array[WheelSpec]，4 个
 var source := ""                        ## 来源文件（写进 README 的致谢用）
 
 
+## 生成一个「只用来显示」的整车节点：车身 + 四个轮子，没有物理。
+##
+## 选车页的预览要用它 —— 预览不需要 VehicleBody3D、悬挂、扬尘粒子那些，
+## 建一套完整的物理车去预览纯属浪费（而且物理车一进场景就开始掉重力）。
+func build_display_node() -> Node3D:
+	var root := Node3D.new()
+	root.name = "CarDisplay"
+	if body_mesh != null:
+		var body := MeshInstance3D.new()
+		body.name = "Body"
+		body.mesh = body_mesh
+		root.add_child(body)
+	for w in wheels:
+		var spec := w as WheelSpec
+		if spec.mesh == null:
+			continue
+		var mi := MeshInstance3D.new()
+		mi.name = "Wheel"
+		mi.mesh = spec.mesh
+		mi.position = spec.center
+		root.add_child(mi)
+	return root
+
+
 ## 取一份车模（带缓存）。path 指向 FBX。
 static func get_model(path: String) -> CarModel:
 	if _cache.has(path):

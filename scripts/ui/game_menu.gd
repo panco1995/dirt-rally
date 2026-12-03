@@ -154,6 +154,7 @@ var _control_buttons: Dictionary = {}
 var _mode_id := "race"
 var _car_id := "suv"
 var _map_id := "desert"
+var _car_preview: CarPreview = null   ## 选车页右侧的车模预览
 
 
 func _ready() -> void:
@@ -256,7 +257,9 @@ func _build_ui() -> void:
 		{"key": MODES[1]["name"], "enabled": MODES[1]["enabled"],
 			"cb": func(): _select_mode(MODES[1]["id"])},
 	])
-	_build_page(Page.CAR, "menu.car", _car_items())
+	_car_preview = CarPreview.new()
+	_car_preview.name = "CarPreview"
+	_build_page(Page.CAR, "menu.car", _car_items(), false, false, false, _car_preview)
 	_build_page(Page.MAP, "menu.map", _map_items())
 	_build_page(Page.SETTINGS, "menu.settings", [
 		{"key": "menu.controls", "enabled": true, "cb": func(): _push(Page.CONTROLS)},
@@ -316,7 +319,7 @@ func _spacer(h: int) -> Control:
 
 
 ## big = true 时用主菜单的大标题样式（游戏名 + 英文副标题）
-func _build_page(page: int, page_title: String, options: Array, big: bool = false, scroll: bool = false, info: bool = false) -> void:
+func _build_page(page: int, page_title: String, options: Array, big: bool = false, scroll: bool = false, info: bool = false, side_panel: Control = null) -> void:
 	var host := VBoxContainer.new()
 	host.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	host.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -356,10 +359,24 @@ func _build_page(page: int, page_title: String, options: Array, big: bool = fals
 		host.add_child(ibox)
 		_info_items[page] = ibox
 
+	# 侧栏页（选车页）：选项列在左，预览面板在右。
+	# 预览是「看着选车」，不该被挤到按钮下面去。
+	var side_host: Control = host
+	if side_panel != null:
+		var row := HBoxContainer.new()
+		row.alignment = BoxContainer.ALIGNMENT_CENTER
+		row.add_theme_constant_override("separation", 30)
+		host.add_child(row)
+		var col := VBoxContainer.new()
+		col.add_theme_constant_override("separation", 8)
+		row.add_child(col)
+		row.add_child(side_panel)
+		side_host = col
+
 	var list: Array[Button] = []
 	# 可滚动页：按钮列表放进 ScrollContainer，条目再多也不会顶出屏幕。
 	# 「恢复默认」「返回」这类固定操作留在容器外，始终可见。
-	var items_host: Control = host
+	var items_host: Control = side_host
 	if scroll:
 		var sc := ScrollContainer.new()
 		sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -436,6 +453,10 @@ func _make_option_button(o: Dictionary) -> Button:
 	var cb: Callable = o.get("cb", Callable())
 	if cb.is_valid():
 		b.pressed.connect(cb)
+	# 焦点回调：选车页用它把「当前聚焦的车」同步给右侧的预览面板
+	var on_focus: Callable = o.get("on_focus", Callable())
+	if on_focus.is_valid():
+		b.focus_entered.connect(on_focus)
 	return b
 
 
@@ -568,6 +589,9 @@ func _show_page(page: int) -> void:
 	for p in _pages.keys():
 		(_pages[p] as Control).visible = (p == page)
 	_refresh_dynamic(page)
+	if page == Page.CAR:
+		# 先摆上当前选中的车（键盘导航时焦点事件会接着刷新）
+		_preview_car(_car_id)
 	_focus_first(page)
 
 
@@ -706,8 +730,20 @@ func _car_items() -> Array:
 			"key": c["name"],
 			"enabled": c["enabled"],
 			"cb": func(): _select_car(str(c["id"])),
+			# 焦点移到这台车时，右边预览就换成它
+			"on_focus": func(): _preview_car(str(c["id"])),
 		})
 	return out
+
+
+## 把预览面板换成指定车型的车模
+func _preview_car(id: String) -> void:
+	if _car_preview == null:
+		return
+	for c: Dictionary in CARS:
+		if str(c["id"]) == id:
+			_car_preview.show_car(CarModel.get_model(str(c["model"])))
+			return
 
 
 func _launch() -> void:

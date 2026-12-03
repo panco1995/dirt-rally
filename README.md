@@ -447,6 +447,33 @@ AI 用的 `max_lateral_accel := 10.0` 比实测值保守，所以 AI 反而开�
 命令行 `--car <id>` 可以跳过菜单直接指定（配合 `--nomenu` 单独验证某台车）。
 AI 拿玩家没选的那几台车，一台一个车型，场上好认。
 
+### 选车页的车模预览
+
+选车页右边挂一个 `CarPreview`（`scripts/ui/car_preview.gd`）：一个独立的
+`SubViewport` + `own_world_3d`，车在展台上慢慢转，焦点移到哪台车就换哪台。
+
+**为什么用独立视口**：菜单是 Control 叠在游戏画面上的。把车直接塞进游戏世界，
+它会被地形高度、比赛相机的雾、天空盒一起影响，看着不像「展厅里的展车」，
+还可能被赛道上的道具挡住。独立视口给它一个干净的世界：自己的背景、自己的灯光。
+
+**为什么不用 VehicleBody3D**：预览不需要悬挂、驱动力、扬尘粒子那些。
+建一套完整的物理车去预览纯属浪费 —— 而且物理车一进场景就开始掉重力。
+所以 `CarModel.build_display_node()` 单独拼一个「只有网格」的节点。
+
+**换车不卡**：车模的加载和拆分只要 8~11 ms（实测七台共 62 ms），
+所以焦点一变就现加载，不用预加载也不用转圈。
+
+**两个坑**
+
+- `_ready()` 里节点还没进树，`Camera3D.look_at()` 会报 "Node not inside tree"，
+  必须用 `look_at_from_position()`。用错了相机会背对车，预览一片空白。
+- 暂停菜单也建了选车页（虽然永远不显示）。视口的
+  `render_target_update_mode` 要用 `UPDATE_WHEN_VISIBLE` 而不是 `UPDATE_ALWAYS` ——
+  否则那个看不见的视口每帧都画一遍，白费。
+
+门禁 `tools/test_car_preview.gd` 盯着：预览面板在不在、进页时是不是当前选中的车、
+焦点换了预览跟不跟、预览里有没有混进带物理的车。
+
 **第三方资源**
 
 | 资源 | 来源 | 许可 |
@@ -471,6 +498,7 @@ scripts/
   game_settings.gd 用户设置持久化：难度 + 按键绑定（user://settings.cfg）
   ui/
     game_menu.gd   菜单系统：主菜单六页 + 设置 / 控制 / 难度 / 语言 + 暂停与结算页 + 键盘导航 + 按键捕获
+    car_preview.gd 选车页右侧的车模预览：独立 SubViewport + 展台灯光 + 慢速旋转
     menu_theme.gd  两个菜单共用的字体 / 配色 / 按钮样式
     loading_screen.gd 加载页：动态进度条 + 阶段文案 + 按任意键开始
   gen/
