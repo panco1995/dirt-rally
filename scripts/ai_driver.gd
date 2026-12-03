@@ -22,6 +22,38 @@ var _parked := false       ## 车是否已被本驱动驻车（倒计时期间�
 var recoveries := 0        ## 自动救援次数（诊断用）
 var _speed_profile := PackedFloat32Array()   ## 每个赛道采样点的目标速度 (m/s)
 
+## ── 前车避让 ──
+## AI 之间是会互相碰撞的（都在 layer 1），但寻线逻辑原本完全不知道有车。
+## 后果实测：三台 AI 挤在 4 m 内、朝同一方向、油门全开、速度全为 0 ——
+## 互相顶着谁都动不了，而且它们的目标速度还是 23.6 m/s，所以没有任何人
+## 会主动松油门或倒车。整场比赛就卡在那里。
+##
+## 三层处理，从轻到重：
+##   1) 前车限速：同向前方有车就压低目标速度，不再全油门去顶
+##   2) 摆脱倒车：自己几乎静止而油门开着却动不了 → 挂倒挡退一段
+##   3) 救援：以上都不行（翻车 / 卡在坎上）→ 交给 _check_stuck 放回赛道
+var _reverse_timer := 0.0  ## >0 时正在执行「倒车摆脱」
+var _bump_timer := 0.0     ## 油门开着但速度极低的持续时间（比 _stuck_timer 更敏感）
+## 前车检测：车身前方这个扇区里有车，就认为被挡
+const AVOID_PROBE_LEN := 9.0    ## 向前探多远（米）
+const AVOID_PROBE_HALF := 2.6   ## 探测扇形的半宽（米）
+const AVOID_MIN_SPEED := 0.55   ## 前车速度低于此比例时，限速生效
+## 避让时的最低爬行速度。再低就会死锁（详见 _probe_blocker 里的说明）。
+## 取 4.0 m/s：足够让 AI 绕过停着的车，又不至于撞上去。
+const CRAWL_SPEED := 4.0
+
+## 车头与目标方向的夹角（弧度）。超过这些阈值就进入「先转向、别急着加速」模式。
+##
+## 为什么需要：AI 冲出赛道后车头可能横过来（实测与赛道切线夹角 78°），
+## 此时对着正侧方的目标点满舵 + 全油门只会推头，车永远转不回来。
+##   TURN_SLOW_ANGLE   超过它开始限速（约 30°）
+##   HEAVY_TURN_ANGLE  超过它直接倒车调头（约 72°）
+const TURN_SLOW_ANGLE := 0.52
+const HEAVY_TURN_ANGLE := 1.26
+## 摆脱倒车：持续这个时长动不了就倒车
+const BUMP_TRIGGER := 1.8
+const REVERSE_TIME := 1.1
+
 
 func setup(p_car: RallyCar, p_path: TrackPath) -> void:
 	car = p_car
@@ -144,15 +176,138 @@ func _physics_process(delta: float) -> void:
 	var ang := atan2(fwd.cross(to_aim).y, fwd.dot(to_aim))
 	car.steer = clampf(-ang * 2.0, -1.0, 1.0)
 
+	# ── 车头横死保护 ──
+	#
+	# 现象：AI 冲出去后车头横在赛道上（与赛道切线夹角 >70°），
+	#       对着正侧方的目标点油门全开 + 满舵，但前轮转角不够把车拉回来，
+	#       于是原地僵住 —— 速度 0.03 m/s、throttle 1.0、steer 1.0。
+	#       实测三台 AI 会同时这样卡死在同一段弯道前，整场比赛停摆。
+	#
+	# 处理：夹角过大时**先减速**，让车有速度余量转向；夹角更极端时倒车调头。
+	#       满舵 + 高速 = 推头（前轮打滑），反而转不过来。
+	var aim_ang := absf(ang)
+	if aim_ang > HEAVY_TURN_ANGLE:
+		# 太歪了：倒车 + 反打方向，把车头拉回来
+		var rev_speed := maxf(car.speed, 0.0)
+		if rev_speed < 6.0:
+			car.throttle = 0.0
+			car.brake_input = 1.0          ## 低速 + 刹车 = 倒挡（见 car.gd）
+			car.steer = signf(ang)         ## 倒车时方向反过来才对
+			car.handbrake = false
+			_check_stuck(delta)
+			return
+		# 速度还高：先大力减速，别急着转
+		car.throttle = 0.0
+		car.brake_input = 1.0
+		car.steer = clampf(-ang * 2.0, -1.0, 1.0)
+		car.handbrake = false
+		_check_stuck(delta)
+		return
+
 	# 目标速度直接取速度剖面：剖面里已经包含弯道限速、刹车前瞻与坡度修正
 	var target_speed := target_speed_at(target_index)
 
+	# 车头歪了就限速：转向需要速度余量，但满舵 + 高速只会推头。
+	# 这一段必须放在 target_speed 定义之后。
+	if aim_ang > TURN_SLOW_ANGLE:
+		var span := maxf(HEAVY_TURN_ANGLE - TURN_SLOW_ANGLE, 0.01)
+		var cap_turn := maxf(CRAWL_SPEED, 9.0 * (1.0 - (aim_ang - TURN_SLOW_ANGLE) / span))
+		target_speed = minf(target_speed, cap_turn)
+
+	# 前车避让：同向前方有慢车就压低目标速度。
+	# 必须在算 throttle 之前生效，否则还是全油门去顶。
+	var blocker_speed := _probe_blocker()
+	if blocker_speed >= 0.0:
+		target_speed = minf(target_speed, blocker_speed)
+
 	var spd := car.speed
+
+	# 摆脱倒车：油门开着却几乎不动，说明被顶住了 / 顶在坎上。
+	# 挂倒挡退一小段，让出空间再重新加速。
+	# 只靠「松油门」解决不了 —— 后车推着前车，前车也被地形卡住时谁也不动。
+	if _reverse_timer > 0.0:
+		_reverse_timer -= delta
+		car.throttle = 0.0
+		car.brake_input = 1.0      ## 低速 + 刹车 = car.gd 的倒挡分支
+		car.steer = 0.0
+		car.handbrake = false
+		_check_stuck(delta)
+		return
+
+	if spd < 1.0 and car.throttle > 0.5:
+		_bump_timer += delta
+		if _bump_timer > BUMP_TRIGGER:
+			_bump_timer = 0.0
+			_reverse_timer = REVERSE_TIME
+			return
+	else:
+		_bump_timer = maxf(0.0, _bump_timer - delta * 0.5)
+
 	car.throttle = clampf((target_speed - spd) * 0.45, 0.0, 1.0)
 	car.brake_input = clampf((spd - target_speed - 1.5) * 0.30, 0.0, 1.0)
 	car.handbrake = false
 
 	_check_stuck(delta)
+
+
+## 探车身前方有没有车（含玩家车），返回建议的目标速度上限；没有车返回 -1。
+##
+## 不用射线：AI 之间同层，射线会打到自己。直接遍历所有对手的车距 × 是否在前方，
+## 数量只有 4 台，比物理查询更简单也更可控。
+##
+## 判据是「在车身前方向的锥形区里」：纵向 0~AVOID_PROBE_LEN，
+## 横向 ±AVOID_PROBE_HALF。横向用宽一点（2.6 m ≈ 一个半车宽），
+## 这样并排但不完全对齐的车也会被算进来 —— 那种情况下强行加速只会侧面刮上去。
+func _probe_blocker() -> float:
+	if car == null:
+		return -1.0
+	var me := car.global_position
+	var gt := car.global_transform
+	var fwd := -gt.basis.z
+	fwd.y = 0.0
+	if fwd.length_squared() < 0.001:
+		return -1.0
+	fwd = fwd.normalized()
+	var right := fwd.cross(Vector3.UP).normalized()
+
+	var best := -1.0           ## 最近那台车允许的速度上限
+	var best_long := 1e9
+	var others: Array = _opponents()
+	for other in others:
+		if other == null or not is_instance_valid(other) or other == car:
+			continue
+		var opos: Vector3 = other.global_position
+		var rel: Vector3 = opos - me
+		rel.y = 0.0
+		var lon: float = rel.dot(fwd)
+		if lon <= 0.0 or lon > AVOID_PROBE_LEN:
+			continue
+		var lat: float = absf(rel.dot(right))
+		if lat > AVOID_PROBE_HALF:
+			continue
+		# 只避让比我慢的：前车比我快，跟着它跑就行
+		var ospeed: float = other.speed
+		if ospeed > car.speed + 1.0:
+			continue
+		# 越近越保守：贴着的时候限到前车速度的 55%，远处给 95%
+		var t := clampf(lon / AVOID_PROBE_LEN, 0.0, 1.0)
+		#
+		# ⚠️ 这里必须给下限。写成 cap = ospeed * 系数 的话，
+		#    前车速度为 0（玩家停车 / 前车卡住）会把 cap 压到 0，
+		#    后车就永远限速到 0 —— 死锁，两台车互相等一辈子。
+		#    实测这个 bug 让 ai0 在索引 167 原地振荡 200 秒、1 圈都跑不完。
+		#    下限的意义是「允许我以低速贴着前车绕过去」，而不是「等前车走」。
+		var cap := maxf(CRAWL_SPEED, ospeed * lerpf(AVOID_MIN_SPEED, 0.95, t))
+		if lon < best_long:
+			best_long = lon
+			best = cap
+	return best
+
+
+## 场上所有可能与我对撞的车（AI + 玩家）。
+## 用 group 而不是让 main 传引用：AIDriver 不该知道场上有几台车、谁是谁。
+func _opponents() -> Array:
+	return car.get_tree().get_nodes_in_group("race_cars") if car != null and car.is_inside_tree() else []
 
 
 ## 卡死/翻车自动救援：否则车辆侧翻后永远停在那里，整场比赛都结束不了

@@ -20,6 +20,8 @@ const IMPACT_COOLDOWN := 0.22  ## 两次撞击音效的最小间隔（秒）
 const IMPACT_H_SPEED := 6.0    ## 单帧水平速度突变量超过此值(m/s)才判定为撞上障碍
 const IMPACT_H_FULL := 12.0    ## 单帧水平速度突变量达到此值即为满强度
 const IMPACT_V_SPEED := 6.0    ## 落地前垂直速度超过此值(m/s)才判定为硬着陆
+## 参赛车的分组名：AI 的前车避让靠它找到场上的所有车。
+const GROUP_RACE_CARS := "race_cars"
 @export var handbrake_brake := 1.4  ## handbrake rear brake force (x max_brake_force)
 @export var handbrake_grip := 1.0   ## handbrake rear friction param (smaller = more slide)
 @export var handbrake_yaw := 1800.0 ## handbrake yaw assist torque

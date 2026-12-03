@@ -95,6 +95,9 @@ static func build_car(lib: MaterialLib, paint_color: Color, car_name: String = "
 	car.max_contacts_reported = 4
 	car.collision_layer = 1
 	car.collision_mask = 1 | PropFactory.LAYER_PROP   ## 地形层 + 道具层（不扩的话车会直接穿过岩石和轮胎墙）
+	# 所有参赛车都进这个组：AI 的前车避让靠它找到「场上有哪些车」。
+	# 用组而不是让 main 传数组，是为了让 AIDriver 不必知道场上有几台车、谁是谁。
+	car.add_to_group(RallyCar.GROUP_RACE_CARS)
 
 	var shape := BoxShape3D.new()
 	shape.size = Vector3(1.80, 0.80, 3.90)
