@@ -75,8 +75,15 @@ const MODES := [
 
 ## 可选车辆。
 ##
-## model 指向 assets/cars/ 下的 FBX 车模（Quaternius 低模车包，CC0）。
-## 车模的轮子位置、轮半径、车身尺寸由 CarModel 从几何里算出来，
+## model 指向车模文件，两种来源：
+##   assets/cars/*.fbx     —— Quaternius 低模车包（CC0），原生 Z-up、车头 +Z，
+##                            导入后要补一个 180° 的 Y 翻转（见 CarModel.Convention.FBX）
+##   assets/vehicles/*.glb —— 本项目自己用 Blender 导出的（见
+##                            assets/vehicles/src/blender/build_vehicles.py），
+##                            导出时就是 Y-up、车头 -Z、地面 y=0，不用翻
+##                            （见 CarModel.Convention.GAME）
+##
+## 车模的轮子位置、轮半径、车身尺寸由 CarModel 从模型里算出来，
 ## 所以这里只需要给 id 和显示名，不用手写任何物理参数。
 const CARS := [
 	{"id": "suv", "name": "car.suv", "desc": "car.suv.desc", "enabled": true,
@@ -93,6 +100,11 @@ const CARS := [
 		"model": "res://assets/cars/Taxi.fbx"},
 	{"id": "cop", "name": "car.cop", "desc": "car.cop.desc", "enabled": true,
 		"model": "res://assets/cars/Cop.fbx"},
+	# 自制车模（Blender 导出，坐标已经是游戏约定）
+	{"id": "pickup", "name": "car.pickup", "desc": "car.pickup.desc", "enabled": true,
+		"model": "res://assets/vehicles/RallyPickup.glb", "convention": "game"},
+	{"id": "van", "name": "car.van", "desc": "car.van.desc", "enabled": true,
+		"model": "res://assets/vehicles/SupportVan.glb", "convention": "game"},
 ]
 
 ## 可选地图。
@@ -604,12 +616,36 @@ func _show_page(page: int) -> void:
 		(_pages[p] as Control).visible = (p == page)
 	_refresh_dynamic(page)
 	if page == Page.CAR:
-		# 先摆上当前选中的车（键盘导航时焦点事件会接着刷新）
+		# 先摆上当前选中的车
 		_preview_car(_car_id)
 		_refresh_car_page()
+		# 焦点要落在**当前选中的那台车**上，不能是列表第一台：
+		# 焦点事件会触发 on_focus → _preview_car，
+		# 焦点停在第一台的话，预览会被改回第一台车 ——
+		# 表现就是「高亮的是越野皮卡，右边却还是 SUV」。
+		_focus_item(Page.CAR, CARS, "id", _car_id)
+		return
 	elif page == Page.MAP:
 		_preview_map(_map_id)
 		_refresh_map_page()
+		_focus_item(Page.MAP, MAPS, "id", _map_id)
+		return
+	_focus_first(page)
+
+
+## 把焦点落到列表里**当前选中的那一项**（而不是第一项）。
+##
+## 为什么：选项的 on_focus 会刷新右侧预览，焦点在谁身上，预览就显示谁。
+## 页面打开时如果焦点默认落在第一项，预览会被改回第一项 ——
+## 高亮的那台车和预览里的车对不上。
+func _focus_item(page: int, table: Array, key: String, id: String) -> void:
+	var btns: Array = _buttons.get(page, [])
+	for i in mini(btns.size(), table.size()):
+		if str(table[i][key]) == id:
+			var b := btns[i] as Button
+			if b != null and not b.disabled:
+				b.grab_focus()
+				return
 	_focus_first(page)
 
 
@@ -764,6 +800,10 @@ func _refresh_map_page() -> void:
 
 ## 车辆页的条目：遍历 CARS 表，跟地图页一个套路。
 ## 加一辆车 = 在 CARS 里加一行，不用改建页面的代码。
+##
+## 行高 / 字号比别页小一档：车多了以后（自制车模又加了两台），
+## 9 个按钮按默认的 26 号字排下来，最后一项会被屏幕底边裁掉
+## —— 车辆页是**没有滚动容器**的（列表跟右侧预览并排，滚动会破坏布局）。
 func _car_items() -> Array:
 	var out: Array = []
 	for c: Dictionary in CARS:
@@ -781,6 +821,8 @@ func _car_items() -> Array:
 			# 「选中」用按钮自己的按下样式表示（强调色底 + 橙边），
 			# 不在文字后面加「✓」
 			"toggle": true,
+			"font_size": 22,
+			"row_height": 48,
 		})
 	return out
 
@@ -798,7 +840,8 @@ func _preview_car(id: String) -> void:
 		return
 	for c: Dictionary in CARS:
 		if str(c["id"]) == id:
-			_car_preview.show_car(CarModel.get_model(str(c["model"])))
+			_car_preview.show_car(CarModel.get_model(str(c["model"]),
+				CarModel.convention_from_name(str(c.get("convention", "fbx")))))
 			return
 
 
