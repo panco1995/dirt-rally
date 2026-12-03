@@ -59,17 +59,6 @@ static func build_flag_mesh(lib: MaterialLib) -> ArrayMesh:
 
 ## 路肩标柱：白色杆身 + 橙色顶帽 + 橙色顶牌。
 ## 沿赛道两侧连续排列，给出赛道的垂直边界参照（平面色带给不出纵深信息）。
-static func build_edge_post_mesh(lib: MaterialLib) -> ArrayMesh:
-	var b := MeshBuilder.new()
-	# 杆身
-	b.add_cylinder(Vector3(0, 0, 0), Vector3(0, 1.55, 0), 0.07, lib.post_body_mat, 8)
-	# 上端橙色束环（各方向都能看到）
-	b.add_cylinder(Vector3(0, 1.02, 0), Vector3(0, 1.30, 0), 0.115, lib.marker_mat, 10)
-	# 顶牌：薄板朝向赛道方向，司机正前方看是一块醒目的橙色
-	b.add_box(Vector3(0, 1.62, 0), Vector3(0.07, 0.30, 0.44), lib.marker_mat)
-	return b.build()
-
-
 ## 油桶：竖立的圆柱 + 两道加强箍
 static func build_oil_drum_mesh(lib: MaterialLib, seed_v: int) -> ArrayMesh:
 	var b := MeshBuilder.new()
@@ -135,18 +124,106 @@ static func build_fence_mesh(lib: MaterialLib) -> ArrayMesh:
 	return b.build()
 
 
-## 赛道护栏的一段（3.4 m 长）：两根横梁 + 一根立柱。
+## 铁栅栏的一段（3.4 m 长）：两根横梁 + 一根立柱。
 ##
-## 护栏要**连续**（段与段之间不能有缝），不然车能穿过去 —— 那就不叫封闭赛道了。
-## 摆放时每隔 2 个采样点放一段（3.25 m），段长 3.4 m，重叠 0.15 m 接得上。
+## 铁栅栏是**封闭赛道**的围墙：连续、撞不烂，车只能在墙里跑。
+## 摆放时每隔 2 个采样点放一段（3.25 m），段长 3.4 m，重叠 0.15 m 接得上 ——
+## 段之间不能有缝，不然车能钻过去。
 ##
 ## 局部 Z 是长轴（跟赛道切线同向），理由同 build_fence_mesh。
-static func build_guard_rail_mesh(lib: MaterialLib) -> ArrayMesh:
+static func build_iron_railing_mesh(lib: MaterialLib) -> ArrayMesh:
 	var b := MeshBuilder.new()
-	b.add_box(Vector3(0, 0.88, 0), Vector3(0.10, 0.18, 3.40), lib.wood_mat)
-	b.add_box(Vector3(0, 0.46, 0), Vector3(0.10, 0.15, 3.40), lib.wood_mat)
-	b.add_box(Vector3(0, 0.52, 0), Vector3(0.16, 1.04, 0.16), lib.wood_mat)
+	b.add_box(Vector3(0, 0.90, 0), Vector3(0.10, 0.22, 3.40), lib.metal_mat)
+	b.add_box(Vector3(0, 0.46, 0), Vector3(0.10, 0.18, 3.40), lib.metal_mat)
+	b.add_box(Vector3(0, 0.54, 0), Vector3(0.16, 1.08, 0.16), lib.metal_mat)
 	return b.build()
+
+
+
+
+## ─────────────────────────── 可撞断的道具 ───────────────────────────
+##
+## 开放赛道的木栅栏是「撞得够狠能撞断」的：低速撞上去栅栏不倒、车被弹开；
+## 高速撞上去，这一段栅栏直接断掉，车冲出去 —— 但速度要打折。
+##
+## 实现要点：
+##   1) 道具是一个 StaticBody3D + N 个 CollisionShape3D（每段栅栏一个形状），
+##      MultiMesh 的实例顺序跟碰撞形状的顺序**一一对应**，
+##      所以「撞到第几个形状」= 「撞到第几段栅栏」。
+##   2) body_shape_entered 能拿到对方身体的形状下标 → 直接知道撞的是哪一段。
+##   3) 撞断 = 把那个 CollisionShape3D 禁用 + 把对应的 MultiMesh 实例缩成 0（藏起来）。
+##
+## 为什么要「掉速度」：撞断栅栏不该是白给的 —— 车冲出去了，
+## 但栅栏的木头卸掉的那部分动能得由车来承担，所以按 BREAK_SPEED_KEEP 打折。
+
+## 撞断门槛（m/s）：低于这个速度栅栏不倒，车被弹开
+const BREAK_SPEED := 10.0
+## 感应区往外挪多远（米）：提前触发，车才撞得穿而不是被弹停
+const BREAK_LEAD := 1.3
+## 一次撞断几段（以撞到的那段为中心，前后各这么多段）
+const BREAK_SPREAD := 1
+## 撞断后保留的速度比例：撞断栅栏要吃掉一部分动能
+const BREAK_SPEED_KEEP := 0.6
+
+
+## 把道具接成「可撞断」的：返回要连到 body_shape_entered 的回调。
+##
+## mm     道具的 MultiMesh（实例顺序跟 xforms 一致）
+## body   道具的碰撞体（形状顺序跟 xforms 一致）
+## xforms 摆放变换（用来知道每段在哪儿）
+static func make_breakable(mm: MultiMeshInstance3D, body: StaticBody3D, xforms: Array, outward: PackedVector3Array = PackedVector3Array()) -> Area3D:
+	# ⚠️ Godot 4.7 把碰撞体的 body_entered / body_shape_entered 整个删了
+	# （只有 Area3D 还留着）。所以撞断的检测靠一个**感应区**：
+	# 它跟碰撞体用同一批形状（形状下标一一对应），
+	# body_shape_entered 的 local_shape_index 就是撞到的是第几段。
+	var area := Area3D.new()
+	area.name = "BreakableSensor"
+	area.collision_layer = 0     ## 自己不需要被撞
+	area.collision_mask = 1      ## 只监测车（layer 1）
+	area.monitoring = true
+	for i in xforms.size():
+		var cs := body.get_child(i) as CollisionShape3D
+		if cs == null or cs.shape == null:
+			continue
+		var scs := CollisionShape3D.new()
+		scs.shape = cs.shape.duplicate()
+		# 感应区往外挪 BREAK_LEAD：让「撞断」发生在真正撞上之前，
+		# 否则物理先把车弹停了（速度全丢），车根本冲不出去。
+		var xf := cs.transform
+		if i < outward.size():
+			xf.origin += outward[i] * BREAK_LEAD
+		scs.transform = xf
+		area.add_child(scs)
+
+	var broken := {}
+	area.body_shape_entered.connect(func(_rid: RID, who: Node, _body_shape: int, local_shape: int) -> void:
+		var idx := local_shape
+		if idx < 0 or idx >= xforms.size() or broken.has(idx):
+			return
+		if who == null or not (who is RallyCar):
+			return
+		var car := who as RallyCar
+		# 撞的速度不够 → 栅栏不倒（物理引擎已经把车弹开了）
+		if car.speed < BREAK_SPEED:
+			return
+		# 一次撞断**连续几段**：只断一段的话，左右邻段还挡着，
+		# 车冲进去就卡在缝里 —— 那不叫「撞断通过」。
+		# 段与段之间有缝（2.3 m 的段、3.25 m 的间距），断三段能留出 ~7 m 的口子。
+		for k in range(idx - BREAK_SPREAD, idx + BREAK_SPREAD + 1):
+			if k < 0 or k >= xforms.size() or broken.has(k):
+				continue
+			broken[k] = true
+			# 藏掉这一段的视觉：把实例缩成 0
+			var hide := Transform3D(Basis().scaled(Vector3.ZERO), (xforms[k] as Transform3D).origin)
+			mm.multimesh.set_instance_transform(k, hide)
+			# 拆掉这一段的碰撞：车才能真的冲过去
+			var cs2 := body.get_child(k) as CollisionShape3D
+			if cs2 != null:
+				cs2.disabled = true
+		# 速度打折：撞断栅栏要吃掉动能
+		car.linear_velocity = car.linear_velocity * BREAK_SPEED_KEEP
+		car.emit_break(0.7))
+	return area
 
 
 ## ─────────────────────────── 道具碰撞 ───────────────────────────
@@ -175,7 +252,6 @@ const SHAPE_TREE := {"kind": SHAPE_CYLINDER, "radius": 0.24, "height": 2.90, "of
 ## 灌木：压低到 0.65 m 高 —— 撞上去是「蹭过草丛」，不是被弹飞
 const SHAPE_BUSH := {"kind": SHAPE_SPHERE, "radius": 0.50, "height": 0.0, "offset": Vector3(0.0, 0.15, 0.08)}
 ## 路肩标柱：视觉半径 0.07，加粗到 0.09 才挡得住车
-const SHAPE_POST := {"kind": SHAPE_CYLINDER, "radius": 0.09, "height": 1.55, "offset": Vector3(0.0, 0.775, 0.0)}
 ## 旗帜的旗杆
 const SHAPE_FLAG := {"kind": SHAPE_CYLINDER, "radius": 0.06, "height": 2.20, "offset": Vector3(0.0, 1.10, 0.0)}
 ## 轮胎墙：3 层轮胎，整体 0.17~1.03 m
@@ -189,9 +265,10 @@ const SHAPE_WRECK := {"kind": SHAPE_BOX, "size": Vector3(1.62, 1.30, 3.10), "off
 const SHAPE_BOARD := {"kind": SHAPE_BOX, "size": Vector3(1.16, 1.62, 0.14), "offset": Vector3(0.0, 0.81, 0.0)}
 ## 木栅栏：横杆跨度 2.3 m 的扁盒，挡住车但不会在两端多出一圈
 const SHAPE_FENCE := {"kind": SHAPE_BOX, "size": Vector3(0.14, 1.02, 2.30), "offset": Vector3(0.0, 0.51, 0.0)}
-## 赛道护栏（封闭赛道的两侧围墙）。碰撞盒跟网格同尺寸，
-## 宁可撞得「准」也不要让车头从护栏缝里钻过去。
-const SHAPE_GUARD_RAIL := {"kind": SHAPE_BOX, "size": Vector3(0.18, 1.06, 3.40), "offset": Vector3(0.0, 0.53, 0.0)}
+## 铁栅栏（封闭赛道的两侧围墙）。碰撞盒跟网格同尺寸，
+## 宁可撞得「准」也不要让车头从缝里钻过去。
+## bounce = 0.16：撞上去会弹一下，弹开的力度随撞上去的速度变。
+const SHAPE_IRON_RAILING := {"kind": SHAPE_BOX, "size": Vector3(0.18, 1.10, 3.40), "offset": Vector3(0.0, 0.55, 0.0), "bounce": 0.16}
 
 
 ## 为一批道具实例生成碰撞体。
@@ -219,6 +296,14 @@ static func make_collision_body(body_name: String, xforms: Array, spec: Dictiona
 	var height: float = spec.get("height", 0.0)
 	var size: Vector3 = spec.get("size", Vector3.ONE)
 	var offset: Vector3 = spec.get("offset", Vector3.ZERO)
+	# bounce：撞上去的弹性。铁栅栏给一点，撞上去会弹开，
+	# 弹开的力度随撞上去的速度变（物理引擎按速度算冲量）。
+	var bounce := float(spec.get("bounce", 0.0))
+	var pm := PhysicsMaterial.new()
+	pm.bounce = bounce
+	pm.friction = 0.9
+	# 物理材质挂在**刚体**上（Godot 4.7：CollisionShape3D / Shape3D 上都没有这个属性）
+	body.physics_material_override = pm
 	for i in xforms.size():
 		var xf: Transform3D = xforms[i]
 		var sx: float = xf.basis.x.length()
@@ -312,6 +397,9 @@ static func scatter(world_size: float, heights: PackedFloat32Array, res: int, pa
 ##   sink        往下埋多少（斜坡上防止悬空）
 static func along_path(path: TrackPath, heights: PackedFloat32Array, res: int, world_size: float, offset: float, spacing: int, yaw_follow: bool = true, both_sides: bool = true, side: float = 1.0, sink: float = 0.0) -> Dictionary:
 	var xforms: Array[Transform3D] = []
+	# 每段的「朝外方向」（从赛道中心指向该段的那一侧）。
+	# 可撞断的道具要用它把感应区挪到外侧 —— 提前触发，车才撞得穿而不是被弹停。
+	var outward := PackedVector3Array()
 	var n := path.points.size()
 	var sides: Array[float] = []
 	if both_sides:
@@ -329,7 +417,9 @@ static func along_path(path: TrackPath, heights: PackedFloat32Array, res: int, w
 			var h := WorldGen.sample_height(heights, res, world_size, q.x, q.z)
 			var basis := Basis(Vector3.UP, yaw) if yaw_follow else Basis.IDENTITY
 			xforms.append(Transform3D(basis, Vector3(q.x, h - sink, q.z)))
-	return {"xforms": xforms, "cols": []}
+			# right = -basis.x（推导见 README「道具的朝向」），所以朝外方向是 -basis.x * side
+			outward.append((-basis.x * signf(side_f)).normalized() if yaw_follow else right * signf(side_f))
+	return {"xforms": xforms, "cols": [], "outward": outward}
 
 
 ## 弯道提示牌：只立在急弯外侧，一个弯一块。
@@ -390,9 +480,11 @@ static func corner_boards(path: TrackPath, heights: PackedFloat32Array, res: int
 ## 新增一类道具 = 写一个 build_*_mesh() + 在这里加一行。
 ## 全部道具类型。
 ##
-## closed = true 时额外生成**连续护栏**：沿赛道两侧各铺一道，
-## 把车彻底关在赛道里（开放式赛道只有零散的道具，车能穿出去）。
-static func prop_types(lib: MaterialLib, seed_v: int, world_size: float, heights: PackedFloat32Array, res: int, path: TrackPath, closed: bool = false) -> Array:
+## barrier 决定赛道两侧拦车的是什么：
+##   "fence"   木栅栏（开放赛道）：间隔排布，**撞得够狠能撞断**，撞断会掉速度
+##   "railing" 铁栅栏（封闭赛道）：连续、撞不烂，车只能在墙里跑
+## 两种**不同时出现** —— 一张图要么木栅栏要么铁栅栏。
+static func prop_types(lib: MaterialLib, seed_v: int, world_size: float, heights: PackedFloat32Array, res: int, path: TrackPath, barrier: String = "fence") -> Array:
 	var ws := world_size
 	var hs := heights
 	var rs := res
@@ -458,14 +550,21 @@ static func prop_types(lib: MaterialLib, seed_v: int, world_size: float, heights
 			"place": func() -> Dictionary:
 				return scatter(ws, hs, rs, pt, 26, seed_v + 6, Vector2(0.9, 1.2), 16.0, 28.0, 0.18, Callable(), 0.16),
 		},
-		# 木栅栏：赛道外侧的稀疏边界，比轮胎墙便宜也更好看
+		# 木栅栏：开放赛道的拦车线。
+		#
+		# 间隔排布（每 2 个采样点一段，段长 2.3 m、间距 3.25 m，留 0.95 m 的缝）——
+		# 缝比车窄，车钻不过去，只能撞。撞得够狠（见 BREAK_SPEED）能撞断，
+		# 撞断后这段栅栏消失，车冲出去，但速度要打折（见 PropFactory 的撞断处理）。
 		{
 			"name": "Fences",
 			"label": "木栅栏",
 			"mesh": func() -> ArrayMesh: return build_fence_mesh(lib),
 			"shape": SHAPE_FENCE,
 			"place": func() -> Dictionary:
-				return along_path(pt, hs, rs, ws, 13.5, 9, true, true, 1.0, 0.10),
+				return along_path(pt, hs, rs, ws, 6.0, 2, true, true, 1.0, 0.10),
+			"breakable": true,
+			# 封闭赛道用铁栅栏，木栅栏就不放了（两种不同时出现）
+			"only_barrier": "fence",
 		},
 		# 弯道提示牌：只立在急弯外侧。横向 12 m 落在路肩带之外、
 		# 轮胎墙（9.8 m）与木栅栏（13.5 m）之间，不会挡住冲出赛道的车。
@@ -477,15 +576,10 @@ static func prop_types(lib: MaterialLib, seed_v: int, world_size: float, heights
 			"place": func() -> Dictionary:
 				return corner_boards(pt, hs, rs, ws, 12.0, 62.0, 18, 8),
 		},
-		# 路肩标柱：贴着橙色边线排，给出赛道的垂直边界参照
-		{
-			"name": "EdgePosts",
-			"label": "路肩标柱",
-			"mesh": func() -> ArrayMesh: return build_edge_post_mesh(lib),
-			"shape": SHAPE_POST,
-			"place": func() -> Dictionary:
-				return along_path(pt, hs, rs, ws, 4.6, 3, true, true, 1.0, 0.12),
-		},
+		# 路肩标柱：原来贴着橙色边线排，给出赛道的垂直边界参照。
+		# 现在赛道两侧都有围栏（木栅栏 / 铁栅栏，在 6.0 m），
+		# 标柱夹在围栏里面就成了多余的道具 —— 看着像围栏旁边又立了一排栅栏。
+		# 边界由围栏给出，标柱撤掉。
 		{
 			"name": "Flags",
 			"label": "旗帜",
@@ -500,23 +594,39 @@ static func prop_types(lib: MaterialLib, seed_v: int, world_size: float, heights
 			"mesh": func() -> ArrayMesh: return build_tire_stack_mesh(lib),
 			"shape": SHAPE_TIRE,
 			"place": func() -> Dictionary:
-				return along_path(pt, hs, rs, ws, 9.8, 14, false),
+				# 开放赛道：轮胎墙要**远**一点。
+				# 木栅栏在 6.0 m，轮胎墙要是还在 9.8 m，车撞断栅栏出去 3.8 m
+				# 就撞上轮胎墙了 —— 那开放赛道等于没开放。
+				# 挪到 16 m 就是远处的装饰，车能真的开到沙漠里去。
+				# 封闭赛道：铁栅栏本来就撞不烂，轮胎墙留在内侧当第二道装饰也没关系。
+				return along_path(pt, hs, rs, ws, 16.0 if barrier == "fence" else 9.8, 14, false),
 		},
 	]
 
-	# 封闭赛道：两侧各一道连续护栏。
+	# 铁栅栏：封闭赛道的围墙（跟木栅栏二选一，不同时出现）。
 	#
 	# 离中线 6.0 m：路面平直区是 4.0 m（半宽），橙色边线到 5.0 m，
-	# 护栏落在路肩碎石带上（6.3 m 为中心）。AI 跑弯时车边最远到 4.8 m，
-	# 留 1.2 m 余量 —— 太近 AI 会一路蹭护栏，太远就失去「关住车」的意义。
+	# 栅栏落在路肩碎石带上（6.3 m 为中心）。AI 跑弯时车边最远到 4.8 m，
+	# 留 1.2 m 余量 —— 太近 AI 会一路蹭墙，太远就失去「关住车」的意义。
 	# 可跑走廊 12 m，比原来 8 m 的路面宽出一半，顺带解决「赛道太窄」。
-	if closed:
+	#
+	# 铁的撞不烂：撞上去车被弹开，弹开的力度随撞上去的速度变
+	# （碰撞体给了 bounce，靠物理引擎按速度算冲量）。
+	if barrier == "railing":
 		out.append({
-			"name": "GuardRails",
-			"label": "赛道护栏",
-			"mesh": func() -> ArrayMesh: return build_guard_rail_mesh(lib),
-			"shape": SHAPE_GUARD_RAIL,
+			"name": "IronRailings",
+			"label": "铁栅栏",
+			"mesh": func() -> ArrayMesh: return build_iron_railing_mesh(lib),
+			"shape": SHAPE_IRON_RAILING,
 			"place": func() -> Dictionary:
 				return along_path(pt, hs, rs, ws, 6.0, 2, true, true, 1.0, 0.10),
 		})
-	return out
+
+	# 拦车道具二选一：木栅栏（开放赛道）或者铁栅栏（封闭赛道），**不同时出现**。
+	var filtered: Array = []
+	for t: Dictionary in out:
+		var only := str(t.get("only_barrier", ""))
+		if not only.is_empty() and only != barrier:
+			continue
+		filtered.append(t)
+	return filtered

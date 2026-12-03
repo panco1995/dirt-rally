@@ -5,6 +5,7 @@ class_name RallyCar
 
 signal speed_changed(speed: float)
 signal impact(strength: float)   ## 碰撞强度 0~1（撞障碍物 / 硬着陆），用于音效与镜头震动
+signal broke_obstacle(strength: float)   ## 撞断了可破坏道具（木栅栏），强度 0~1
 
 const DUST_SPEED_THRESHOLD := 5.0
 const WHEEL_REST := 0.20     ## 悬挂静长：轮心比悬挂挂点低多少
@@ -217,6 +218,11 @@ func _physics_process(delta: float) -> void:
 
 
 ## 触发一次撞击（供音效与镜头震动使用），带冷却，避免连续帧重复触发
+## 撞断了可破坏道具（由 PropFactory 的撞断处理调用）
+func emit_break(strength: float) -> void:
+	broke_obstacle.emit(strength)
+
+
 func _emit_impact(strength: float) -> void:
 	if strength <= 0.02 or _impact_timer > 0.0:
 		return

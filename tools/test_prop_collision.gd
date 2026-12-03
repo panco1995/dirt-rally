@@ -24,7 +24,7 @@ extends SceneTree
 const LABELS := {
 	"Rocks": "岩石", "Boulders": "巨石", "Cacti": "仙人掌", "Trees": "枯木", "Bushes": "灌木",
 	"OilDrums": "油桶", "Wrecks": "废车壳", "Fences": "木栅栏",
-	"ArrowBoards": "弯道提示牌", "EdgePosts": "路肩标柱", "Flags": "旗帜",
+	"ArrowBoards": "弯道提示牌", "Flags": "旗帜",
 	"TireWalls": "轮胎墙",
 }
 

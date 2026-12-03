@@ -112,8 +112,8 @@ const MAPS := [
 		"id": "desert", "name": "map.desert", "desc": "map.desert.desc", "enabled": true,
 		"seed": 20260901, "world_size": 320.0,
 		"track_radius": 95.0, "rim_start": 126.0, "rim_width": 70.0,
-		# 封闭赛道：两侧铺连续护栏，车跑不出赛道
-		"closed": true,
+		# 开放赛道：两侧是木栅栏，间隔排布，撞得够狠能撞断冲出去
+		"barrier": "fence",
 	},
 	{
 		# 大图：世界 400 m、赛道基准半径 118 m。赛道长 682 m（比沙漠图长 21%），
@@ -121,7 +121,8 @@ const MAPS := [
 		"id": "canyon", "name": "map.canyon", "desc": "map.canyon.desc", "enabled": true,
 		"seed": 771033, "world_size": 400.0,
 		"track_radius": 118.0, "rim_start": 155.0, "rim_width": 85.0,
-		"closed": true,
+		# 封闭赛道：两侧是铁栅栏，连续、撞不烂，车只能在墙里跑
+		"barrier": "railing",
 	},
 ]
 

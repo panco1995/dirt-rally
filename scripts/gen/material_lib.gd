@@ -24,7 +24,6 @@ var light_mat: StandardMaterial3D
 var tail_mat: StandardMaterial3D
 var banner_mat: StandardMaterial3D
 var marker_mat: StandardMaterial3D
-var post_body_mat: StandardMaterial3D
 var dust_mat: StandardMaterial3D
 var drum_mat: StandardMaterial3D     ## 油桶：锈红铁皮
 var rust_mat: StandardMaterial3D    ## 废车壳：发暗的锈蚀钢板
@@ -115,10 +114,6 @@ func _init(seed_v: int = 20260901) -> void:
 	marker_mat.roughness = 0.55
 
 	# 标柱杆身：浅灰白，和橙色顶帽形成两段式，远处更容易分辨
-	post_body_mat = StandardMaterial3D.new()
-	post_body_mat.albedo_color = Color(0.94, 0.93, 0.88)
-	post_body_mat.roughness = 0.75
-	post_body_mat.metallic = 0.0
 
 	dust_mat = StandardMaterial3D.new()
 	dust_mat.albedo_texture = dust_tex

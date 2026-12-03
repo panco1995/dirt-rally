@@ -71,7 +71,7 @@ var _menu_capture_slot := 0   ## --menucapture 的槽位（0 = 绑定1，1 = 绑
 var _open_pause := false      ## --pause：世界建好就把暂停菜单弹出来（调试 / 截图用）
 var _selection: Dictionary = {} ## 菜单里选好的模式 / 车 / 地图 / 难度
 var car_id := "suv"         ## 玩家开的车（GameMenu.CARS 的 id）
-var _map_closed := false    ## 封闭赛道：两侧铺连续护栏，车跑不出赛道
+var _map_barrier := "fence" ## 赛道两侧拦车的东西：fence = 木栅栏（可撞断）/ railing = 铁栅栏（撞不烂）
 var _car_model: CarModel = null  ## 玩家车模（AI 的车模在 _build_cars 里现取）
 var _car_path := ""              ## 玩家车模的 FBX 路径（_apply_car 填）
 
@@ -141,7 +141,7 @@ func _apply_map(id: String) -> void:
 	_track_radius = float(chosen["track_radius"])
 	_rim_start = float(chosen["rim_start"])
 	_rim_width = float(chosen["rim_width"])
-	_map_closed = bool(chosen.get("closed", false))
+	_map_barrier = str(chosen.get("barrier", "fence"))
 	# 参数耦合自检：赛道的最外圈（基准半径 × 1.24 的随机上限）必须留在
 	# 山脊起点以内，山脊起点又必须留在世界边界以内。违反的话会生出一张
 	# 「赛道插进山体」或「山脊被裁掉」的图，而且不报错 —— 只能靠这里拦。
@@ -514,7 +514,7 @@ func _build_props() -> void:
 	# 这里只遍历类型表：加一类道具只改 PropFactory.prop_types()，不碰这个函数。
 	# 视觉 / 碰撞 / prop_spots 三者由同一份变换生成，不可能再漏掉某一条
 	# （以前漏掉 prop_spots 的话，碰撞门禁就找不到这类道具）。
-	for spec: Dictionary in PropFactory.prop_types(lib, _seed, _world_size, heights, res, path, _map_closed):
+	for spec: Dictionary in PropFactory.prop_types(lib, _seed, _world_size, heights, res, path, _map_barrier):
 		var nm: String = spec["name"]
 		prop_types_seen.append(nm)
 		var spots: Dictionary = (spec["place"] as Callable).call()
@@ -525,7 +525,12 @@ func _build_props() -> void:
 		var mi := PropFactory.make_multimesh(mesh, xforms, spots["cols"])
 		mi.name = nm
 		add_child(mi)
-		add_child(PropFactory.make_collision_body(nm + "Colliders", xforms, spec["shape"]))
+		var body := PropFactory.make_collision_body(nm + "Colliders", xforms, spec["shape"])
+		add_child(body)
+		# 可撞断的道具（开放赛道的木栅栏）：撞得够狠能撞断，断掉的那段消失，车冲出去
+		if spec.get("breakable", false):
+			var outward: PackedVector3Array = spots.get("outward", PackedVector3Array())
+			add_child(PropFactory.make_breakable(mi, body, xforms, outward))
 		prop_spots[nm] = xforms
 
 
@@ -714,6 +719,7 @@ func _build_hud() -> void:
 	add_child(sfx)
 	sfx.setup(player)
 	player.impact.connect(_on_player_impact)
+	player.broke_obstacle.connect(_on_player_break)
 
 
 func _make_race() -> void:
@@ -768,6 +774,14 @@ func _physics_process(delta: float) -> void:
 func _on_player_impact(strength: float) -> void:
 	if sfx:
 		sfx.play_impact(strength)
+	if camera:
+		camera.shake(strength)
+
+
+## 撞断了可破坏道具（木栅栏）：木头碎裂的声响 + 镜头抖一下
+func _on_player_break(strength: float) -> void:
+	if sfx:
+		sfx.play_impact(strength * 0.85)
 	if camera:
 		camera.shake(strength)
 

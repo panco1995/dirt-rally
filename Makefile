@@ -48,7 +48,8 @@ GATES := \
 	test_pause_flow \
 	test_i18n \
 	test_camera_views \
-	test_previews
+	test_previews \
+	test_breakable_fence
 
 # 完整门禁：CI 的 gate-full job，打 tag 时跑（耗时约 20 分钟）。
 GATES_FULL := \
@@ -126,7 +127,7 @@ help:
 	@echo "  单个门禁（名字见 make gates-list）："
 	@echo "    make test_spawn_fit / test_countdown_hold / test_track / test_maps / test_road_uv"
 	@echo "    make test_race / test_prop_collision / test_audio / test_menu / test_menu_flow"
-	@echo "    make test_pause_menu / test_pause_flow / test_i18n / test_camera_views / test_previews"
+	@echo "    make test_pause_menu / test_pause_flow / test_i18n / test_camera_views / test_previews / test_breakable_fence"
 	@echo "    make test_ai_long_run / test_ai_seeds / test_ai_hard_track / test_ai_safety"
 	@echo ""
 	@echo "诊断（只出数据，不判红）："
@@ -232,6 +233,10 @@ test_camera_views:
 # 选车预览门禁：预览面板跟着焦点换车。
 test_previews:
 	@$(call RUN_GATE,test_previews,--fixed-fps 60)
+
+# 可撞断栅栏门禁：开放赛道的木栅栏，撞得够狠能撞断，车冲出去但速度打折。
+test_breakable_fence:
+	@$(call RUN_GATE,test_breakable_fence,--fixed-fps 60)
 
 # AI 长跑门禁：整场 200 秒不能有车永久卡死。
 # 短跑门禁抓不到「多圈后车头横在赛道上」那类死锁，见脚本头部说明。
