@@ -120,12 +120,32 @@ static func build_arrow_board_mesh(lib: MaterialLib) -> ArrayMesh:
 
 
 ## 木栅栏：一段两桩一横杆
+## 木栅栏的一段（2.3 m 长，两根横梁 + 两根立柱）。
+##
+## ⚠️ 长轴必须在**局部 Z**，不能是 X。
+## `along_path` 的 yaw_follow 让局部 Z 对齐赛道切线（局部 X 是横跨赛道的方向），
+## 早先栅栏的长轴在 X，于是每段栅栏都是**垂直插在路边**的 —— 一排栅栏像栅栏牙。
+## 改成 Z 之后才是沿着赛道铺过去的一排。
 static func build_fence_mesh(lib: MaterialLib) -> ArrayMesh:
 	var b := MeshBuilder.new()
-	for sx: float in [-1.1, 1.1]:
-		b.add_cylinder(Vector3(sx, 0, 0), Vector3(sx, 1.05, 0), 0.06, lib.wood_mat, 6, true, 0.05)
-	b.add_box(Vector3(0, 0.86, 0), Vector3(2.30, 0.10, 0.05), lib.wood_mat)
-	b.add_box(Vector3(0, 0.48, 0), Vector3(2.30, 0.09, 0.05), lib.wood_mat)
+	for sz: float in [-1.1, 1.1]:
+		b.add_cylinder(Vector3(0, 0, sz), Vector3(0, 1.05, sz), 0.06, lib.wood_mat, 6, true, 0.05)
+	b.add_box(Vector3(0, 0.86, 0), Vector3(0.05, 0.10, 2.30), lib.wood_mat)
+	b.add_box(Vector3(0, 0.48, 0), Vector3(0.05, 0.09, 2.30), lib.wood_mat)
+	return b.build()
+
+
+## 赛道护栏的一段（3.4 m 长）：两根横梁 + 一根立柱。
+##
+## 护栏要**连续**（段与段之间不能有缝），不然车能穿过去 —— 那就不叫封闭赛道了。
+## 摆放时每隔 2 个采样点放一段（3.25 m），段长 3.4 m，重叠 0.15 m 接得上。
+##
+## 局部 Z 是长轴（跟赛道切线同向），理由同 build_fence_mesh。
+static func build_guard_rail_mesh(lib: MaterialLib) -> ArrayMesh:
+	var b := MeshBuilder.new()
+	b.add_box(Vector3(0, 0.88, 0), Vector3(0.10, 0.18, 3.40), lib.wood_mat)
+	b.add_box(Vector3(0, 0.46, 0), Vector3(0.10, 0.15, 3.40), lib.wood_mat)
+	b.add_box(Vector3(0, 0.52, 0), Vector3(0.16, 1.04, 0.16), lib.wood_mat)
 	return b.build()
 
 
@@ -168,7 +188,10 @@ const SHAPE_WRECK := {"kind": SHAPE_BOX, "size": Vector3(1.62, 1.30, 3.10), "off
 ## 弯道提示牌：牌面 + 木桩整体一个扁盒，厚度方向比视觉略厚
 const SHAPE_BOARD := {"kind": SHAPE_BOX, "size": Vector3(1.16, 1.62, 0.14), "offset": Vector3(0.0, 0.81, 0.0)}
 ## 木栅栏：横杆跨度 2.3 m 的扁盒，挡住车但不会在两端多出一圈
-const SHAPE_FENCE := {"kind": SHAPE_BOX, "size": Vector3(2.24, 1.02, 0.13), "offset": Vector3(0.0, 0.51, 0.0)}
+const SHAPE_FENCE := {"kind": SHAPE_BOX, "size": Vector3(0.14, 1.02, 2.30), "offset": Vector3(0.0, 0.51, 0.0)}
+## 赛道护栏（封闭赛道的两侧围墙）。碰撞盒跟网格同尺寸，
+## 宁可撞得「准」也不要让车头从护栏缝里钻过去。
+const SHAPE_GUARD_RAIL := {"kind": SHAPE_BOX, "size": Vector3(0.18, 1.06, 3.40), "offset": Vector3(0.0, 0.53, 0.0)}
 
 
 ## 为一批道具实例生成碰撞体。
@@ -365,12 +388,16 @@ static func corner_boards(path: TrackPath, heights: PackedFloat32Array, res: int
 ## main.gd 统一走一个循环：视觉、碰撞、prop_spots 三者自动保持一致。
 ##
 ## 新增一类道具 = 写一个 build_*_mesh() + 在这里加一行。
-static func prop_types(lib: MaterialLib, seed_v: int, world_size: float, heights: PackedFloat32Array, res: int, path: TrackPath) -> Array:
+## 全部道具类型。
+##
+## closed = true 时额外生成**连续护栏**：沿赛道两侧各铺一道，
+## 把车彻底关在赛道里（开放式赛道只有零散的道具，车能穿出去）。
+static func prop_types(lib: MaterialLib, seed_v: int, world_size: float, heights: PackedFloat32Array, res: int, path: TrackPath, closed: bool = false) -> Array:
 	var ws := world_size
 	var hs := heights
 	var rs := res
 	var pt := path
-	return [
+	var out: Array = [
 		{
 			"name": "Rocks",
 			"label": "岩石",
@@ -476,3 +503,20 @@ static func prop_types(lib: MaterialLib, seed_v: int, world_size: float, heights
 				return along_path(pt, hs, rs, ws, 9.8, 14, false),
 		},
 	]
+
+	# 封闭赛道：两侧各一道连续护栏。
+	#
+	# 离中线 6.0 m：路面平直区是 4.0 m（半宽），橙色边线到 5.0 m，
+	# 护栏落在路肩碎石带上（6.3 m 为中心）。AI 跑弯时车边最远到 4.8 m，
+	# 留 1.2 m 余量 —— 太近 AI 会一路蹭护栏，太远就失去「关住车」的意义。
+	# 可跑走廊 12 m，比原来 8 m 的路面宽出一半，顺带解决「赛道太窄」。
+	if closed:
+		out.append({
+			"name": "GuardRails",
+			"label": "赛道护栏",
+			"mesh": func() -> ArrayMesh: return build_guard_rail_mesh(lib),
+			"shape": SHAPE_GUARD_RAIL,
+			"place": func() -> Dictionary:
+				return along_path(pt, hs, rs, ws, 6.0, 2, true, true, 1.0, 0.10),
+		})
+	return out
