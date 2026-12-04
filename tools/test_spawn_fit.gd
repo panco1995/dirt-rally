@@ -24,9 +24,8 @@ extends SceneTree
 ##
 ## 跑法: godot --headless --fixed-fps 60 --path . -s res://tools/test_spawn_fit.gd
 
-const SEEDS := [20260901, 11111, 22222, 33333, 44444, 55555, 66666, 77777, 88888, 99999]
-const RADIUS := 95.0
-const MAX_GRADE := 0.10
+## 用例表：菜单里的三张图 + 7 张换种子的图（几何参数跟着地图走，见 gate_cases.gd）
+const Cases := preload("res://tools/gate_cases.gd")
 const END_FRAME := 280        ## 每个用例跑 4.7 s（要超过 AI 的 4 s 卡死判定阈值）
 
 # --- 判据 ---
@@ -35,12 +34,24 @@ const MAX_TIRE_DEV := 0.05     ## 胎底平均陷入偏差上限 5 cm
 const MIN_SUSP_CLEAR := 0.10   ## 悬挂射线起点离地面的下限 10 cm
 const MAX_CORNER_EMBED := 0.01 ## 底盘角嵌入上限 1 cm
 const MAX_PLACE_DEV := 0.002   ## 放置高度与真实碰撞面的偏差上限 2 mm（沿赛道全线）
-const MAX_CROSS_DEV := 0.03    ## 路面横截面平整度上限 3 cm（同一断面上横向 5 点的极差）
+## 路面台阶：同一条断面上横向每 0.5 m 的高差上限 9 cm。
+##
+## 路面横截面必须是平面 —— 有纵坡时若高度取「最近采样点」而不是折线投影，
+## 断面上会出现 1.34 m × 坡度（14% 时 ≈ 19 cm）的台阶。
+## 两个已知的、无害的抖动源把上限抬到了 9 cm（实测 10 张图最大 58 mm）：
+##   1) 地形是 1 m 网格，14% 纵坡上三角化本身就有 ±3 cm 的横向抖动；
+##   2) 分叉口 / 发卡弯顶点处两条路的路面高度按距离混合，岛上有 6% 以内的缓横坡。
+## 真正的台阶是 19 cm 量级，和这两个差一个数量级。
+const MAX_ROAD_STEP := 0.09
+## 横断面采样偏移（米）。只取 ±2 m：WorldGen 用「到最近采样点的距离」判断路面区，
+## 边界比 4 m 略大，±3 m 处的 1 m 网格插值会吃到路肩过渡带，量出来的就不是路面了。
+const CROSS_OFFS := [-2.0, -1.5, -1.0, -0.5, 0.0, 0.5, 1.0, 1.5, 2.0]
 const MIN_CHASSIS_CLEAR := 0.10 ## 行驶中底盘离地间隙下限 10 cm
 const MIN_SPEED := 8.0         ## 出生后必须能达到的速度（证明没被楔住）
 
 var _frame := 0
 var _case := 0
+var _cases: Array[Dictionary] = []
 var _started := false
 var _measured := false
 var _car: RallyCar
@@ -60,7 +71,7 @@ var _embed := 0.0           ## 底盘角嵌入
 var _sinks: Array[float] = []   ## 4 个轮子各自的陷入量（失败时打印）
 var _place_dev := 0.0        ## 沿赛道全线的「放置高度 vs 真实碰撞面」最大偏差
 var _grid_dev := 0.0         ## 同上，但用 1 m 网格双线性插值当放置高度（缺陷态 D1 的量级）
-var _cross_dev := 0.0        ## 路面横截面平整度：同一断面上横向 5 个采样点的高度极差
+var _cross_dev := 0.0        ## 路面台阶：同一条断面上横向每 0.5 m 的最大高差
 var _live_clear := 99.0     ## 行驶中最小底盘离地间隙
 var _max_speed := 0.0
 var _bad := 0
@@ -68,12 +79,13 @@ var _bad := 0
 
 func _initialize() -> void:
 	_lib = MaterialLib.new(20260901)
-	print("=== 出生贴合门禁（%d 个随机种子）===" % SEEDS.size())
-	print("  判据: 胎底平齐 <= %.0f mm   胎底偏差 <= %.0f mm   悬挂净空 >= %.0f mm   底盘角嵌入 <= %.0f mm   放置偏差 <= %.0f mm   横截面 <= %.0f mm   底盘间隙 >= %.0f mm   速度 >= %.0f m/s" % [
+	_cases = Cases.all()
+	print("=== 出生贴合门禁（%d 张图）===" % _cases.size())
+	print("  判据: 胎底平齐 <= %.0f mm   胎底偏差 <= %.0f mm   悬挂净空 >= %.0f mm   底盘角嵌入 <= %.0f mm   放置偏差 <= %.0f mm   路面台阶 <= %.0f mm   底盘间隙 >= %.0f mm   速度 >= %.0f m/s" % [
 		MAX_TIRE_SKEW * 1000.0, MAX_TIRE_DEV * 1000.0, MIN_SUSP_CLEAR * 1000.0,
-		MAX_CORNER_EMBED * 1000.0, MAX_PLACE_DEV * 1000.0, MAX_CROSS_DEV * 1000.0,
+		MAX_CORNER_EMBED * 1000.0, MAX_PLACE_DEV * 1000.0, MAX_ROAD_STEP * 1000.0,
 		MIN_CHASSIS_CLEAR * 1000.0, MIN_SPEED])
-	print("  种子        胎底平齐   胎底偏差   悬挂净空   底盘角嵌入   放置偏差   横截面   最高速   判定")
+	print("  用例          胎底平齐   胎底偏差   悬挂净空   底盘角嵌入   放置偏差   路面台阶   最高速   判定")
 
 
 ## 4 个轮子的悬挂挂点 + 轮半径（从车上的实际轮子读，不写死常量）
@@ -116,10 +128,10 @@ func _start_case() -> void:
 		root.remove_child(_body)
 		_body.queue_free()
 
-	var seed := int(SEEDS[_case])
-	var field := TerrainField.new(seed)
-	_path = TrackPath.generate(field, seed, 420, RADIUS, MAX_GRADE)
-	var world := WorldGen.build_terrain(field, _path, _lib, 320.0)
+	var case_d: Dictionary = _cases[_case]
+	var built := Cases.build_world(case_d, _lib)
+	_path = built["path"]
+	var world: Dictionary = built["world"]
 
 	_body = StaticBody3D.new()
 	var cs := CollisionShape3D.new()
@@ -140,7 +152,7 @@ func _start_case() -> void:
 
 	_car = CarFactory.build_default(_lib, "T")
 	_car.grip = 1.0
-	var idx := _path.sample_count - 8
+	var idx := _path.start_index
 	var p := _path.points[idx]
 	var tan := _path.tangent_at(idx)
 	var gy := WorldGen.place_height(root.get_world_3d().direct_space_state,
@@ -151,7 +163,7 @@ func _start_case() -> void:
 	_spawn_tf = _car.global_transform
 
 	_driver = AIDriver.new()
-	_driver.setup(_car, _path)
+	_driver.setup(_car, _path.build_route())
 	_driver.active = true
 	_driver.max_speed = 26.0
 	_driver.safety_factor = 0.85
@@ -191,12 +203,12 @@ func _process(_delta: float) -> bool:
 			and _susp_clear >= MIN_SUSP_CLEAR \
 			and _embed <= MAX_CORNER_EMBED \
 			and _place_dev <= MAX_PLACE_DEV \
-			and _cross_dev <= MAX_CROSS_DEV \
+			and _cross_dev <= MAX_ROAD_STEP \
 			and _live_clear >= MIN_CHASSIS_CLEAR \
 			and _max_speed >= MIN_SPEED \
 			and _driver.recoveries == 0
-		print("  %-9d %8.1f mm %8.1f mm %8.1f mm %8.1f mm %8.1f mm %8.1f mm %7.1f m/s   %s" % [
-			int(SEEDS[_case]), _skew * 1000.0, _dev * 1000.0, _susp_clear * 1000.0,
+		print("  %-12s %8.1f mm %8.1f mm %8.1f mm %8.1f mm %8.1f mm %8.1f mm %7.1f m/s   %s" % [
+			str(_cases[_case]["tag"]), _skew * 1000.0, _dev * 1000.0, _susp_clear * 1000.0,
 			_embed * 1000.0, _place_dev * 1000.0, _cross_dev * 1000.0,
 			_max_speed, "✓ 通过" if ok else "✗ 不合格"])
 		if not ok:
@@ -206,12 +218,12 @@ func _process(_delta: float) -> bool:
 			print("      行驶最小离地 %.0f mm   AI 救援 %d 次   网格取高的最大偏差 %.0f mm" % [
 				_live_clear * 1000.0, _driver.recoveries, _grid_dev * 1000.0])
 		_case += 1
-		if _case >= SEEDS.size():
+		if _case >= _cases.size():
 			print("")
 			if _bad == 0:
-				print(">>> %d 个随机种子的出生状态全部正常（胎底平齐、无陷地、车能开走）" % SEEDS.size())
+				print(">>> %d 张图的出生状态全部正常（胎底平齐、无陷地、车能开走）" % _cases.size())
 			else:
-				print(">>> %d / %d 个随机种子不合格" % [_bad, SEEDS.size()])
+				print(">>> %d / %d 张图不合格" % [_bad, _cases.size()])
 			# 退出码：CI 靠它判红（Godot 的 quit() 默认返回 0）
 			quit(0 if _bad == 0 else 1)
 			return true
@@ -278,26 +290,23 @@ func _measure_place_dev(space: PhysicsDirectSpaceState3D, skip: Array[RID]) -> v
 		var p := _path.points[i]
 		var tan := _path.tangent_at(i)
 		var side := Vector3(-tan.z, 0.0, tan.x).normalized()
-		# 横截面平整度：同一条断面上横向 5 个点的高度极差。
-		# 路面横截面必须是平面 —— 有纵坡时若高度取「最近采样点」，
-		# 横向偏移会让索引跳变（±1 就是 1.34 m），断面上出现台阶。
-		var lo := 1e9
-		var hi := -1e9
-		for off: float in [-3.0, -1.5, 0.0, 1.5, 3.0]:
+		# 路面台阶：同一条断面上横向每 0.5 m 的高差（判据见 MAX_ROAD_STEP）。
+		var hs := PackedFloat32Array()
+		for off: float in CROSS_OFFS:
 			var x := p.x + side.x * off
 			var z := p.z + side.z * off
 			var g := WorldGen.ground_y_ray(space, x, z, skip)
 			if is_nan(g):
-				continue
-			lo = minf(lo, g)
-			hi = maxf(hi, g)
+				hs.clear()
+				break
+			hs.append(g)
 			var truth := g
 			var game_y := WorldGen.place_height(space, _heights, _res, _world_size, x, z, skip)
 			_place_dev = maxf(_place_dev, absf(game_y - truth))
 			var grid_y := WorldGen.sample_height(_heights, _res, _world_size, x, z)
 			_grid_dev = maxf(_grid_dev, absf(grid_y - truth))
-		if hi > lo:
-			_cross_dev = maxf(_cross_dev, hi - lo)
+		for k in range(1, hs.size()):
+			_cross_dev = maxf(_cross_dev, absf(hs[k] - hs[k - 1]))
 
 
 ## 当前车姿下底盘盒离真实地面的最小间隙

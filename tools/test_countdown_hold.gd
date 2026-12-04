@@ -18,9 +18,8 @@ extends SceneTree
 ##
 ## 跑法: godot --headless --fixed-fps 60 --path . -s res://tools/test_countdown_hold.gd
 
-const SEEDS := [20260901, 11111, 22222, 33333, 44444, 55555, 66666, 77777, 88888, 99999]
-const RADIUS := 95.0
-const MAX_GRADE := 0.10
+## 用例表：菜单里的三张图 + 7 张换种子的图（几何参数跟着地图走，见 gate_cases.gd）
+const Cases := preload("res://tools/gate_cases.gd")
 const HOLD_FRAMES := 240      ## 驻车 4 s（比赛倒计时就是 4 s）
 const DRIVE_FRAMES := 180     ## 解除驻车后再跑 3 s
 const END_FRAMES := 1500      ## 比赛结束后再跑 25 s（要够车自然减速停稳）
@@ -31,6 +30,7 @@ const MIN_SPEED := 8.0        ## 解除驻车后必须能达到的速度
 
 var _frame := 0
 var _case := 0
+var _cases: Array[Dictionary] = []
 var _started := false
 var _car: RallyCar
 var _driver: AIDriver
@@ -50,10 +50,11 @@ var _bad := 0
 
 func _initialize() -> void:
 	_lib = MaterialLib.new(20260901)
-	print("=== 倒计时驻车门禁（%d 个随机种子）===" % SEEDS.size())
+	_cases = Cases.all()
+	print("=== 倒计时驻车门禁（%d 张图）===" % _cases.size())
 	print("  判据: 驻车位移 <= %.0f mm   解除驻车后最高速 >= %.0f m/s   停稳后位移 <= %.0f mm" % [
 		MAX_SLIDE * 1000.0, MIN_SPEED, MAX_SLIDE * 1000.0])
-	print("  种子        起点坡度   驻车位移   解除后最高速   停稳后位移   判定")
+	print("  用例          起点坡度   驻车位移   解除后最高速   停稳后位移   判定")
 
 
 func _start_case() -> void:
@@ -63,10 +64,9 @@ func _start_case() -> void:
 		root.remove_child(_body)
 		_body.queue_free()
 
-	var seed := int(SEEDS[_case])
-	var field := TerrainField.new(seed)
-	_path = TrackPath.generate(field, seed, 420, RADIUS, MAX_GRADE)
-	var world := WorldGen.build_terrain(field, _path, _lib, 320.0)
+	var built := Cases.build_world(_cases[_case], _lib)
+	_path = built["path"]
+	var world: Dictionary = built["world"]
 
 	_body = StaticBody3D.new()
 	var cs := CollisionShape3D.new()
@@ -85,7 +85,7 @@ func _start_case() -> void:
 	# 与 main.gd 完全一致的出生点与放置方式
 	_car = CarFactory.build_default(_lib, "T")
 	_car.grip = 1.0
-	var idx := _path.sample_count - 8
+	var idx := _path.start_index
 	var p := _path.points[idx]
 	var tan := _path.tangent_at(idx)
 	_tan = Vector3(tan.x, 0.0, tan.z).normalized()
@@ -97,7 +97,7 @@ func _start_case() -> void:
 
 	# AI 驱动：active=false 相当于「倒计时中」，它会自己调 car.park()
 	_driver = AIDriver.new()
-	_driver.setup(_car, _path)
+	_driver.setup(_car, _path.build_route())
 	_driver.active = false
 	_driver.max_speed = 26.0
 	_driver.safety_factor = 0.85
@@ -154,19 +154,19 @@ func _process(_delta: float) -> bool:
 	if _frame >= HOLD_FRAMES + DRIVE_FRAMES + END_FRAMES:
 		var ok := _slide <= MAX_SLIDE and _max_speed >= MIN_SPEED \
 			and _end_locked and _end_slide <= MAX_SLIDE
-		print("  %-9d %8.1f%% %8.1f mm %10.1f m/s %8.1f mm   %s" % [
-			int(SEEDS[_case]), _path.grade_profile[_path.sample_count - 8] * 100.0,
+		print("  %-14s %8.1f%% %8.1f mm %10.1f m/s %8.1f mm   %s" % [
+			str(_cases[_case]["tag"]), _path.grade_profile[_path.start_index] * 100.0,
 			_slide * 1000.0, _max_speed, _end_slide * 1000.0,
 			"✓ 通过" if ok else "✗ 不合格"])
 		if not ok:
 			_bad += 1
 		_case += 1
-		if _case >= SEEDS.size():
+		if _case >= _cases.size():
 			print("")
 			if _bad == 0:
-				print(">>> %d 个随机种子：倒计时期间车都原地不动，GO! 后能正常开走" % SEEDS.size())
+				print(">>> %d 张图：倒计时期间车都原地不动，GO! 后能正常开走" % _cases.size())
 			else:
-				print(">>> %d / %d 个随机种子不合格" % [_bad, SEEDS.size()])
+				print(">>> %d / %d 张图不合格" % [_bad, _cases.size()])
 			# 退出码：CI 靠它判红（Godot 的 quit() 默认返回 0）
 			quit(0 if _bad == 0 else 1)
 			return true

@@ -163,10 +163,10 @@ func _check_map_preview() -> void:
 	# 这里把正式赛道也生成一遍，逐点比 xz。
 	for m: Dictionary in GameMenu.MAPS:
 		var seed_v := int(m["seed"])
-		var radius := float(m["track_radius"])
-		var outline := TrackPath.generate_outline(seed_v, 420, radius)
+		var spec := TrackPath.spec_of(m)
+		var outline := TrackPath.outline_for(spec)
 		var field := TerrainField.new(seed_v, float(m["rim_start"]), float(m["rim_width"]))
-		var path := TrackPath.generate(field, seed_v, 420, radius)
+		var path := TrackPath.generate(field, spec)
 		var op: PackedVector3Array = outline["points"]
 		if path.points.size() != op.size():
 			_fail("%s 的采样点数不一致：正式 %d，预览 %d" % [m["id"], path.points.size(), op.size()])
@@ -178,7 +178,24 @@ func _check_map_preview() -> void:
 		if max_d > 0.001:
 			_fail("%s 的预览路线跟正式赛道对不上：最大偏差 %.4f m" % [m["id"], max_d])
 			return
-	_ok("两张图的预览路线跟正式赛道逐点一致（偏差 0 m）")
+		# 分叉也要逐点一致（预览面板会把分叉画成另一条颜色的线）
+		var ob: Array = outline["branches"]
+		if ob.size() != path.branches.size():
+			_fail("%s 的分叉条数不一致：正式 %d，预览 %d" % [m["id"], path.branches.size(), ob.size()])
+			return
+		for bi in path.branches.size():
+			var bp: PackedVector3Array = path.branches[bi].points
+			var bop: PackedVector3Array = ob[bi]
+			if bp.size() != bop.size():
+				_fail("%s 的分叉 %d 点数不一致：正式 %d，预览 %d" % [m["id"], bi, bp.size(), bop.size()])
+				return
+			for i in bp.size():
+				var d2 := Vector2(bp[i].x - bop[i].x, bp[i].z - bop[i].z).length()
+				max_d = maxf(max_d, d2)
+		if max_d > 0.001:
+			_fail("%s 的分叉预览跟正式赛道对不上：最大偏差 %.4f m" % [m["id"], max_d])
+			return
+	_ok("三张图的预览路线（主线 + 分叉）跟正式赛道逐点一致（偏差 0 m）")
 
 	# 点图 = 选中它（打勾），不开赛
 	var buttons: Array = _menu._buttons[GameMenu.Page.MAP]

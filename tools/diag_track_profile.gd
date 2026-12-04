@@ -13,11 +13,13 @@ var heights: PackedFloat32Array
 var res: int
 var ws: float
 
+const Cases := preload("res://tools/gate_cases.gd")
+
 
 func _initialize() -> void:
-	field = TerrainField.new(20260901)
-	path = TrackPath.generate(field, 20260901, 420, 95.0)
-	var world: Dictionary = WorldGen.build_terrain(field, path, MaterialLib.new(20260901), 320.0)
+	var built := Cases.build_world(Cases.menu_case("desert"), MaterialLib.new(20260901))
+	path = built["path"]
+	var world: Dictionary = built["world"]
 	heights = world["heights"]
 	res = world["res"]
 	ws = world["world_size"]

@@ -62,10 +62,11 @@ GATES_FULL := \
 
 # 诊断脚本：只出数据不判红，用来调参 / 定位问题。
 DIAGS := \
-	bench_handling \
+	bench \
 	diag_cars \
 	diag_terrain_fit \
 	diag_track_bands \
+	diag_track_plan \
 	diag_track_profile \
 	diag_props
 
@@ -292,6 +293,13 @@ diag_track_bands:
 diag_track_profile:
 	@mkdir -p $(LOG_DIR)
 	@$(GODOT) --headless --path . -s res://tools/diag_track_profile.gd 2>&1 | tee $(LOG_DIR)/diag_track_profile.log
+
+# 赛道平面走向图：把菜单里三张图各画一张 PNG（主线 + 分叉 + 跳板 + 盆地边界），
+# 并打印几何指标（长度 / 最紧弯 / 最大纵坡 / 高差）。
+# 调生成器参数时先跑这个看「这条赛道长什么样」。
+diag_track_plan:
+	@mkdir -p $(LOG_DIR)
+	@$(GODOT) --headless --path . -s res://tools/diag_track_plan.gd 2>&1 | tee $(LOG_DIR)/diag_track_plan.log
 
 # 道具布点诊断：每类生成多少 / 离赛道多远 / 有没有互相穿插 / 有没有悬空。
 # 碰撞门禁只验「撞得到」，验不了「摆得对不对」，这个脚本补上那一半。

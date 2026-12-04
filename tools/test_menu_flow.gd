@@ -112,10 +112,10 @@ func _verify() -> void:
 		_fail("开赛后状态不是倒计时，而是 %d" % _main.race.state)
 	else:
 		_ok("比赛已开赛（倒计时中）")
-	if _main.gates.size() != 10:
-		_fail("检查点数量不对：%d（应为 10）" % _main.gates.size())
+	if _main.gate_count != MainGame.GATE_COUNT:
+		_fail("检查点数量不对：%d（应为 %d）" % [_main.gate_count, MainGame.GATE_COUNT])
 	else:
-		_ok("10 个检查点都在")
+		_ok("%d 个检查点都在" % MainGame.GATE_COUNT)
 	if _main.ai_cars.size() != 3:
 		_fail("AI 车数量不对：%d（应为 3）" % _main.ai_cars.size())
 	else:

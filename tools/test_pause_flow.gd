@@ -178,8 +178,8 @@ func _verify_world() -> void:
 	if _main.race == null:
 		_fail("世界没生成：race 是 null")
 		return
-	if _main.gates.size() != 10:
-		_fail("检查点数量不对：%d（应为 10）" % _main.gates.size())
+	if _main.gate_count != MainGame.GATE_COUNT:
+		_fail("检查点数量不对：%d（应为 %d）" % [_main.gate_count, MainGame.GATE_COUNT])
 		return
 	if _main.ai_cars.size() != 3:
 		_fail("AI 车数量不对：%d（应为 3）" % _main.ai_cars.size())
@@ -187,7 +187,7 @@ func _verify_world() -> void:
 	if _main._pause_menu == null:
 		_fail("暂停菜单没建起来")
 		return
-	_ok("世界已生成（玩家车 / 10 个检查点 / 3 台 AI），暂停菜单也挂上了")
+	_ok("世界已生成（玩家车 / %d 个检查点 / 3 台 AI），暂停菜单也挂上了" % MainGame.GATE_COUNT)
 
 	# 弹暂停菜单
 	_main._pause_menu.open_pause()
@@ -289,7 +289,7 @@ func _verify_restarted() -> void:
 			race.race_time, race.completed_laps, race.next_gate])
 		return
 	# 车要回到起点
-	var start_idx := _main.path.sample_count - 8
+	var start_idx := _main.path.start_index
 	var sp := _main.path.points[start_idx]
 	var p := _main.player.global_position
 	if Vector2(p.x - sp.x, p.z - sp.z).length() > 1.0:
@@ -387,8 +387,9 @@ func _verify_rebuild() -> void:
 	if _main.player == null:
 		_fail("从主菜单再开一局：世界没生成")
 		return
-	if _main.gates.size() != 10:
-		_fail("从主菜单再开一局：检查点变成 %d 个（应为 10，上一局没拆干净？）" % _main.gates.size())
+	if _main.gate_count != MainGame.GATE_COUNT:
+		_fail("从主菜单再开一局：检查点变成 %d 个（应为 %d，上一局没拆干净？）" % [
+			_main.gate_count, MainGame.GATE_COUNT])
 		return
 	if _main.ai_cars.size() != 3:
 		_fail("从主菜单再开一局：AI 车变成 %d 台（应为 3，上一局没拆干净？）" % _main.ai_cars.size())

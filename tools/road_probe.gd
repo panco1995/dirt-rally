@@ -13,8 +13,8 @@ extends Node3D
 ##   每个位置的路面颜色、细节颗粒度、纹理主方向相对路面方向的夹角
 ##   纹理方向角随赛道位置的变化，就是「材质随位置变化」的量化指标
 
+const Cases := preload("res://tools/gate_cases.gd")
 const SEED := 20260901
-const WS := 320.0
 const TRACK_INDICES: Array[int] = [30, 100, 170, 240, 310, 380]
 const PATCH := 22          ## 采样块边长（像素）
 const LOOKAHEAD := 15     ## 采样点在前方的采样点数（约 20 m）
@@ -56,11 +56,10 @@ func _parse_args() -> void:
 
 
 func _build() -> void:
-	var field := TerrainField.new(SEED)
-	path = TrackPath.generate(field, SEED, 420, 95.0)
 	lib = MaterialLib.new(SEED)
-
-	var world: Dictionary = WorldGen.build_terrain(field, path, lib, WS)
+	var built := Cases.build_world(Cases.menu_case("desert"), lib)
+	path = built["path"]
+	var world: Dictionary = built["world"]
 
 	var body := StaticBody3D.new()
 	var col := CollisionShape3D.new()

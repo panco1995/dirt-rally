@@ -10,10 +10,11 @@ extends SceneTree
 ##
 ## 跑法: godot --headless --path . -s res://tools/test_road_uv.gd
 
-const SEED := 20260901
-const WS := 320.0
-const RES := 321
-const HALF := WS * 0.5
+const Cases := preload("res://tools/gate_cases.gd")
+const SEED := 20260901   ## 贴图种子：沿用沙漠图的种子，贴图相关的检查结果和以前一样
+## 赛道 / 世界取沙漠图（菜单第一张）：世界边长跟着地图走，网格分辨率 = 边长 + 1（1 m 一格）
+var _res := 461
+var _half := 230.0
 
 ## 判据
 const MAX_CENTER_OFFSET := 0.8      ## 中心线上的横向偏移（顶点吸附到 1 m 网格，允许误差）
@@ -30,9 +31,14 @@ func _initialize() -> void:
 
 	_check_textures(fails)
 	_check_parallel_texture(fails)
-	var path := TrackPath.generate(TerrainField.new(SEED), SEED, 420, 95.0)
+	var c := Cases.menu_case("desert")
+	var ws := float(c["world_size"])
+	_res = int(ws) + 1
+	_half = ws * 0.5
+	var field := TerrainField.new(int(c["seed"]), float(c["rim_start"]), float(c["rim_width"]))
+	var path := TrackPath.generate(field, c["spec"])
 	var lib := MaterialLib.new(SEED)
-	var world: Dictionary = WorldGen.build_terrain(TerrainField.new(SEED), path, lib, WS)
+	var world: Dictionary = WorldGen.build_terrain(field, path, lib, ws)
 	var arrays: Array = (world["mesh"] as ArrayMesh).surface_get_arrays(0)
 	_check_material_params(lib, path, fails)
 	_check_all_vertices(arrays, fails)
@@ -239,18 +245,18 @@ func _check_road_normals(arrays: Array, path: TrackPath, fails: Array[String]) -
 
 ## 取离世界坐标最近的网格顶点（1 m 网格）
 func _vertex(uvs: PackedVector2Array, x: float, z: float) -> Vector2:
-	var i := clampi(int(round(x + HALF)), 0, RES - 1)
-	var j := clampi(int(round(z + HALF)), 0, RES - 1)
-	return uvs[j * RES + i]
+	var i := clampi(int(round(x + _half)), 0, _res - 1)
+	var j := clampi(int(round(z + _half)), 0, _res - 1)
+	return uvs[j * _res + i]
 
 
 func _vertex2(uv2: PackedVector2Array, x: float, z: float) -> Vector2:
-	var i := clampi(int(round(x + HALF)), 0, RES - 1)
-	var j := clampi(int(round(z + HALF)), 0, RES - 1)
-	return uv2[j * RES + i]
+	var i := clampi(int(round(x + _half)), 0, _res - 1)
+	var j := clampi(int(round(z + _half)), 0, _res - 1)
+	return uv2[j * _res + i]
 
 
 func _vertex3(norms: PackedVector3Array, x: float, z: float) -> Vector3:
-	var i := clampi(int(round(x + HALF)), 0, RES - 1)
-	var j := clampi(int(round(z + HALF)), 0, RES - 1)
-	return norms[j * RES + i]
+	var i := clampi(int(round(x + _half)), 0, _res - 1)
+	var j := clampi(int(round(z + _half)), 0, _res - 1)
+	return norms[j * _res + i]

@@ -11,21 +11,23 @@ extends SceneTree
 ##
 ## 跑法: godot --headless --fixed-fps 60 --path . -s res://tools/test_ai_safety.gd
 
+## 用例：沙漠图（菜单第一张）的赛道 + 地形。所有安全系数档共用同一张地形。
+const Cases := preload("res://tools/gate_cases.gd")
 const G := 9.8
-const FRAMES := 2700
 const FACTORS := [0.60, 0.70, 0.80, 0.85, 0.90, 0.95, 1.00]
 
 ## 游戏实际使用的安全系数（main.gd 给 AI 车设的值）
 const GAME_FACTOR := 0.85
 
-var _field: TerrainField
 var _path: TrackPath
+var _route: TrackRoute
 var _world: Dictionary
 var _body: StaticBody3D
 var _lib: MaterialLib
 
 var _frame := 0
 var _case := 0
+var _budget := 0           ## 这一档跑多少帧（按该档的速度剖面算，见 _budget_frames）
 var _car: RallyCar
 var _driver: AIDriver
 var _yaw_hist: Array[float] = []
@@ -54,9 +56,11 @@ var _over := 0              ## 超目标 1.5 m/s 的帧数
 
 func _initialize() -> void:
 	_lib = MaterialLib.new(20260901)
-	_field = TerrainField.new(20260901)
-	_path = TrackPath.generate(_field, 20260901, 420, 95.0)
-	_world = WorldGen.build_terrain(_field, _path, _lib, 320.0)
+	var built := Cases.build_world(Cases.menu_case("desert"), _lib)
+	_path = built["path"]
+	_world = built["world"]
+	# 走全部分叉：分叉是「更短但更急」的近道，安全系数要按最难的路来扫
+	_route = _path.build_route(Cases.take_of({"take_all": true}, _path))
 
 	# 这个工具所有用例共用同一张地形（只改安全系数），不存在多案例叠加地形的问题。
 	_body = StaticBody3D.new()
@@ -65,13 +69,13 @@ func _initialize() -> void:
 	_body.add_child(cs)
 	root.add_child(_body)
 
-	print("=== AI 安全系数扫描（当前赛道）===")
-	print("  系数   过线次数   整圈用时   峰值侧滑角   峰值横向g   最低速   救援   判定")
+	print("=== AI 安全系数扫描（沙漠图，走全部分叉）===")
+	print("  系数   过线次数   整圈用时   峰值侧滑角   峰值横向g   最低速   救援   跑测窗口   判定")
 	print("  （游戏实际用 %.2f 那一档会额外打印「限速模型验收」：跟踪误差 / 达成率 / 最慢点）" % GAME_FACTOR)
 
 
 func _start_case() -> void:
-	var idx := _path.sample_count - 8
+	var idx := _path.start_index
 	var p := _path.points[idx]
 	var tan := _path.tangent_at(idx)
 	var gy := WorldGen.place_height(root.get_world_3d().direct_space_state, _world["heights"], _world["res"], _world["world_size"], p.x, p.z)
@@ -91,11 +95,12 @@ func _start_case() -> void:
 	if n_bodies != 1:
 		push_error("物理空间里有 %d 个地形体（应为 1）—— 测试结果不可信！" % n_bodies)
 	_driver = AIDriver.new()
-	_driver.setup(_car, _path)
+	_driver.setup(_car, _route)
 	_driver.active = true
 	_driver.max_speed = 26.0
 	_driver.safety_factor = float(FACTORS[_case])
 	root.add_child(_driver)
+	_budget = _budget_frames()
 
 	_yaw_hist.clear()
 	_prev_yaw = _yaw()
@@ -115,6 +120,21 @@ func _start_case() -> void:
 	_slow_offset = 0.0
 	_slow_grounded = false
 	_over = 0
+
+
+## 这一档要跑多少帧：按该档的速度剖面累加「每段距离 / 目标速度」得到跑完 1 圈的理论用时，
+## 再留 35% 余量 + 5 s（跟 test_ai_seeds 同一套算法）。
+##
+## 为什么不能写死帧数：安全系数越低圈速越慢 —— 0.85 档跑完一圈约 50 s，
+## 0.60 档要 80 s 以上。写死 60 s 的话，0.60 档在窗口内只过线 1 次，
+## 量不出整圈用时（lap_time = 0），于是被判成「打滑/救援」——
+## 那其实是「没跑完」，不是打滑。这种假红比漏报更坏。
+func _budget_frames() -> int:
+	var t := 0.0
+	var ds := _route.spacing()
+	for i in _route.sample_count:
+		t += ds / maxf(_driver.target_speed_at(i), 1.0)
+	return int((t * 1.35 + 5.0) * 60.0)
 
 
 func _yaw() -> float:
@@ -182,7 +202,7 @@ func _process(_delta: float) -> bool:
 		_laps_seen = _driver.laps_done
 		_wrap_frames.append(_frame)
 
-	if _frame >= FRAMES:
+	if _frame >= _budget:
 		var sf := float(FACTORS[_case])
 		# 整圈时间 = 连续两次过线之间的间隔（第一次过线是发车后的「不足整圈」）
 		var lap_time := 0.0
@@ -190,8 +210,9 @@ func _process(_delta: float) -> bool:
 			lap_time = float(_wrap_frames[-1] - _wrap_frames[-2]) / 60.0
 		var rescues := _driver.recoveries
 		var ok := rescues == 0 and _slip_max < 15.0 and lap_time > 0.0
-		print("  %.2f  %6d   %6.1f s   %8.1f°   %7.2f g   %5.2f   %3d   %s" % [
+		print("  %.2f  %6d   %6.1f s   %8.1f°   %7.2f g   %5.2f   %3d   %5.0f s   %s" % [
 			sf, _wrap_frames.size(), lap_time, _slip_max, _lat_g_max, _min_speed, rescues,
+			float(_budget) / 60.0,
 			"✓ 安全" if ok else "✗ 打滑/救援"])
 		if not ok:
 			_bad += 1

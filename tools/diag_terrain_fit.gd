@@ -8,7 +8,6 @@ extends SceneTree
 
 var _frame := 0
 var car: RallyCar
-var field: TerrainField
 var path: TrackPath
 var world: Dictionary = {}
 var lib: MaterialLib
@@ -16,12 +15,14 @@ var _worst_tire := 0.0
 var _worst_body := 0.0
 var _samples := 0
 
+const Cases := preload("res://tools/gate_cases.gd")
+
 
 func _initialize() -> void:
 	lib = MaterialLib.new(20260901)
-	field = TerrainField.new(20260901)
-	path = TrackPath.generate(field, 20260901, 420, 95.0)
-	world = WorldGen.build_terrain(field, path, lib, 320.0)
+	var built := Cases.build_world(Cases.menu_case("desert"), lib)
+	path = built["path"]
+	world = built["world"]
 
 	var body := StaticBody3D.new()
 	var cs := CollisionShape3D.new()
@@ -30,7 +31,7 @@ func _initialize() -> void:
 	root.add_child(body)
 
 	car = CarFactory.build_default(lib, "T")
-	var idx := path.sample_count - 8
+	var idx := path.start_index
 	var p := path.points[idx]
 	var tan := path.tangent_at(idx)
 	var gy := WorldGen.place_height(root.get_world_3d().direct_space_state, world["heights"], world["res"], world["world_size"], p.x, p.z)

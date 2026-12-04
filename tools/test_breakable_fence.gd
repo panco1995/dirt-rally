@@ -25,6 +25,8 @@ var _fence_mm: MultiMeshInstance3D
 var _speed_before := 0.0
 var _speed_after := 0.0
 var _target_idx := -1
+var _outward := Vector3.ZERO     ## 目标栅栏段的朝外方向（由 _launch_at 算）
+var _max_out := -1e9             ## 车冲过栅栏线的最远距离（米）
 var _settle_until := 0
 var _speed_log: Array = []
 var _broke_seen := false
@@ -39,6 +41,9 @@ func _initialize() -> void:
 func _process(_delta: float) -> bool:
 	_frame += 1
 	if _phase == 4:
+		# 记下冲出去的最远距离
+		var xf: Transform3D = _fence_xforms[_target_idx]
+		_max_out = maxf(_max_out, (_car.global_position - xf.origin).dot(_outward))
 		_speed_log.append(_car.speed)
 		# 撞断的那一刻记下速度（打折之后）
 		if _speed_before > 0.0 and not _broke_seen and _is_broken(_target_idx):
@@ -128,31 +133,44 @@ func _press_space() -> void:
 	Input.parse_input_event(up)
 
 
-## 把车摆到某段栅栏内侧，朝栅栏冲过去。返回段号。
+## 把车摆到赛道中线上，朝某段栅栏**垂直**冲过去。返回段号。
 func _launch_at(speed: float) -> int:
 	# 找一段栅栏（取四分之一处，避开首尾接缝）
 	var idx := int(_fence_xforms.size() * 0.25)
 	var xf: Transform3D = _fence_xforms[idx]
-	# 栅栏的长轴是局部 Z（顺着赛道），横向是局部 X → 车要朝局部 X 撞过去
-	var outward := xf.basis.x.normalized()
-	# 车摆在栅栏**内侧** 6 m（差不多是赛道中线），朝栅栏冲
+	# 朝外方向：栅栏的局部 X 是横跨赛道方向，但**左右两侧指向相反**
+	# （见 PropFactory 里 outward 的推导：right = -basis.x）。
+	# 用「栅栏位置 - 最近赛道点」定符号 —— 哪边是路，朝外就是远离路的那边。
+	#
+	# 不能直接用 basis.x：有一半的段会变成「从赛道外面往里撞」，
+	# 测的根本不是玩家会遇到的情况（那样反而撞得断，掩盖真实缺陷）。
+	var path := _main.get("path") as TrackPath
+	path.nearest(xf.origin.x, xf.origin.z)
+	var cp := path.points[path.last_index]
+	var chord := Vector3(xf.origin.x - cp.x, 0.0, xf.origin.z - cp.z)
+	var perp := xf.basis.x.normalized()
+	_outward = perp if perp.dot(chord) > 0.0 else -perp
+	# 车摆在栅栏正后方 6 m（正好是赛道中线），垂直撞上去 ——
+	# 斜着撞的话车头会偏出去 1 m，撞上没断的邻段就卡住了（那不是撞断通过）
+	var start := Vector3(xf.origin.x - _outward.x * 6.0, cp.y, xf.origin.z - _outward.z * 6.0)
 	_car.linear_velocity = Vector3.ZERO
-	_car.global_position = xf.origin - outward * 6.0
-	_car.global_transform.basis = Basis.looking_at(outward, Vector3.UP)
-	_car.linear_velocity = outward * speed
+	_car.place_on_ground(start, start.y, atan2(-_outward.x, -_outward.z), Vector3.UP)
+	_car.linear_velocity = _outward * speed
 	_speed_before = speed
 	_settle_until = _frame + 150
 	_speed_after = speed
 	_speed_log.clear()
+	_max_out = -1e9
 	return idx
 
 
 ## 车有没有冲过栅栏线（沿「朝外方向」越过栅栏所在的位置）
+##
+## 用「冲出去过的最远距离」判，而不是「最后停在哪」——
+## 车撞断栅栏后可能弹回来（或者被远处的轮胎墙弹回来），
+## 但它确实冲出去过，那就算撞断通过。
 func _crossed_fence() -> bool:
-	var xf: Transform3D = _fence_xforms[_target_idx]
-	var outward := xf.basis.x.normalized()
-	var rel := _car.global_position - xf.origin
-	return rel.dot(outward) > 0.0
+	return _max_out > 0.0
 
 
 ## 某一段栅栏是不是已经被撞断了
@@ -189,7 +207,7 @@ func _check_closed_map() -> void:
 		if str(m.get("barrier", "fence")) == "fence" and not has_fence:
 			_fail("地图 %s 是开放赛道，却没有木栅栏" % m["id"])
 			return
-	_ok("两张图的拦车道具不重叠：沙漠=木栅栏（可撞断），峡谷=铁栅栏（撞不烂）")
+	_ok("三张图的拦车道具不重叠：沙漠 / 单圈 = 木栅栏（可撞断），峡谷 = 铁栅栏（撞不烂）")
 
 
 ## 某种拦车方式下会出现哪些道具类型
@@ -201,7 +219,7 @@ func _prop_names(barrier: String) -> Array:
 			m = mm
 			break
 	var field := TerrainField.new(int(m["seed"]), float(m["rim_start"]), float(m["rim_width"]))
-	var path := TrackPath.generate(field, int(m["seed"]), 420, float(m["track_radius"]))
+	var path := TrackPath.generate(field, TrackPath.spec_of(m))
 	var types := PropFactory.prop_types(lib, int(m["seed"]), float(m["world_size"]),
 		PackedFloat32Array(), 64, path, barrier)
 	var names: Array = []

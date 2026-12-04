@@ -75,15 +75,15 @@ func _process(_delta: float) -> bool:
 	return false
 
 
-## 累计进度用「圈数 × 采样点数 + 当前索引」，这样跨圈也能单调比较
-func _total_progress(drv: AIDriver, n: int) -> int:
-	return drv.laps_done * n + drv.target_index
+## 累计进度用「圈数 × 路线采样点数 + 当前路线索引」，这样跨圈也能单调比较。
+## 注意分母是**路线**的采样点数（走分叉的路线比主线短、点数少），不是主线的。
+func _total_progress(drv: AIDriver) -> int:
+	return drv.laps_done * drv.route.sample_count + drv.target_index
 
 
 func _sample() -> void:
 	var ais: Array = _main.get("ai_cars")
 	var drv: Array = _main.get("ai_drivers")
-	var n: int = (_main.get("path") as TrackPath).sample_count
 	for i in ais.size():
 		if i >= drv.size():
 			continue
@@ -92,7 +92,7 @@ func _sample() -> void:
 		if car == null or not is_instance_valid(car):
 			continue
 		var key := "ai%d" % i
-		var prog := _total_progress(d, n)
+		var prog := _total_progress(d)
 		var rec: Dictionary = _track.get(key, {"mark": prog, "sec": 0.0, "worst": 0.0, "at": 0})
 		# 用「圈数 × n + 索引」，跨圈时不会因为索引回绕而误判为倒退
 		if prog - int(rec["mark"]) > STALL_PROGRESS:
@@ -123,9 +123,12 @@ func _report() -> void:
 		if worst >= STALL_LIMIT:
 			ok = false
 			why = "停滞 %.0f s @ 索引 %d" % [worst, at]
-		elif d.laps_done < MIN_LAPS:
+		elif d.route.closed and d.laps_done < MIN_LAPS:
 			ok = false
 			why = "只跑了 %d 圈（至少 %d）" % [d.laps_done, MIN_LAPS]
+		elif not d.route.closed and d.target_index < d.route.sample_count - 4:
+			ok = false
+			why = "单圈赛道没开到终点（索引 %d / %d）" % [d.target_index, d.route.sample_count]
 		if not ok:
 			_bad += 1
 		print("  %-6s %6d %8.2f %8.1f s %8d  %s" % [

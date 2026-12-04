@@ -212,7 +212,7 @@ func _check_option_labels() -> void:
 		GameMenu.Page.MODE: ["Race", "Time Trial"],
 		GameMenu.Page.CAR: ["SUV", "Sports Car", "Sports Coupe", "Family Sedan",
 			"Compact Hatch", "Taxi", "Police Cruiser"],
-		GameMenu.Page.MAP: ["Desert Loop"],
+		GameMenu.Page.MAP: ["Desert Circuit", "Canyon Circuit", "Wasteland Sprint"],
 		GameMenu.Page.DIFFICULTY: ["Easy", "Normal", "Hard"],
 	}
 	for page in names.keys():
