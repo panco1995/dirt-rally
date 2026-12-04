@@ -2,6 +2,16 @@ class_name MaterialLib
 extends RefCounted
 ## 集中构建并缓存所有材质，避免重复生成贴图。
 
+## 检查点光幕的配色（**每块光幕各自一份材质实例**，见 make_gate_light_mat）
+##
+## 普通门是青蓝的：沙漠里本来就一片米黄，淡白色的幕叠上去会变成一块白板，
+## 分不清那是光还是布；冷色才读得出「发亮」。
+const GATE_LIGHT_IDLE_COLOR := Color(0.30, 0.58, 0.88, 0.20)
+const GATE_LIGHT_IDLE_EMIT := Color(0.22, 0.50, 0.85)
+## 下一个门是金色的，明显更亮更实 —— 不用看小地图也知道往哪开
+const GATE_LIGHT_NEXT_COLOR := Color(1.0, 0.78, 0.22, 0.85)
+const GATE_LIGHT_NEXT_EMIT := Color(1.0, 0.58, 0.10)
+
 var sand_tex: ImageTexture
 var dirt_tex: ImageTexture
 var rock_tex: ImageTexture
@@ -28,9 +38,7 @@ var dust_mat: StandardMaterial3D
 var drum_mat: StandardMaterial3D     ## 油桶：锈红铁皮
 var rust_mat: StandardMaterial3D    ## 废车壳：发暗的锈蚀钢板
 var board_mat: StandardMaterial3D   ## 弯道提示牌的白底
-var gate_idle_mat: StandardMaterial3D  ## 非下一个的检查点门：暗色横幅，别抢视线
-var gate_next_mat: StandardMaterial3D  ## 下一个的检查点门：金色发光，隔多远都认得出
-var gate_strip_mat: StandardMaterial3D ## 下一个门脚下的发光地面条
+var gate_strip_mat: StandardMaterial3D      ## 下一个门脚下的发光地面条
 var ramp_mat: StandardMaterial3D    ## 跳板：醒目的橙黄色，老远就能看到
 
 var _paints: Dictionary = {}
@@ -142,18 +150,17 @@ func _init(seed_v: int = 20260901) -> void:
 	rust_mat.metallic = 0.15
 
 	# 弯道提示牌：白底，和橙色边线/标柱区分开
-	gate_idle_mat = StandardMaterial3D.new()
-	gate_idle_mat.albedo_color = Color(0.30, 0.29, 0.27)
-	gate_idle_mat.roughness = 0.8
-	gate_idle_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-
-	gate_next_mat = StandardMaterial3D.new()
-	gate_next_mat.albedo_color = Color(1.0, 0.78, 0.22)
-	gate_next_mat.emission_enabled = true
-	gate_next_mat.emission = Color(1.0, 0.62, 0.12)
-	gate_next_mat.emission_energy_multiplier = 0.85
-	gate_next_mat.roughness = 0.5
-	gate_next_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	# 光幕：不打光（unshaded）+ 半透明 —— 它是「光」不是实体，
+	# 不受日照影响才能一直读成发光的一片。
+	#
+	# 上下浓淡靠**顶点色**（vertex_color_use_as_albedo）实现：光幕网格的
+	# 四个顶点里，贴地那两个 alpha=1、顶端那两个 alpha=0，
+	# 于是越往上越透明 —— 这才是「光墙 / 光帘」的质感。
+	# 不用渐变贴图：Godot 纹理坐标的 V 轴朝下，贴图渐变的方向是反的，
+	# 做出来会变成「上浓下淡」，一块悬在半空的板子。
+	#
+	# 普通门的颜色是**青蓝**而不是白：沙漠里本来就一片米黄，
+	# 淡白色的幕叠上去会「变成白板」，读不出那是光。
 
 	gate_strip_mat = StandardMaterial3D.new()
 	gate_strip_mat.albedo_color = Color(1.0, 0.72, 0.20)
@@ -172,6 +179,27 @@ func _init(seed_v: int = 20260901) -> void:
 	board_mat.roughness = 0.6
 	board_mat.metallic = 0.0
 	board_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+
+## 造一块检查点光幕的材质。
+##
+## **每块光幕要各自一份实例**，不能共享：亮度是按「这块幕离摄像机
+## 有多远」单独算的 —— 分叉区间里同一个门号有两块幕，一块远一块近，
+## 共享材质的话近的那块会跟着远的那块一起变化。
+##
+## 颜色 / 亮度每帧由 `MainGame._update_curtain_fade()` 改写，
+## 这里只负责把「怎么算」以外的底子搭好（unshaded + 顶点色渐变 + 自发光）。
+func make_gate_light_mat(base: Color, emit: Color, energy: float) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = base
+	m.vertex_color_use_as_albedo = true
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.emission_enabled = true
+	m.emission = emit
+	m.emission_energy_multiplier = energy
+	return m
 
 
 ## 车漆（按颜色缓存）

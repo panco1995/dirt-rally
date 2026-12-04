@@ -4,9 +4,17 @@ extends Node3D
 
 const GATE_COUNT := 10
 const AI_COUNT := 3
-## 门号牌（3D 里的数字）的颜色：普通门暗一点，下一个门用强调色
-const GATE_LABEL_IDLE := Color(0.72, 0.73, 0.76)
-const GATE_LABEL_NEXT := Color(1.0, 0.82, 0.30)
+## 光幕离摄像机多近开始淡出 / 多远淡完 (m)。
+##
+## 摄像机跟在车后约 7 m，所以车正好在门上的那一刻，摄像机离幕还有 8 m 左右 ——
+## 一片 10 m 宽的面在那么近的地方会盖掉大半个视野，不淡掉就会糊住画面
+## （沙漠里本来一片米黄，看着就是「唰地白一下」）。
+## 所以幕到眼前就该变薄：远处（30 m 外）是实打实的金色，
+## 快到跟前时只剩一层薄光，好让过门时那一下「变亮」有个干净的底子。
+const CURTAIN_FADE_NEAR := 5.0
+const CURTAIN_FADE_FAR := 13.0
+## 过门时幕「一路淡到没有」的时长 (s)：颜色不动，只把不透明度压到 0。
+const GATE_FADE_OUT_DURATION := 0.40
 ## 加载阶段总数（进度条按这个算百分比）
 const STAGE_TOTAL := 8
 
@@ -45,10 +53,16 @@ var _gate_idx := PackedInt32Array()
 ## 每个门号对应的门：index -> Array[Area3D]。
 ## 分叉区间里同一个门号有**两个**物理门（主线一个、分叉一个），所以是数组。
 var _gates_by_index: Array = []
-## 每个门号对应的横幅网格 / 门号牌 / 地面光条（都按门号分组，结构同 _gates_by_index）
-var _gate_banners: Array = []
-var _gate_labels: Array = []
+## 每个门号对应的光幕网格 / 地面光条（都按门号分组，结构同 _gates_by_index）
+var _gate_curtains: Array = []
+## 每块光幕自己的材质实例：淡出系数按「这块幕离摄像机多远」单独算，
+## 分叉区间里同一个门号两块幕一远一近，共享材质就没法分别淡出。
+var _gate_curtain_mats: Array = []
 var _gate_strips: Array = []
+## 过门时正在淡出的门号（-1 = 没有）
+var _fade_index := -1
+## 淡出的进度（0→1，走满 GATE_FADE_OUT_DURATION 幕就没了）
+var _fade_t := 0.0
 ## 当前高亮的是第几号门（-1 = 都没亮）
 var _gate_highlight := -1
 var audio: EngineAudio
@@ -628,24 +642,23 @@ func _place_y(x: float, z: float) -> float:
 func _build_gates() -> void:
 	if _no_gates:
 		return
-	var frame_mesh := _build_gate_frame_mesh()
-	var banner_mesh := _build_gate_banner_mesh()
+	var curtain_mesh := _build_gate_curtain_mesh()
 	var strip_mesh := _build_gate_strip_mesh()
 	_gate_idx.clear()
 	_gates_by_index.clear()
-	_gate_banners.clear()
-	_gate_labels.clear()
+	_gate_curtains.clear()
+	_gate_curtain_mats.clear()
 	_gate_strips.clear()
 	for i in GATE_COUNT:
 		_gates_by_index.append([])
-		_gate_banners.append([])
-		_gate_labels.append([])
+		_gate_curtains.append([])
+		_gate_curtain_mats.append([])
 		_gate_strips.append([])
 	for item in gate_layout(path, GATE_COUNT):
 		var i := int(item["index"])
 		_gate_idx.append(int(item["main_idx"]))
 		for spot in item["spots"]:
-			_make_gate(frame_mesh, banner_mesh, strip_mesh, spot["pos"], spot["tan"], i)
+			_make_gate(curtain_mesh, strip_mesh, spot["pos"], spot["tan"], i)
 	gate_count = GATE_COUNT
 
 
@@ -681,24 +694,43 @@ static func gate_layout(path: TrackPath, gate_count: int) -> Array:
 	# 分叉上的配对门
 	for b in path.branches.size():
 		var e: TrackPath.Edge = path.branches[b]
+		# 落在这一段里的门号（按主线上的先后顺序）
+		var hits: Array = []
 		for item in out:
 			var gi := int(item["main_idx"])
 			if gi <= e.from_idx or gi >= e.to_idx:
 				continue
-			var k := int(round(float(e.points.size() - 1) * float(gi - e.from_idx)
-				/ float(e.to_idx - e.from_idx)))
-			(item["spots"] as Array).append(
+			hits.append(item)
+		# 配对门的位置**不跟着主线门走**，而是放在分叉的中段（0.35~0.65）。
+		#
+		# 为什么：配对门按主线门的位置对齐的话，就可能正好落在分叉口上 ——
+		# 玩家刚进分叉口，主线门和分叉门两个检查点同时出现在眼前，
+		# 两个金色的门挤在一块，路都看不清了。挪到中段，
+		# 两个门在空间上拉开距离，一路只有一个显眼的东西。
+		#
+		# 语义不受影响：配对门只要在分叉区间里，走分叉的车过它就算过这个检查点。
+		var cnt := hits.size()
+		for i in cnt:
+			# 中段错开摆：区间里有几个门号就分几份，别叠在一起
+			var u := 0.35 + 0.30 * (float(i) + 0.5) / float(cnt)
+			var k := int(round(float(e.points.size() - 1) * u))
+			(hits[i]["spots"] as Array).append(
 				{"pos": e.points[k], "tan": path.tangent_at_edge(b + 1, k), "branch": b + 1})
 	return out
 
 
 ## 立一个检查点门（门框 + 感应区 + 门号牌），返回这个 Area3D
 ##
-## 门上有三样跟「可读性」有关的东西：
-##   * **门号牌**（Label3D）：3D 场景里就能看出这是第几个检查点；
-##   * **横幅**：普通门是暗的，下一个门换成金色发光的 —— 不用小地图也知道往哪开；
+## 检查点**没有实体道具**：原来那种「两根铁柱 + 一条横幅」的门架拆掉了，
+## 改成一片竖着的半透明**光幕**（横跨路面）+ 下一个门脚下的发光地面条。
+##
+## 门上有两样跟「可读性」有关的东西：
+##   * **光幕**：普通门是很淡的一层，下一个门换成金色 —— 不用小地图也知道往哪开；
 ##   * **地面光条**：下一个门脚下那道亮线，老远就能看见。
-func _make_gate(frame_mesh: ArrayMesh, banner_mesh: ArrayMesh, strip_mesh: ArrayMesh,
+##
+## 门**不挂号码牌**：第几个检查点由 HUD 的「检查点 n / m」面板说，
+## 3D 场景里挂数字反而把画面搞得像游戏里贴了个 UI 元素。
+func _make_gate(curtain_mesh: ArrayMesh, strip_mesh: ArrayMesh,
 		p: Vector3, tan: Vector3, index: int) -> Area3D:
 	var right := tan.cross(Vector3.UP).normalized()
 	var basis := Basis(right, Vector3.UP, -tan)
@@ -709,36 +741,20 @@ func _make_gate(frame_mesh: ArrayMesh, banner_mesh: ArrayMesh, strip_mesh: Array
 	gate.monitoring = true
 	gate.global_transform = Transform3D(basis, p)
 	var shape := BoxShape3D.new()
-	shape.size = Vector3(14.0, 7.0, 3.0)
+	shape.size = Vector3(10.0, 7.0, 3.0)
 	var cs := CollisionShape3D.new()
 	cs.shape = shape
 	cs.position = Vector3(0, 2.6, 0)
 	gate.add_child(cs)
-	var mi := MeshInstance3D.new()
-	mi.mesh = frame_mesh
-	gate.add_child(mi)
-	# 横幅单独一个网格 —— 这样才能只换横幅的材质（门框不变）
-	var banner := MeshInstance3D.new()
-	banner.mesh = banner_mesh
-	banner.material_override = lib.gate_idle_mat
-	gate.add_child(banner)
-	# 门号牌
-	var label := Label3D.new()
-	label.text = str(index + 1)
-	label.font_size = 64
-	# fixed_size：门号在屏幕上**恒定大小**，不管门在 20 m 还是 200 m 外都读得出来。
-	# 世界尺寸的牌到了 200 m 外只剩十来个像素，远处的门就变成「一根柱子」了。
-	label.pixel_size = 0.0018
-	label.fixed_size = true
-	label.position = Vector3(0, 7.4, 0)
-	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	label.modulate = GATE_LABEL_IDLE
-	label.visible = false          ## 只在它是「下一个门」时才显示
-	label.outline_size = 12
-	label.outline_modulate = Color(0.04, 0.04, 0.05, 0.92)
-	label.alpha_cut = Label3D.ALPHA_CUT_DISCARD
-	gate.add_child(label)
+	# 光幕：一整片竖着的半透明光墙，横跨路面（替代原来的门框 + 横幅道具）
+	#
+	# 每块幕**各自一份材质**：淡出系数按这块幕离摄像机多远单独算。
+	var curtain := MeshInstance3D.new()
+	curtain.mesh = curtain_mesh
+	var cmat := lib.make_gate_light_mat(
+		MaterialLib.GATE_LIGHT_IDLE_COLOR, MaterialLib.GATE_LIGHT_IDLE_EMIT, 0.7)
+	curtain.material_override = cmat
+	gate.add_child(curtain)
 	# 地面光条（只有下一个门亮起来时才显示）
 	var strip := MeshInstance3D.new()
 	strip.mesh = strip_mesh
@@ -748,63 +764,143 @@ func _make_gate(frame_mesh: ArrayMesh, banner_mesh: ArrayMesh, strip_mesh: Array
 	add_child(gate)
 	gates.append(gate)
 	_gates_by_index[index].append(gate)
-	_gate_banners[index].append(banner)
-	_gate_labels[index].append(label)
+	_gate_curtains[index].append(curtain)
+	_gate_curtain_mats[index].append(cmat)
 	_gate_strips[index].append(strip)
 	return gate
 
 
-## 门框（两根柱 + 横梁）
-func _build_gate_frame_mesh() -> ArrayMesh:
-	var b := MeshBuilder.new()
-	for sx: float in [-6.2, 6.2]:
-		b.add_cylinder(Vector3(sx, 0, 0), Vector3(sx, 5.2, 0), 0.16, lib.metal_mat, 8)
-	b.add_box(Vector3(0, 4.62, 0), Vector3(12.6, 0.16, 0.24), lib.metal_mat)
-	return b.build()
-
-
-## 横幅（单独一个网格，才能单独换材质做高亮）
-func _build_gate_banner_mesh() -> ArrayMesh:
-	var b := MeshBuilder.new()
-	b.add_box(Vector3(0, 5.4, 0), Vector3(12.6, 1.3, 0.18), lib.banner_mat)
-	return b.build()
+## 光幕：一片竖着的半透明光墙，横跨路面。
+##
+## 比门框 + 横幅好在哪：老远就能看见（不用数门柱），车开过去是「穿过一片光」，
+## 而且不挡视线 —— 看门框挡的是路面，看光幕挡的是空气。
+##
+## **宽度 10 m**：路面平直区只有 8 m（WorldGen.ROAD_HALF_WIDTH = 4），
+## 两侧围栏在 ±6 m —— 光幕比围栏还宽的话，看起来就像门框戳到栏杆外面去了。
+## 10 m 正好是「比路面宽一点、比围栏窄一点」。
+func _build_gate_curtain_mesh() -> ArrayMesh:
+	# 一片竖着的光幕（单面 quad，正反两面都看得到 —— 材质 CULL_DISABLED）。
+	#
+	# 浓淡靠**顶点色**：贴地那两个顶点 alpha=1、顶端那两个 alpha=0，
+	# 越往上越透明 —— 光墙 / 光帘的质感。不用渐变贴图是因为 Godot 纹理
+	# 坐标的 V 轴朝下，贴图渐变方向是反的。
+	#
+	# 自己建网格而不走 MeshBuilder.add_box：add_box 不带顶点色，
+	# 而且盒子的侧面还得靠 UV 渐变，容易出「悬在半空的板子」。
+	var w := 10.0
+	var h := 3.9
+	var verts := PackedVector3Array([
+		Vector3(-w * 0.5, 0.0, 0.0), Vector3(w * 0.5, 0.0, 0.0),
+		Vector3(w * 0.5, h, 0.0), Vector3(-w * 0.5, h, 0.0)])
+	var norms := PackedVector3Array([
+		Vector3(0, 0, 1), Vector3(0, 0, 1), Vector3(0, 0, 1), Vector3(0, 0, 1)])
+	var cols := PackedColorArray([
+		Color(1, 1, 1, 1.0), Color(1, 1, 1, 1.0),
+		Color(1, 1, 1, 0.0), Color(1, 1, 1, 0.0)])
+	var inds := PackedInt32Array([0, 1, 2, 0, 2, 3])
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_NORMAL] = norms
+	arr[Mesh.ARRAY_COLOR] = cols
+	arr[Mesh.ARRAY_INDEX] = inds
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	return mesh
 
 
 ## 下一个门脚下的发光地面条
 func _build_gate_strip_mesh() -> ArrayMesh:
 	var b := MeshBuilder.new()
-	b.add_box(Vector3(0, 0.06, 0), Vector3(13.0, 0.12, 1.4), lib.gate_strip_mat)
+	b.add_box(Vector3(0, 0.06, 0), Vector3(9.4, 0.12, 1.4), lib.gate_strip_mat)
 	return b.build()
+
+
+## 过门时的反馈：**不另起特效，也不改颜色**，就让这片光幕自己
+## 从当前的不透明度一路淡到没有，然后消失。
+##
+## 为什么不动颜色：门本来就是「一片光」，颜色一变就成了别的东西，
+## 玩家得分辨「这是门变白了」还是「这是过门的特效」。
+## 淡出和门的语义一致 —— 这道门被穿过去了、消耗掉了，所以它散了。
+##
+## 淡出的是**这个门号的所有光幕**：分叉区间里同一个门号有主线和分叉两块，
+## 只淡一块的话，玩家从另一条路看过去会发现门还在 —— 检查点明明已经过了。
+func _trigger_gate_fade_out(index: int) -> void:
+	if index < 0 or index >= _gate_curtains.size():
+		return
+	_fade_index = index
+	_fade_t = 0.0
 
 
 ## 高亮「下一个检查点」的门。
 ##
 ## 分叉区间里同一个门号有 2 个物理门（主线一个、分叉一个），
 ## **两个都要亮** —— 玩家看到两个亮着的同号门，走哪条路都对得上号，
-## 不会以为漏了检查点（HUD 的小地图黄圈也同理，两个位置都画）。
+## 不会以为漏了检查点（小地图的橙色菱形同理，两个位置都画）。
 func _set_gate_highlight(index: int) -> void:
 	if _gate_highlight == index:
 		return
-	if _gate_highlight >= 0 and _gate_highlight < _gate_banners.size():
-		for b in _gate_banners[_gate_highlight]:
-			b.material_override = lib.gate_idle_mat
-		for lb in _gate_labels[_gate_highlight]:
-			# 门号**只给下一个门显示**。
-			# 固定屏幕大小意味着远处的门号跟近处一样大，七八个门号在远处叠在一起
-			# 就是一团乱码 —— 玩家只需要知道下一个是几号。
-			lb.visible = false
+	if _gate_highlight >= 0 and _gate_highlight < _gate_strips.size():
 		for st in _gate_strips[_gate_highlight]:
 			st.visible = false
 	_gate_highlight = index
-	if index < 0 or index >= _gate_banners.size():
+	if index < 0 or index >= _gate_strips.size():
 		return
-	for b in _gate_banners[index]:
-		b.material_override = lib.gate_next_mat
-	for lb in _gate_labels[index]:
-		lb.modulate = GATE_LABEL_NEXT
-		lb.visible = true
 	for st in _gate_strips[index]:
 		st.visible = true
+
+
+## 光幕的可见性与浓淡：每帧统一算。
+##
+## 可见性：已经过去的门不显示（触发时淡掉），下一个门显示；
+## 正在淡出的那一片额外保持可见，直到淡完。
+## 浓淡：靠近摄像机时变薄（别贴脸糊屏）；过门的那一下一路淡到 0。
+func _update_curtain_fade(delta: float) -> void:
+	if _gate_curtain_mats.is_empty():
+		return
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return
+	var cp := cam.global_position
+	var next_idx := 0
+	if race != null:
+		next_idx = race.next_gate
+	# 淡出的进度
+	var fade_out := 0.0
+	if _fade_index >= 0:
+		_fade_t += delta / GATE_FADE_OUT_DURATION
+		fade_out = clampf(_fade_t, 0.0, 1.0)
+		if _fade_t >= 1.0:
+			_fade_index = -1
+			_fade_t = 0.0
+			fade_out = 1.0
+	for index in _gate_curtain_mats.size():
+		var mats: Array = _gate_curtain_mats[index]
+		var curtains: Array = _gate_curtains[index]
+		var is_next := index == _gate_highlight
+		# 淡出的那一片在触发之前是「下一个门」（金色），高亮此刻已经挪走了，
+		# 所以它要继续按金色算 —— 不然颜色会先跳一下再淡。
+		var is_fading := index == _fade_index
+		for i in mats.size():
+			var m: StandardMaterial3D = mats[i]
+			var c: MeshInstance3D = curtains[i]
+			c.visible = index >= next_idx or is_fading
+			if not c.visible:
+				continue
+			var base := MaterialLib.GATE_LIGHT_NEXT_COLOR if (is_next or is_fading) \
+				else MaterialLib.GATE_LIGHT_IDLE_COLOR
+			var col := base
+			m.emission = MaterialLib.GATE_LIGHT_NEXT_EMIT if (is_next or is_fading) \
+				else MaterialLib.GATE_LIGHT_IDLE_EMIT
+			m.emission_energy_multiplier = 1.5 if (is_next or is_fading) else 0.7
+			var d := cp.distance_to(c.global_position)
+			var f := clampf((d - CURTAIN_FADE_NEAR) / (CURTAIN_FADE_FAR - CURTAIN_FADE_NEAR),
+				0.0, 1.0)
+			col.a *= f
+			if is_fading:
+				# 颜色不动，只是不透明度一路压到 0
+				col.a *= 1.0 - fade_out
+			m.albedo_color = col
 
 
 ## 把「下一个检查点」的门位置喂给 HUD（小地图上画黄圈）。
@@ -1004,6 +1100,7 @@ func _physics_process(delta: float) -> void:
 	if sfx:
 		sfx.update_vehicle(player)
 	_update_flip_hint()
+	_update_curtain_fade(delta)
 	if _demo_autopilot:
 		_dbg_timer -= delta
 		if _dbg_timer <= 0.0:
@@ -1135,7 +1232,7 @@ func _on_gate_entered(body: Node, index: int) -> void:
 	race.notify_gate(index, body)
 
 
-func _on_checkpoint(count: int, total: int) -> void:
+func _on_checkpoint(_count: int, _total: int) -> void:
 	# 记录最近通过的检查点，用于 R 键复位
 	var passed := race.next_gate - 1
 	if not race.sprint:
@@ -1145,12 +1242,13 @@ func _on_checkpoint(count: int, total: int) -> void:
 		_last_checkpoint = path.points[idx]
 		var tan := path.tangent_at(idx)
 		_last_yaw = atan2(-tan.x, -tan.z)
-	# 过了门要给反馈：玩家得知道「这个门算过了」和「下一个是哪个」。
-	# 光靠小地图上一个小黄圈不够 —— 声音 + 一行字 + 3D 里的高亮挪位，三样一起。
+	# 过了门要给反馈：玩家得知道「这个门算过了」。
+	# **不弹文字**：画面正中那条「已过检查点 N」压在车前面，正好挡视线。
+	# 反馈改成三样不挡路的：一声哔声 + 光幕淡掉 + 右上角「检查点 n / m」面板往前走一格。
 	if sfx:
 		sfx.play_gate()
-	if hud:
-		hud.push_message(I18n.t("hud.checkpoint") % [count, total], 1.1, Color(1.0, 0.82, 0.30))
+	# 光幕自己淡到没有，然后消失
+	_trigger_gate_fade_out(passed)
 	_set_gate_highlight(race.next_gate)
 
 
