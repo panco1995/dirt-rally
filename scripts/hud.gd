@@ -4,10 +4,22 @@ class_name RaceHUD
 
 const ACCENT := Color(1.0, 0.78, 0.22)
 const TEXT_COL := Color(0.96, 0.96, 0.93)
-const PANEL_BG := Color(0.04, 0.05, 0.07, 0.48)
+const PANEL_BG := Color(0.04, 0.05, 0.07, 0.72)
 const MAX_KMH := 160.0
 ## 圈数面板里「标签」那一列的宽度（值从这列右边开始画）
-const STAT_LABEL_W := 62.0
+const STAT_LABEL_W := 54.0
+
+## ── 速度表（参考图那种圆形仪表盘）────────────────────────────
+## 表盘底盘半径
+const DIAL_BG_RADIUS := 122.0
+## 表盘弧线半径（弧带宽 13 px）
+const DIAL_RADIUS := 86.0
+## 红区起点（占满程的比例）：极速 139 km/h，红区从 112 km/h 起
+const DIAL_RED_FROM := 0.70
+## 低速琥珀段（起步那一小段）
+const DIAL_AMBER := 0.055
+## 刻度：40 格，每 5 格一根主刻度
+const DIAL_TICKS := 40
 
 ## ── 小地图（跟随窗口，车头朝上）────────────────────────────
 ## 圆形面板的直径 (px)
@@ -42,6 +54,10 @@ var path: TrackPath = null
 
 var _font: SystemFont
 var _font_bold: SystemFont
+var _font_italic: SystemFont          ## 斜体（中文标签用）
+var _font_italic_bold: SystemFont     ## 斜体加粗
+var _font_num: SystemFont             ## 仪表盘数字（拉丁窄斜体）
+var _gear_box := StyleBoxFlat.new()   ## 挡位框（圆角，预先建好别每帧 new）
 var _messages: Array = []      ## [{text, time, color}]
 ## 每条边的世界 XZ 点（0 = 主线，其余 = 分叉），由 set_track() 填
 var _map_edges: Array = []
@@ -57,6 +73,15 @@ func _ready() -> void:
 	# 字体和菜单共用一份（MenuTheme 里列了中 / 日 / 英的系统字体）
 	_font = MenuTheme.make_font(500)
 	_font_bold = MenuTheme.make_font(800)
+	# 斜体是参考图那种「仪表盘」排版的关键：数字和标签都往后倒一点
+	_font_italic = MenuTheme.make_hud_italic(500)
+	_font_italic_bold = MenuTheme.make_hud_italic(800)
+	# 大数字单独一套拉丁窄斜体（界面字体的中文数字太圆润）
+	_font_num = MenuTheme.make_num_font(800, true)
+	_gear_box.bg_color = Color(0.10, 0.11, 0.13, 0.88)
+	_gear_box.set_corner_radius_all(6)
+	_gear_box.set_border_width_all(1)
+	_gear_box.border_color = Color(1, 1, 1, 0.22)
 
 
 func push_message(text: String, duration: float = 2.0, color: Color = ACCENT) -> void:
@@ -115,79 +140,158 @@ func _panel(rect: Rect2) -> void:
 	draw_rect(rect, Color(1, 1, 1, 0.10), false, 1.0)
 
 
+## 圈数面板：左上角。参考图那种「大数字 + 分隔线 + 三行用时」的排版。
+##
+## 圈数写成「标签 + 大号分数」：中文是「第 1 / 2 圈」，英文是「LAP 1 / 2」。
+## 标签放前面还是后面由 hud.lap_prefix / hud.lap_suffix 两个词条决定（中文要后缀，
+## 英文要前缀，日文只要后缀）。
 func _draw_lap_panel(vp: Vector2) -> void:
-	var r := Rect2(Vector2(16, 14), Vector2(268, 118))
+	var r := Rect2(Vector2(16, 14), Vector2(286, 146))
 	_panel(r)
-	var x := r.position.x + 16.0
-	var y := r.position.y + 30.0
-	# 单圈（点到点）没有「第几圈」：标题换成「冲刺赛」，用时照常显示
-	var title := I18n.t("hud.lap") % [mini(race.completed_laps + 1, race.total_laps), race.total_laps]
+	var base_y := r.position.y + 48.0
+	var x := r.position.x + 18.0
+
+	# 第一行：标签 + 大号圈数
 	if race.sprint:
-		title = I18n.t("hud.sprint")
-	draw_string(_font_bold, Vector2(x, y), title, HORIZONTAL_ALIGNMENT_LEFT, -1, 22, ACCENT)
-	y += 30.0
-	_draw_stat(x, y, I18n.t("hud.lap_time"), RaceManager.format_time(race.lap_time if race.state == RaceManager.State.RACING else 0.0), 18, TEXT_COL)
+		# 单圈（点到点）没有「第几圈」：只写标题
+		draw_string(_font_italic_bold, Vector2(x, base_y), I18n.t("hud.sprint"),
+			HORIZONTAL_ALIGNMENT_LEFT, -1, 30, TEXT_COL)
+	else:
+		var pre := I18n.t("hud.lap_prefix")
+		if pre != "":
+			draw_string(_font_italic, Vector2(x, base_y), pre, HORIZONTAL_ALIGNMENT_LEFT, -1, 22,
+				Color(0.84, 0.88, 0.92))
+			x += _font_italic.get_string_size(pre, HORIZONTAL_ALIGNMENT_LEFT, -1, 22).x + 8.0
+		var cur_s := str(mini(race.completed_laps + 1, race.total_laps))
+		draw_string(_font_num, Vector2(x, base_y), cur_s, HORIZONTAL_ALIGNMENT_LEFT, -1, 54, TEXT_COL)
+		x += _font_num.get_string_size(cur_s, HORIZONTAL_ALIGNMENT_LEFT, -1, 54).x + 7.0
+		var rest := "/ %d" % race.total_laps
+		draw_string(_font_num, Vector2(x, base_y), rest, HORIZONTAL_ALIGNMENT_LEFT, -1, 30,
+			Color(0.76, 0.81, 0.88))
+		x += _font_num.get_string_size(rest, HORIZONTAL_ALIGNMENT_LEFT, -1, 30).x + 8.0
+		var suf := I18n.t("hud.lap_suffix")
+		if suf != "":
+			draw_string(_font_italic, Vector2(x, base_y), suf, HORIZONTAL_ALIGNMENT_LEFT, -1, 22,
+				Color(0.84, 0.88, 0.92))
+
+	# 分隔线
+	draw_line(Vector2(r.position.x + 18.0, base_y + 12.0), Vector2(r.end.x - 18.0, base_y + 12.0),
+		Color(1, 1, 1, 0.16), 1.0)
+
+	# 用时三行
+	var y := base_y + 40.0
+	_draw_stat(r.position.x + 18.0, y, I18n.t("hud.lap_time"),
+		RaceManager.format_time(race.lap_time if race.state == RaceManager.State.RACING else 0.0),
+		17, TEXT_COL)
 	y += 26.0
-	_draw_stat(x, y, I18n.t("hud.best"), RaceManager.format_time(race.best_lap), 18, TEXT_COL)
+	_draw_stat(r.position.x + 18.0, y, I18n.t("hud.best"),
+		RaceManager.format_time(race.best_lap), 17, TEXT_COL)
 	y += 26.0
-	_draw_stat(x, y, I18n.t("hud.total"), RaceManager.format_time(race.race_time), 18, Color(0.78, 0.84, 0.9))
+	_draw_stat(r.position.x + 18.0, y, I18n.t("hud.total"),
+		RaceManager.format_time(race.race_time), 17, Color(0.72, 0.78, 0.86))
 
 
-## 一行「标签 + 值」：标签右对齐在固定宽度的列里，值从列右边接着画。
+## 一行「标签 + 值」：标签在左边一列，值从列右边接着画。
 ##
 ## 各语言的标签长度差很多（中文两三个字、英文好几个字母、日文更短），
 ## 直接拼成一行的话三行的值会参差不齐 —— 分成两列才对得齐。
 func _draw_stat(x: float, y: float, label: String, value: String, size: int, color: Color) -> void:
-	draw_string(_font, Vector2(x, y), label, HORIZONTAL_ALIGNMENT_RIGHT, STAT_LABEL_W, size, Color(0.78, 0.84, 0.9))
-	draw_string(_font, Vector2(x + STAT_LABEL_W + 12.0, y), value, HORIZONTAL_ALIGNMENT_LEFT, -1, size, color)
+	draw_string(_font_italic, Vector2(x, y), label, HORIZONTAL_ALIGNMENT_LEFT, -1, size,
+		Color(0.76, 0.82, 0.90))
+	draw_string(_font_num, Vector2(x + STAT_LABEL_W + 12.0, y), value, HORIZONTAL_ALIGNMENT_LEFT, -1,
+		size + 3, color)
 
 
+## 名次面板：右上角。参考图那种「大数字 + /总数 + 名次」。
 func _draw_rank_panel(vp: Vector2) -> void:
-	var w := 132.0
-	var r := Rect2(Vector2(vp.x - w - 16.0, 14.0), Vector2(w, 74.0))
+	var w := 200.0
+	var r := Rect2(Vector2(vp.x - w - 16.0, 14.0), Vector2(w, 78.0))
 	_panel(r)
-	draw_string(_font, Vector2(r.position.x + 16.0, r.position.y + 26.0), I18n.t("hud.rank"), HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.78, 0.84, 0.9))
-	draw_string(_font_bold, Vector2(r.position.x + 16.0, r.position.y + 58.0), "P%d / %d" % [race.player_rank, race.racer_total], HORIZONTAL_ALIGNMENT_LEFT, -1, 26, ACCENT)
+	var base_y := r.position.y + 56.0
+	var x := r.position.x + 18.0
+	var rs := str(race.player_rank)
+	draw_string(_font_num, Vector2(x, base_y), rs, HORIZONTAL_ALIGNMENT_LEFT, -1, 54, TEXT_COL)
+	x += _font_num.get_string_size(rs, HORIZONTAL_ALIGNMENT_LEFT, -1, 54).x + 7.0
+	var tot := "/%d" % race.racer_total
+	draw_string(_font_num, Vector2(x, base_y), tot, HORIZONTAL_ALIGNMENT_LEFT, -1, 30,
+		Color(0.76, 0.81, 0.88))
+	x += _font_num.get_string_size(tot, HORIZONTAL_ALIGNMENT_LEFT, -1, 30).x + 12.0
+	draw_string(_font_italic, Vector2(x, base_y), I18n.t("hud.rank"),
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.82, 0.87, 0.93))
 
 
+## 速度表：右下角的圆形仪表盘（参考图那种）。
+##
+## 盘面：近黑半透明底盘 + 一圈表盘弧（低速琥珀 / 中高速红区）+ 41 根刻度
+## + 刻度数字 + 正中的大号速度 + 细红指针 + 盘底的挡位框。
+##
+## 指针画在数字**之前**：数字是不透明的，把指针尾端挡住 ——
+## 看着就像指针从数字后面伸出来（参考图就是这样）。
 func _draw_speedometer(vp: Vector2) -> void:
-	var center := Vector2(vp.x - 132.0, vp.y - 132.0)
-	var radius := 96.0
+	var center := Vector2(vp.x - 140.0, vp.y - 150.0)
+	var r := DIAL_RADIUS
 	var start_a := deg_to_rad(140.0)
 	var sweep := deg_to_rad(260.0)
 
-	draw_circle(center, radius + 16.0, Color(0.04, 0.05, 0.07, 0.5))
-	draw_arc(center, radius, start_a, start_a + sweep, 64, Color(1, 1, 1, 0.14), 10.0, true)
-
-	var kmh := 0.0
+	var spd := 0.0
 	if player != null:
-		kmh = player.speed * 3.6
+		spd = player.speed
+	var kmh := spd * 3.6
 	var ratio := clampf(kmh / MAX_KMH, 0.0, 1.0)
-	draw_arc(center, radius, start_a, start_a + sweep * ratio, 64, ACCENT, 10.0, true)
 
-	# 刻度
+	# 底盘 + 外圈细描边（底色要够暗，不然 3D 场景的栏杆和沙地透上来，刻度看不清）
+	draw_circle(center, DIAL_BG_RADIUS, Color(0.04, 0.05, 0.07, 0.88))
+	draw_arc(center, DIAL_BG_RADIUS - 1.0, 0.0, TAU, 72, Color(1, 1, 1, 0.12), 2.0, true)
+
+	# 表盘弧：底色 → 低速琥珀段 → 高速红区
+	draw_arc(center, r, start_a, start_a + sweep, 96, Color(1, 1, 1, 0.14), 13.0, true)
+	draw_arc(center, r, start_a, start_a + sweep * DIAL_AMBER, 8,
+		Color(0.88, 0.66, 0.20, 0.95), 13.0, true)
+	draw_arc(center, r, start_a + sweep * DIAL_RED_FROM, start_a + sweep, 32,
+		Color(0.93, 0.10, 0.12, 0.95), 13.0, true)
+
+	# 刻度：40 格，每 5 格一根主刻度；红区上的刻度画深色（跟参考图一致）
+	for i in DIAL_TICKS + 1:
+		var t := float(i) / float(DIAL_TICKS)
+		var a := start_a + sweep * t
+		var dir := Vector2(cos(a), sin(a))
+		var major := i % 5 == 0
+		var col := Color(0.18, 0.03, 0.04, 0.9) if t >= DIAL_RED_FROM else Color(1, 1, 1, 0.85)
+		var r1 := r + (6.0 if major else 3.0)
+		draw_line(center + dir * (r - 6.0), center + dir * r1, col, 2.2 if major else 1.4, true)
+
+	# 刻度数字（弧内侧，9 个主刻度位置）。
+	# 带一圈深色描边：红区那几档正好压在红弧上，白字直接画在红底上看不清
 	for i in 9:
 		var t := float(i) / 8.0
 		var a := start_a + sweep * t
 		var dir := Vector2(cos(a), sin(a))
-		var inner := center + dir * (radius - 18.0)
-		var outer := center + dir * (radius - 8.0)
-		draw_line(inner, outer, Color(1, 1, 1, 0.5), 2.0)
-		draw_string(_font, center + dir * (radius + 12.0) - Vector2(16, -4), str(int(MAX_KMH * t / 10.0) * 10), HORIZONTAL_ALIGNMENT_CENTER, 32, 13, Color(1, 1, 1, 0.55))
+		var p := center + dir * (r - 15.0) - Vector2(20, -4)
+		var txt := str(int(MAX_KMH * t / 10.0) * 10)
+		draw_string_outline(_font_num, p, txt, HORIZONTAL_ALIGNMENT_CENTER, 40, 12, 3,
+			Color(0, 0, 0, 0.75))
+		draw_string(_font_num, p, txt, HORIZONTAL_ALIGNMENT_CENTER, 40, 12, Color(1, 1, 1, 0.72))
 
-	# 指针
+	# 指针：细红线，从盘心往外指。停在刻度数字内侧 —— 指过去正好是当前档位的数字
 	var na := start_a + sweep * ratio
 	var ndir := Vector2(cos(na), sin(na))
-	draw_line(center - ndir * 12.0, center + ndir * (radius - 22.0), Color(1.0, 0.35, 0.25), 4.0)
-	draw_circle(center, 9.0, Color(0.9, 0.9, 0.9))
+	draw_line(center, center + ndir * (r - 22.0), Color(0.95, 0.16, 0.13), 3.0, true)
+	# 轴心（小圆盘）：没有它指针像一根悬空的线
+	draw_circle(center, 6.0, Color(0.10, 0.11, 0.13, 0.95))
+	draw_arc(center, 6.0, 0.0, TAU, 16, Color(1, 1, 1, 0.30), 1.2, true)
 
-	# 数字
-	#
-	# 放在表盘的下半部分，不放正中间：正中间是指针的轴，
-	# 数字压在上面会把指针挡掉一半，指针一动还穿字。
-	# 表盘下半圈没有刻度（刻度只分布在 140°~40° 的两侧），正好放得下。
-	draw_string(_font_bold, center + Vector2(-70, 64), "%d" % int(round(kmh)), HORIZONTAL_ALIGNMENT_CENTER, 140, 40, TEXT_COL)
-	draw_string(_font, center + Vector2(-70, 90), "km/h", HORIZONTAL_ALIGNMENT_CENTER, 140, 20, Color(0.8, 0.85, 0.9))
+	# 大号速度（画在指针之后 → 指针尾端被数字挡住）
+	draw_string(_font_num, center + Vector2(-60, 46), "%d" % int(round(kmh)),
+		HORIZONTAL_ALIGNMENT_CENTER, 120, 52, TEXT_COL)
+	draw_string(_font_italic, center + Vector2(-40, 72), "KM/H",
+		HORIZONTAL_ALIGNMENT_CENTER, 80, 18, Color(0.80, 0.85, 0.92))
+
+	# 挡位：跟引擎音的换挡点一致（每 8.5 m/s 一档），玩家听到的和看到的是同一个
+	var gear := clampi(int(spd / 8.5) + 1, 1, 6)
+	var gsz := Vector2(38.0, 30.0)
+	var gp := center + Vector2(0.0, 96.0)
+	draw_style_box(_gear_box, Rect2(gp - gsz * 0.5, gsz))
+	draw_string(_font_num, gp - Vector2(19, -11), str(gear), HORIZONTAL_ALIGNMENT_CENTER, 38, 24, TEXT_COL)
 
 
 ## 世界 (x,z) → 小地图的**相对像素**（车头朝上）。

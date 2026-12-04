@@ -16,14 +16,49 @@ const TEXT_DIM := Color(0.62, 0.63, 0.66)
 
 
 ## 界面字体：中 / 日 / 英都要能显示，所以字体列表把三种文字的系统字体都列上，
-## 找不到就一路退回系统默认。字重可调（普通 500 / 强调 800）。
-static func make_font(weight: int = 500) -> SystemFont:
+## 找不到就一路退回系统默认。字重可调（普通 500 / 强调 800），可要斜体。
+static func make_font(weight: int = 500, italic: bool = false) -> SystemFont:
 	var f := SystemFont.new()
 	f.font_names = PackedStringArray([
 		"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC",
 		"Hiragino Kaku Gothic Pro", "Yu Gothic", "Meiryo",
 		"Helvetica Neue", "Arial", "sans-serif"])
 	f.font_weight = weight
+	f.font_italic = italic
+	return f
+
+
+## HUD 用的斜体：**Arial 排第一**。
+##
+## 踩过的坑：macOS 的 **Helvetica Neue 没有斜体字形**，给 SystemFont 设
+## font_italic 它也不合成倾斜 —— 字照样是直的（实测 400~900 全字重都不斜）。
+## Arial 有真斜体（Italic / Bold Italic），所以斜体一律用 Arial 打头。
+##
+## 顺带一个好处：中文回落到 PingFang 时**会继承这个倾斜角**（合成 oblique），
+## 于是中文标签也能斜过来 —— 拉丁在前、中文在后的顺序是关键，
+## 把 Helvetica Neue 放前面就会把「不斜」的属性一起带过去。
+static func make_hud_italic(weight: int = 500) -> SystemFont:
+	var f := SystemFont.new()
+	f.font_names = PackedStringArray([
+		"Arial",
+		"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC",
+		"Hiragino Kaku Gothic Pro", "Yu Gothic", "Meiryo", "sans-serif"])
+	f.font_weight = weight
+	f.font_italic = true
+	return f
+
+
+## 仪表盘数字用的字体：**窄体 + 斜体**（参考图那种又窄又斜的大数字）。
+##
+## macOS 自带 Avenir Next Condensed 和 Arial Narrow，两者都有真斜体字形；
+## Windows / Linux 上没有就一路退到 Arial / sans-serif（会变宽一点，但仍是斜体）。
+static func make_num_font(weight: int = 700, italic: bool = true) -> SystemFont:
+	var f := SystemFont.new()
+	f.font_names = PackedStringArray([
+		"Avenir Next Condensed", "Arial Narrow", "Helvetica Neue Condensed",
+		"Arial", "sans-serif"])
+	f.font_weight = weight
+	f.font_italic = italic
 	return f
 
 
