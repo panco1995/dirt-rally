@@ -12,6 +12,8 @@ class_name MapPreview
 ## （地形网格 + 高度场 + 碰撞体）。这里只要赛道的采样点。
 ##
 ## 「确定」按钮的摆放理由跟车模预览一样：放在预览面板里，选完视线不用挪窝。
+## 「返回」跟它并排（见 CarPreview 里的说明）：左边的地图列表没有放「返回」的位置，
+## 两个按钮也都不进菜单的 _buttons 表，免得把「第几个按钮 = 第几张图」弄错位。
 
 ## 展台底板跟菜单其它面板一个风格
 const BACKDROP := Color(0.05, 0.06, 0.08, 0.72)
@@ -26,14 +28,19 @@ const FINISH_MARK := Color(0.35, 0.92, 0.48)
 ## 路线线的粗细
 const EDGE_WIDTH := 11.0
 const ROAD_WIDTH := 6.0
-## 「确定」按钮的宽度
-const CONFIRM_WIDTH := 300.0
+## 底部操作行的宽度：140 + 10（间距）+ 270 = 面板宽度 420
+const BACK_WIDTH := 140.0
+const CONFIRM_WIDTH := 270.0
 
 ## 点了「确定」——菜单接上这个信号去开赛
 signal confirm_pressed
+## 点了「返回」——菜单接上这个信号退回上一层
+signal back_pressed
 
 ## 「确定」按钮（门禁要点它）
 var confirm_button: Button = null
+## 「返回」按钮
+var back_button: Button = null
 
 var _points := PackedVector3Array()
 ## 每条分叉的采样点（PackedVector3Array）
@@ -81,10 +88,38 @@ func _ready() -> void:
 	_label.add_theme_color_override("font_color", Color(0.78, 0.84, 0.9))
 	stack.add_child(_label)
 
+	# 底部操作行：「返回」+「确定」并排
+	var actions := HBoxContainer.new()
+	actions.add_theme_constant_override("separation", 10)
+	stack.add_child(actions)
+
+	var back_btn := MenuTheme.make_option_button(I18n.t("menu.back"), BACK_WIDTH, 24, 46)
+	back_btn.set_meta("i18n_key", "menu.back")
+	back_btn.pressed.connect(func() -> void: back_pressed.emit())
+	actions.add_child(back_btn)
+	back_button = back_btn
+
 	var confirm := MenuTheme.make_option_button(I18n.t("menu.confirm"), CONFIRM_WIDTH, 24, 46)
+	confirm.set_meta("i18n_key", "menu.confirm")
 	confirm.pressed.connect(func() -> void: confirm_pressed.emit())
-	stack.add_child(confirm)
+	actions.add_child(confirm)
 	confirm_button = confirm
+
+
+## 语言换了：把两个按钮的文字按新语言重刷一遍。
+## 面板里的按钮不在菜单的 _buttons 表里，菜单那边刷文字时照顾不到它们。
+func refresh_texts() -> void:
+	for b: Button in [back_button, confirm_button]:
+		if b != null:
+			b.text = I18n.t(str(b.get_meta("i18n_key", "")))
+
+
+## 加载世界期间把两个按钮都禁掉（跟菜单里其它按钮一样）。
+## 不禁的话，载入过程中点「返回」会退回上一页、点「确定」会再发一次 start_game。
+func set_actions_disabled(on: bool) -> void:
+	for b: Button in [back_button, confirm_button]:
+		if b != null:
+			b.disabled = on
 
 
 ## 显示某张图的路线。spec 是 GameMenu.MAPS 里的一行

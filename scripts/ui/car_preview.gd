@@ -14,20 +14,30 @@ class_name CarPreview
 ##   鼠标：点列表里的车 = 选中它（打勾），点车下方的「确定」= 下一步。
 ##   列表末尾放确定按钮的话，鼠标要点完列表再移到右边才找得到；
 ##   放预览下面，选完车视线不用挪窝就能点。
-##   键盘：列表里按 Tab 一下就到「确定」，不用按 7 次下方向键。
+##   键盘：列表里按 Tab 一下就到「返回 / 确定」，不用按 7 次下方向键。
+##
+## 「返回」也放在这一行（跟「确定」并排），不在左边的列表末尾：
+##   列表已经顶到屏幕底了（9 辆车），再塞一个按钮会把最后一项挤出去。
+##   这两个按钮都不在菜单的 _buttons 表里 —— 那张表是「下标 = CARS / MAPS 的下标」，
+##   往里追加按钮会把「点第几个按钮 = 第几台车」的对应关系弄错位。
 
 ## 展台转速（弧度 / 秒）。慢一点，看得清细节。
 const SPIN_SPEED := 0.5
-## 「确定」按钮的宽度
-const CONFIRM_WIDTH := 300.0
+## 底部操作行的宽度：140 + 10（间距）+ 270 = 面板宽度 420
+const BACK_WIDTH := 140.0
+const CONFIRM_WIDTH := 270.0
 ## 视口分辨率（会被 SubViewportContainer 缩放到实际大小）
 const VIEW_SIZE := Vector2i(420, 300)
 
 ## 点了「确定」——菜单接上这个信号去翻下一页
 signal confirm_pressed
+## 点了「返回」——菜单接上这个信号退回上一层
+signal back_pressed
 
 ## 「确定」按钮（门禁要点它）
 var confirm_button: Button = null
+## 「返回」按钮
+var back_button: Button = null
 
 var _viewport: SubViewport
 var _pivot: Node3D            ## 旋转支点：车挂在它下面，它绕 Y 转
@@ -115,11 +125,39 @@ func _ready() -> void:
 	_pivot.rotation.y = deg_to_rad(140.0)
 	_viewport.add_child(_pivot)
 
+	# 底部操作行：「返回」+「确定」并排
+	var actions := HBoxContainer.new()
+	actions.add_theme_constant_override("separation", 10)
+	stack.add_child(actions)
+
+	var back_btn := MenuTheme.make_option_button(I18n.t("menu.back"), BACK_WIDTH, 24, 46)
+	back_btn.set_meta("i18n_key", "menu.back")
+	back_btn.pressed.connect(func() -> void: back_pressed.emit())
+	actions.add_child(back_btn)
+	back_button = back_btn
+
 	# 「确定」按钮：选完车按它才进下一页
 	var confirm := MenuTheme.make_option_button(I18n.t("menu.confirm"), CONFIRM_WIDTH, 24, 46)
+	confirm.set_meta("i18n_key", "menu.confirm")
 	confirm.pressed.connect(func() -> void: confirm_pressed.emit())
-	stack.add_child(confirm)
+	actions.add_child(confirm)
 	confirm_button = confirm
+
+
+## 语言换了：把两个按钮的文字按新语言重刷一遍。
+## 面板里的按钮不在菜单的 _buttons 表里，菜单那边刷文字时照顾不到它们。
+func refresh_texts() -> void:
+	for b: Button in [back_button, confirm_button]:
+		if b != null:
+			b.text = I18n.t(str(b.get_meta("i18n_key", "")))
+
+
+## 加载世界期间把两个按钮都禁掉（跟菜单里其它按钮一样）。
+## 不禁的话，载入过程中点「返回」会退回上一页、点「确定」会再发一次 start_game。
+func set_actions_disabled(on: bool) -> void:
+	for b: Button in [back_button, confirm_button]:
+		if b != null:
+			b.disabled = on
 
 
 ## 换一台车预览。传 null 清空。

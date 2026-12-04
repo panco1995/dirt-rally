@@ -24,12 +24,13 @@ extends SceneTree
 const TIMEOUT_FRAMES := 600   ## 60 fps 下 10 秒还没跑完就判超时
 
 ## 每个页面期望的按钮数量（含「返回」）。
-## 注意：主菜单 / 选车 / 选地图三个页没有「返回」，其余子页都有。
+## 注意：主菜单没有「返回」；选车 / 选地图的「返回」在右侧预览面板里（跟「确定」并排），
+## 不进 _buttons 表，所以这两页的按钮数仍然只是条目数。其余子页的「返回」在列表末尾。
 ## 默认语言是英文，所以这里比的是英文文案（多语言本身由 test_i18n.gd 管）
 const EXPECT_BUTTONS := {
 	GameMenu.Page.MAIN: 3,        ## Start / Settings / Quit
 	GameMenu.Page.MODE: 3,        ## Race / Time Trial / Back
-	# CAR / MAP 页的按钮数 = 各自的条目数（这两个页没有「返回」，是一级页面）。
+	# CAR / MAP 页的按钮数 = 各自的条目数（列表里没有「返回」）。
 	# 不写成常量：每加一辆车 / 一张地图都得回来改这里的数字，改漏了就是假红。
 	# 真正的期望值来自 GameMenu.CARS / GameMenu.MAPS，见 _check_button_counts()。
 	GameMenu.Page.SETTINGS: 5,    ## Controls / Difficulty / Language / Graphics / Back

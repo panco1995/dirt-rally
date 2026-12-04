@@ -296,10 +296,12 @@ func _build_ui() -> void:
 	_car_preview = CarPreview.new()
 	_car_preview.name = "CarPreview"
 	_car_preview.confirm_pressed.connect(func() -> void: _push(Page.MAP))
+	_car_preview.back_pressed.connect(func() -> void: _pop())
 	_build_page(Page.CAR, "menu.car", _car_items(), false, false, false, _car_preview)
 	_map_preview = MapPreview.new()
 	_map_preview.name = "MapPreview"
 	_map_preview.confirm_pressed.connect(func() -> void: _launch())
+	_map_preview.back_pressed.connect(func() -> void: _pop())
 	_build_page(Page.MAP, "menu.map", _map_items(), false, false, false, _map_preview)
 	_build_page(Page.SETTINGS, "menu.settings", [
 		{"key": "menu.controls", "enabled": true, "cb": func(): _push(Page.CONTROLS)},
@@ -455,6 +457,8 @@ func _build_page(page: int, page_title: String, options: Array, big: bool = fals
 	# 暂停页没有：它是根页面，「继续」就是退出去的意思，
 	# 再加一个「返回」只会让人分不清两个按钮的区别。
 	# 结算页同理：它是终点，只有「重新开始 / 返回主菜单」。
+	# 选车 / 选地图页也没有：它们的「返回」在右侧预览面板里，跟「确定」并排 ——
+	# 左边的列表已经顶到屏幕底了（9 辆车），再加一个按钮会把最后一项挤出去。
 	if page != Page.MAIN and page != Page.CAR and page != Page.MAP \
 			and page != Page.PAUSE and page != Page.RESULT:
 		host.add_child(_spacer(10))
@@ -751,6 +755,11 @@ func _refresh_texts() -> void:
 		_apply_subtitle()
 	if _loading:
 		_loading.text = I18n.t(str(_loading.get_meta("i18n_key", "menu.loading")))
+	# 预览面板里的「返回 / 确定」不在 _buttons 表里，单独刷一遍
+	if _car_preview != null:
+		_car_preview.refresh_texts()
+	if _map_preview != null:
+		_map_preview.refresh_texts()
 	# 动态页（控制 / 难度 / 语言）自己重建一遍
 	_refresh_dynamic(_stack[_stack.size() - 1])
 	# 选车 / 选地图页的勾是拼在文字里的，刷完文字要重新拼一次
@@ -1187,6 +1196,12 @@ func set_loading(on: bool) -> void:
 		for b in (_buttons[p] as Array):
 			if b is Button:
 				(b as Button).disabled = true if on else bool((b as Button).get_meta("orig_disabled", false))
+	# 预览面板里的「返回 / 确定」不在 _buttons 表里，也得跟着禁 ——
+	# 不然载入过程中点「返回」会退回上一页、点「确定」会再发一次 start_game。
+	if _car_preview != null:
+		_car_preview.set_actions_disabled(on)
+	if _map_preview != null:
+		_map_preview.set_actions_disabled(on)
 
 
 ## 调试：直接跳到某个页面（配合 --menupage 截图用）
