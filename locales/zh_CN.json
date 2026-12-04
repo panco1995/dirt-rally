@@ -75,6 +75,7 @@
   "hud.lap_time": "本圈",
   "hud.best": "最佳",
   "hud.total": "总计",
+  "hud.checkpoint": "检查点 %d / %d",
   "hud.rank": "名次",
   "hud.lap_done": "第 %d 圈  %s",
   "hud.new_best": "新纪录！",

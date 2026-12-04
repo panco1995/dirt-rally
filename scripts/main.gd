@@ -4,6 +4,9 @@ extends Node3D
 
 const GATE_COUNT := 10
 const AI_COUNT := 3
+## 门号牌（3D 里的数字）的颜色：普通门暗一点，下一个门用强调色
+const GATE_LABEL_IDLE := Color(0.72, 0.73, 0.76)
+const GATE_LABEL_NEXT := Color(1.0, 0.82, 0.30)
 ## 加载阶段总数（进度条按这个算百分比）
 const STAGE_TOTAL := 8
 
@@ -39,8 +42,15 @@ var gates: Array[Area3D] = []
 var gate_count := GATE_COUNT
 ## 每个检查点在主线上的采样点下标（R 键复位要按它取路面朝向）
 var _gate_idx := PackedInt32Array()
-## 每个检查点对应的主线门（HUD 指示「下一个门」用；分叉上的配对门不在这里）
-var _gate_main: Array[Area3D] = []
+## 每个门号对应的门：index -> Array[Area3D]。
+## 分叉区间里同一个门号有**两个**物理门（主线一个、分叉一个），所以是数组。
+var _gates_by_index: Array = []
+## 每个门号对应的横幅网格 / 门号牌 / 地面光条（都按门号分组，结构同 _gates_by_index）
+var _gate_banners: Array = []
+var _gate_labels: Array = []
+var _gate_strips: Array = []
+## 当前高亮的是第几号门（-1 = 都没亮）
+var _gate_highlight := -1
 var audio: EngineAudio
 var sfx: AudioFx
 var _last_checkpoint := Vector3.ZERO
@@ -618,37 +628,78 @@ func _place_y(x: float, z: float) -> float:
 func _build_gates() -> void:
 	if _no_gates:
 		return
-	var gate_mesh := _build_gate_mesh()
-	var n := path.sample_count
+	var frame_mesh := _build_gate_frame_mesh()
+	var banner_mesh := _build_gate_banner_mesh()
+	var strip_mesh := _build_gate_strip_mesh()
 	_gate_idx.clear()
-	_gate_main.clear()
+	_gates_by_index.clear()
+	_gate_banners.clear()
+	_gate_labels.clear()
+	_gate_strips.clear()
 	for i in GATE_COUNT:
+		_gates_by_index.append([])
+		_gate_banners.append([])
+		_gate_labels.append([])
+		_gate_strips.append([])
+	for item in gate_layout(path, GATE_COUNT):
+		var i := int(item["index"])
+		_gate_idx.append(int(item["main_idx"]))
+		for spot in item["spots"]:
+			_make_gate(frame_mesh, banner_mesh, strip_mesh, spot["pos"], spot["tan"], i)
+	gate_count = GATE_COUNT
+
+
+## 检查点的**门位布局**（静态函数，门禁直接调）。
+##
+## 返回 [{index, main_idx, spots: [{pos, tan}]}]：
+##   index    = 门号（0 起；3D 里显示 index + 1）
+##   main_idx = 这个门在**主线**上的采样点下标
+##   spots    = 这个门号的全部物理位置：spots[0] 是主线上的门，
+##              后面跟着覆盖该门号的每条分叉上的**配对门**（同号，同样算数）。
+##              每个 spot 带 branch 标记：0 = 主线，b+1 = 第 b 条分叉。
+##
+## 分叉区间里的门**必须在分叉上再配一个同号门**：走分叉的车过的也是同一个检查点，
+## 否则抄近道就会漏掉检查点 —— 这类漏检是静默的（程序不报错，只是圈数不涨），
+## 所以配对关系由 tools/test_checkpoints.gd 盯着。
+static func gate_layout(path: TrackPath, gate_count: int) -> Array:
+	var out: Array = []
+	var n := path.sample_count
+	for i in gate_count:
 		var idx := 0
 		if path.closed:
 			# 闭合环：0 号门 = 起跑线（主线 0 号点），其余均分
-			idx = (i * (n / GATE_COUNT)) % n
+			idx = (i * (n / gate_count)) % n
 		else:
 			# 单圈：从起跑线一路排到终点，最后一个门就是终点线
 			idx = path.line_index + int(round(
-				float(n - 1 - path.line_index) * float(i) / float(GATE_COUNT - 1)))
-		_gate_idx.append(idx)
-		_gate_main.append(_make_gate(gate_mesh, path.points[idx], path.tangent_at(idx), i))
-	# 分叉区间里的门要在分叉上配一个**同号门**：走分叉的车过的也是同一个检查点，
-	# 否则抄近道会漏掉检查点、名次和进度对不上。
+				float(n - 1 - path.line_index) * float(i) / float(gate_count - 1)))
+		out.append({
+			"index": i,
+			"main_idx": idx,
+			"spots": [{"pos": path.points[idx], "tan": path.tangent_at(idx), "branch": 0}],
+		})
+	# 分叉上的配对门
 	for b in path.branches.size():
-		var e := path.branches[b]
-		for i in _gate_idx.size():
-			var gi := _gate_idx[i]
+		var e: TrackPath.Edge = path.branches[b]
+		for item in out:
+			var gi := int(item["main_idx"])
 			if gi <= e.from_idx or gi >= e.to_idx:
 				continue
 			var k := int(round(float(e.points.size() - 1) * float(gi - e.from_idx)
 				/ float(e.to_idx - e.from_idx)))
-			_make_gate(gate_mesh, e.points[k], path.tangent_at_edge(b + 1, k), i)
-	gate_count = GATE_COUNT
+			(item["spots"] as Array).append(
+				{"pos": e.points[k], "tan": path.tangent_at_edge(b + 1, k), "branch": b + 1})
+	return out
 
 
-## 立一个检查点门（门框 + 感应区），返回这个 Area3D
-func _make_gate(mesh: ArrayMesh, p: Vector3, tan: Vector3, index: int) -> Area3D:
+## 立一个检查点门（门框 + 感应区 + 门号牌），返回这个 Area3D
+##
+## 门上有三样跟「可读性」有关的东西：
+##   * **门号牌**（Label3D）：3D 场景里就能看出这是第几个检查点；
+##   * **横幅**：普通门是暗的，下一个门换成金色发光的 —— 不用小地图也知道往哪开；
+##   * **地面光条**：下一个门脚下那道亮线，老远就能看见。
+func _make_gate(frame_mesh: ArrayMesh, banner_mesh: ArrayMesh, strip_mesh: ArrayMesh,
+		p: Vector3, tan: Vector3, index: int) -> Area3D:
 	var right := tan.cross(Vector3.UP).normalized()
 	var basis := Basis(right, Vector3.UP, -tan)
 	var gate := Area3D.new()
@@ -664,21 +715,112 @@ func _make_gate(mesh: ArrayMesh, p: Vector3, tan: Vector3, index: int) -> Area3D
 	cs.position = Vector3(0, 2.6, 0)
 	gate.add_child(cs)
 	var mi := MeshInstance3D.new()
-	mi.mesh = mesh
+	mi.mesh = frame_mesh
 	gate.add_child(mi)
+	# 横幅单独一个网格 —— 这样才能只换横幅的材质（门框不变）
+	var banner := MeshInstance3D.new()
+	banner.mesh = banner_mesh
+	banner.material_override = lib.gate_idle_mat
+	gate.add_child(banner)
+	# 门号牌
+	var label := Label3D.new()
+	label.text = str(index + 1)
+	label.font_size = 64
+	# fixed_size：门号在屏幕上**恒定大小**，不管门在 20 m 还是 200 m 外都读得出来。
+	# 世界尺寸的牌到了 200 m 外只剩十来个像素，远处的门就变成「一根柱子」了。
+	label.pixel_size = 0.0018
+	label.fixed_size = true
+	label.position = Vector3(0, 7.4, 0)
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.modulate = GATE_LABEL_IDLE
+	label.visible = false          ## 只在它是「下一个门」时才显示
+	label.outline_size = 12
+	label.outline_modulate = Color(0.04, 0.04, 0.05, 0.92)
+	label.alpha_cut = Label3D.ALPHA_CUT_DISCARD
+	gate.add_child(label)
+	# 地面光条（只有下一个门亮起来时才显示）
+	var strip := MeshInstance3D.new()
+	strip.mesh = strip_mesh
+	strip.visible = false
+	gate.add_child(strip)
 	gate.body_entered.connect(_on_gate_entered.bind(index))
 	add_child(gate)
 	gates.append(gate)
+	_gates_by_index[index].append(gate)
+	_gate_banners[index].append(banner)
+	_gate_labels[index].append(label)
+	_gate_strips[index].append(strip)
 	return gate
 
 
-func _build_gate_mesh() -> ArrayMesh:
+## 门框（两根柱 + 横梁）
+func _build_gate_frame_mesh() -> ArrayMesh:
 	var b := MeshBuilder.new()
 	for sx: float in [-6.2, 6.2]:
 		b.add_cylinder(Vector3(sx, 0, 0), Vector3(sx, 5.2, 0), 0.16, lib.metal_mat, 8)
-	b.add_box(Vector3(0, 5.4, 0), Vector3(12.6, 1.3, 0.18), lib.banner_mat)
 	b.add_box(Vector3(0, 4.62, 0), Vector3(12.6, 0.16, 0.24), lib.metal_mat)
 	return b.build()
+
+
+## 横幅（单独一个网格，才能单独换材质做高亮）
+func _build_gate_banner_mesh() -> ArrayMesh:
+	var b := MeshBuilder.new()
+	b.add_box(Vector3(0, 5.4, 0), Vector3(12.6, 1.3, 0.18), lib.banner_mat)
+	return b.build()
+
+
+## 下一个门脚下的发光地面条
+func _build_gate_strip_mesh() -> ArrayMesh:
+	var b := MeshBuilder.new()
+	b.add_box(Vector3(0, 0.06, 0), Vector3(13.0, 0.12, 1.4), lib.gate_strip_mat)
+	return b.build()
+
+
+## 高亮「下一个检查点」的门。
+##
+## 分叉区间里同一个门号有 2 个物理门（主线一个、分叉一个），
+## **两个都要亮** —— 玩家看到两个亮着的同号门，走哪条路都对得上号，
+## 不会以为漏了检查点（HUD 的小地图黄圈也同理，两个位置都画）。
+func _set_gate_highlight(index: int) -> void:
+	if _gate_highlight == index:
+		return
+	if _gate_highlight >= 0 and _gate_highlight < _gate_banners.size():
+		for b in _gate_banners[_gate_highlight]:
+			b.material_override = lib.gate_idle_mat
+		for lb in _gate_labels[_gate_highlight]:
+			# 门号**只给下一个门显示**。
+			# 固定屏幕大小意味着远处的门号跟近处一样大，七八个门号在远处叠在一起
+			# 就是一团乱码 —— 玩家只需要知道下一个是几号。
+			lb.visible = false
+		for st in _gate_strips[_gate_highlight]:
+			st.visible = false
+	_gate_highlight = index
+	if index < 0 or index >= _gate_banners.size():
+		return
+	for b in _gate_banners[index]:
+		b.material_override = lib.gate_next_mat
+	for lb in _gate_labels[index]:
+		lb.modulate = GATE_LABEL_NEXT
+		lb.visible = true
+	for st in _gate_strips[index]:
+		st.visible = true
+
+
+## 把「下一个检查点」的门位置喂给 HUD（小地图上画黄圈）。
+## 同一个门号可能有多个物理位置（分叉区间里主线 / 分叉各一个），全都要给。
+func _update_hud_gate() -> void:
+	if hud == null:
+		return
+	hud.next_gate_positions.clear()
+	var idx := race.next_gate
+	if idx < 0 or idx >= _gates_by_index.size():
+		hud.show_next_gate = false
+		return
+	for g in _gates_by_index[idx]:
+		hud.next_gate_positions.append(g.global_position)
+	hud.next_gate_number = idx + 1
+	hud.show_next_gate = not hud.next_gate_positions.is_empty()
 
 
 func _build_cars() -> void:
@@ -842,6 +984,7 @@ func _start_race() -> void:
 	player.brake_input = 0.0
 	player.steer = 0.0
 	player.park()
+	_set_gate_highlight(0)
 	race.start_countdown()
 
 
@@ -983,10 +1126,7 @@ func _update_progress() -> void:
 	race.racers[0]["progress"] = _player_progress + float(race.completed_laps)
 	for i in ai_drivers.size():
 		race.racers[i + 1]["progress"] = ai_drivers[i].progress()
-	if hud and race.next_gate < _gate_main.size():
-		var g := _gate_main[race.next_gate]
-		hud.next_gate_pos = g.global_position
-		hud.show_next_gate = true
+	_update_hud_gate()
 
 
 func _on_gate_entered(body: Node, index: int) -> void:
@@ -1000,12 +1140,18 @@ func _on_checkpoint(count: int, total: int) -> void:
 	var passed := race.next_gate - 1
 	if not race.sprint:
 		passed = (passed + GATE_COUNT) % GATE_COUNT
-	if passed < 0 or passed >= _gate_idx.size():
-		return
-	var idx := _gate_idx[passed]
-	_last_checkpoint = path.points[idx]
-	var tan := path.tangent_at(idx)
-	_last_yaw = atan2(-tan.x, -tan.z)
+	if passed >= 0 and passed < _gate_idx.size():
+		var idx := _gate_idx[passed]
+		_last_checkpoint = path.points[idx]
+		var tan := path.tangent_at(idx)
+		_last_yaw = atan2(-tan.x, -tan.z)
+	# 过了门要给反馈：玩家得知道「这个门算过了」和「下一个是哪个」。
+	# 光靠小地图上一个小黄圈不够 —— 声音 + 一行字 + 3D 里的高亮挪位，三样一起。
+	if sfx:
+		sfx.play_gate()
+	if hud:
+		hud.push_message(I18n.t("hud.checkpoint") % [count, total], 1.1, Color(1.0, 0.82, 0.30))
+	_set_gate_highlight(race.next_gate)
 
 
 func _on_lap_completed(lap: int, lap_time: float) -> void:
@@ -1055,6 +1201,7 @@ func _restart() -> void:
 	race.checkpoints_hit = 0
 	race._countdown = 3.999
 	race._lap_running = false
+	_set_gate_highlight(0)
 	var start_idx := path.start_index
 	_player_idx = 0
 	var sp := path.points[start_idx]

@@ -47,7 +47,12 @@ var player: RallyCar
 var minimap: Texture2D
 var world_size := 320.0
 var ai_cars: Array = []
-var next_gate_pos := Vector3.ZERO
+## 下一个检查点的门位置。**可能不止一个**：
+## 分叉区间里同一个门号在主线和分叉上各有一个物理门，两个都要标出来，
+## 玩家走哪条路都认得出这个号。
+var next_gate_positions: Array[Vector3] = []
+## 下一个门是第几个（1 起算），小地图上标在黄圈旁边
+var next_gate_number := 0
 var show_next_gate := false
 ## 赛道几何（小地图画路要用）
 var path: TrackPath = null
@@ -356,11 +361,18 @@ func _draw_minimap(vp: Vector2) -> void:
 
 	_draw_map_roads()
 
-	# 下一个检查点门
+	# 下一个检查点门：每个位置都画一个圈，圈旁边写门号。
+	# 分叉区间里同一个门号有两个位置（主线 / 分叉各一个），都画出来 ——
+	# 玩家看到两个一样的号，走哪条都对得上，不会以为漏了。
 	if show_next_gate:
-		var gp := _mpx + map_project(Vector2(next_gate_pos.x, next_gate_pos.z), _mc, _myaw, _mk)
-		if gp.distance_to(_mpx) <= MAP_RADIUS - 4.0:
+		for gp3 in next_gate_positions:
+			var gp := _mpx + map_project(Vector2(gp3.x, gp3.z), _mc, _myaw, _mk)
+			if gp.distance_to(_mpx) > MAP_RADIUS - 4.0:
+				continue
 			draw_arc(gp, 8.0, 0.0, TAU, 20, MAP_GATE, 2.5, true)
+			if next_gate_number > 0:
+				draw_string(_font_num, gp + Vector2(6, -8), str(next_gate_number),
+					HORIZONTAL_ALIGNMENT_LEFT, -1, 12, MAP_GATE)
 
 	# AI 车：白点
 	for c in ai_cars:

@@ -28,6 +28,9 @@ var dust_mat: StandardMaterial3D
 var drum_mat: StandardMaterial3D     ## 油桶：锈红铁皮
 var rust_mat: StandardMaterial3D    ## 废车壳：发暗的锈蚀钢板
 var board_mat: StandardMaterial3D   ## 弯道提示牌的白底
+var gate_idle_mat: StandardMaterial3D  ## 非下一个的检查点门：暗色横幅，别抢视线
+var gate_next_mat: StandardMaterial3D  ## 下一个的检查点门：金色发光，隔多远都认得出
+var gate_strip_mat: StandardMaterial3D ## 下一个门脚下的发光地面条
 var ramp_mat: StandardMaterial3D    ## 跳板：醒目的橙黄色，老远就能看到
 
 var _paints: Dictionary = {}
@@ -139,6 +142,26 @@ func _init(seed_v: int = 20260901) -> void:
 	rust_mat.metallic = 0.15
 
 	# 弯道提示牌：白底，和橙色边线/标柱区分开
+	gate_idle_mat = StandardMaterial3D.new()
+	gate_idle_mat.albedo_color = Color(0.30, 0.29, 0.27)
+	gate_idle_mat.roughness = 0.8
+	gate_idle_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	gate_next_mat = StandardMaterial3D.new()
+	gate_next_mat.albedo_color = Color(1.0, 0.78, 0.22)
+	gate_next_mat.emission_enabled = true
+	gate_next_mat.emission = Color(1.0, 0.62, 0.12)
+	gate_next_mat.emission_energy_multiplier = 0.85
+	gate_next_mat.roughness = 0.5
+	gate_next_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	gate_strip_mat = StandardMaterial3D.new()
+	gate_strip_mat.albedo_color = Color(1.0, 0.72, 0.20)
+	gate_strip_mat.emission_enabled = true
+	gate_strip_mat.emission = Color(1.0, 0.58, 0.10)
+	gate_strip_mat.emission_energy_multiplier = 1.6
+	gate_strip_mat.roughness = 0.6
+
 	ramp_mat = StandardMaterial3D.new()
 	ramp_mat.albedo_color = Color(0.93, 0.58, 0.12)
 	ramp_mat.roughness = 0.72

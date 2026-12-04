@@ -11,6 +11,7 @@ class_name AudioFx
 const MIX_RATE := 22050
 const LOOP_SECONDS := 0.5
 const IMPACT_SECONDS := 0.40
+const GATE_SECONDS := 0.26      ## 过检查点音的长度
 const MIN_SKID_SPEED := 3.0   ## 低于此速度不打滑（低速轮胎是滚的不是滑的）
 const IMPACT_POOL := 2        ## 撞击音播放器数量（连续撞击可叠加）
 
@@ -86,6 +87,7 @@ static func impact_db_for(strength: float) -> float:
 var _skid: AudioStreamPlayer
 var _gravel: AudioStreamPlayer
 var _impacts: Array[AudioStreamPlayer] = []
+var _gate: AudioStreamPlayer
 var _players: Array[AudioStreamPlayer] = []
 var _impact_index := 0
 
@@ -106,6 +108,7 @@ func _ready() -> void:
 	var impact_stream := _build_impact_sound()
 	for i in IMPACT_POOL:
 		_impacts.append(_make_player("Impact%d" % i, impact_stream, -60.0))
+	_gate = _make_player("Gate", _build_gate_sound(), -9.0)
 
 
 ## 退出时释放音频流，否则会多出 ObjectDB 泄漏警告
@@ -126,6 +129,7 @@ func _release() -> void:
 	_players.clear()
 	_skid = null
 	_gravel = null
+	_gate = null
 	_impacts.clear()
 
 
@@ -177,6 +181,32 @@ func play_impact(strength: float) -> void:
 	p.pitch_scale = clampf(0.82 + strength * 0.35, 0.8, 1.2)
 	p.play()
 	_impact_count += 1
+
+
+## 过检查点音：两声短促的升调哔声。
+##
+## 为什么要单独一个音：过门是「做对了什么」的反馈，不能跟撞击音（做错了什么）
+## 混在一起，也不能指望玩家从引擎声里分辨出来。
+func _build_gate_sound() -> AudioStreamWAV:
+	var count := int(MIX_RATE * GATE_SECONDS)
+	var raw := PackedFloat32Array()
+	raw.resize(count)
+	for i in count:
+		var t := float(i) / float(MIX_RATE)
+		var s := 0.0
+		if t < 0.09:
+			s = sin(t * TAU * 880.0) * exp(-t * 9.0) * 0.8
+		elif t > 0.13 and t < 0.22:
+			var u := t - 0.13
+			s = sin(u * TAU * 1320.0) * exp(-u * 9.0) * 0.8
+		raw[i] = _apply_fade(s, t, GATE_SECONDS)
+	return _render(raw, 0.75, AudioStreamWAV.LOOP_DISABLED)
+
+
+## 播放一次过门音
+func play_gate() -> void:
+	if _gate:
+		_gate.play()
 
 
 func _process(delta: float) -> void:

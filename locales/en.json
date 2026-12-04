@@ -75,6 +75,7 @@
   "hud.lap_time": "Lap",
   "hud.best": "Best",
   "hud.total": "Total",
+  "hud.checkpoint": "CHECK %d / %d",
   "hud.rank": "POS",
   "hud.lap_done": "Lap %d  %s",
   "hud.new_best": "New best!",

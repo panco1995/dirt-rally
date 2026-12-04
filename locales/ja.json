@@ -75,6 +75,7 @@
   "hud.lap_time": "今回",
   "hud.best": "最速",
   "hud.total": "合計",
+  "hud.checkpoint": "チェック %d / %d",
   "hud.rank": "順位",
   "hud.lap_done": "%d 周  %s",
   "hud.new_best": "ベスト更新！",
