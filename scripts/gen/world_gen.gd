@@ -239,7 +239,7 @@ static func build_terrain(field: TerrainField, path: TrackPath, lib: MaterialLib
 		"res": res,
 		"world_size": world_size,
 		"half": half,
-		"minimap": _build_minimap(heights, res, path, world_size),
+		"minimap": _build_minimap(heights, res, world_size),
 	}
 
 ## 从高度场采样高度（世界坐标）
@@ -259,9 +259,19 @@ static func sample_height(heights: PackedFloat32Array, res: int, world_size: flo
 	var h11 := heights[j2 * res + i2]
 	return lerpf(lerpf(h00, h10, tx), lerpf(h01, h11, tx), tz)
 
-## 小地图贴图：由高度场着色，叠加赛道
-static func _build_minimap(heights: PackedFloat32Array, res: int, path: TrackPath, world_size: float) -> ImageTexture:
-	var size := 192
+## 小地图底图：由高度场着色。
+##
+## 只有地形，**不画赛道** —— 赛道由 HUD 每帧用折线画（矢量），
+## 任何缩放下都是清晰的；而这张贴图只当「地形底色」用，放大后糊一点无所谓。
+##
+## 配色是**暗色系**（近黑 → 深灰）：小地图是圆形的、底色近黑，
+## 浅灰的路面才能跳出来。地形只留一点点明暗起伏当底纹，
+## 不然 3D 场景里的大沙丘轮廓会跟小地图连成一片。
+##
+## 分辨率 512²：世界 460 m → 1.11 px/m，小地图窗口 150 m（208 px）时是 1.25 倍放大，
+## 地形是平滑渐变，放大后看不出块状。再往上是白花钱（768² 要 239 ms）。
+static func _build_minimap(heights: PackedFloat32Array, res: int, world_size: float) -> ImageTexture:
+	var size := 512
 	var img := Image.create_empty(size, size, false, Image.FORMAT_RGB8)
 	var half := world_size * 0.5
 	for py in size:
@@ -270,24 +280,6 @@ static func _build_minimap(heights: PackedFloat32Array, res: int, path: TrackPat
 			var wz := (float(py) / float(size) * world_size) - half
 			var h := sample_height(heights, res, world_size, wx, wz)
 			var t := clampf((h + 12.0) / 46.0, 0.0, 1.0)
-			var col := Color(0.42, 0.36, 0.26).lerp(Color(0.86, 0.78, 0.60), t)
+			var col := Color(0.085, 0.09, 0.10).lerp(Color(0.27, 0.26, 0.24), t)
 			img.set_pixel(px, py, col)
-	# 赛道：主线 + 每条分叉（分叉画得细一点，方便和主线区分）
-	var scale := float(size) / world_size
-	for b in path.edge_count():
-		var pts := path.edge_points(b)
-		var w := 2 if b == 0 else 1
-		for i in pts.size():
-			var p := pts[i]
-			var cx := int((p.x + half) * scale)
-			var cy := int((p.z + half) * scale)
-			for dy in range(-w, w + 1):
-				for dx in range(-w, w + 1):
-					var qx := cx + dx
-					var qy := cy + dy
-					if qx < 0 or qy < 0 or qx >= size or qy >= size:
-						continue
-					if absi(dx) + absi(dy) > 3:
-						continue
-					img.set_pixel(qx, qy, Color(0.30, 0.21, 0.13))
 	return ImageTexture.create_from_image(img)

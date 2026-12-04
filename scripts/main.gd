@@ -790,6 +790,7 @@ func _build_hud() -> void:
 	hud.minimap = world["minimap"]
 	hud.world_size = _world_size
 	hud.ai_cars = ai_cars
+	hud.set_track(path)
 	layer.add_child(hud)
 
 	camera = CameraRig.new()
