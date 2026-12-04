@@ -1,30 +1,33 @@
 extends SceneTree
-## 检查点门禁：门位布局 + 分叉配对门。
+## 检查点门禁：门位布局 + 「分叉附近不设门」。
 ##
 ## 为什么要有这个门禁：**漏检查点是静默失败** —— 程序不报任何错，
 ## 只是圈数不涨、圈速变慢，玩家只觉得「这游戏有 bug」，看不出是哪个门漏了。
 ##
-## 最容易出错的场景是**分叉**：门落在分叉区间里时，主线和分叉上**各要有一个同号门**，
-## 走哪条路都算数。少配一个，走那条路的玩家就永远漏检 —— 而分叉是玩家爱走的路，
-## 抄近道反而漏检查点，最容易被当成「游戏坏了」。
+## 规则（对三张菜单图都跑）：
+##   1) 门号 0..N-1 齐全
+##   2) 门号沿主线**递增**（next_gate 是按 0→1→… 走的，顺序不能乱）
+##   3) 每个门都在主线折线上（偏差 ≤ 0.5 m）
+##   4) **分叉区间内、以及分叉前后 20 m 内，一个门都没有**
+##   5) 分叉上**没有**任何门（分叉区间里不设门 → 走分叉不可能漏检，
+##      不需要同号配对门）
+##   6) 单圈图：0 号门在起跑线、最后一个门在终点线
 ##
-## 判据（对三张菜单图都跑）：
-##   1) 门号 0..N-1 齐全，主线门在主线折线上（距离 ≈ 0）
-##   2) 门号沿主线**递增**（R 里 next_gate 是按 0→1→… 走的，顺序不能乱）
-##   3) 分叉区间内跨过的门号，在该分叉上有一个配对门，且配对门在分叉折线上
-##   4) 分叉区间外的门**不**在分叉上配门（不多配，避免同号门到处都是）
+## 判据 4 是这版门禁的重点：分叉口附近挤着检查点，玩家一眼看到两个门，
+## 视线全被挡了 —— 而分叉口恰恰是最需要看清路的地方。
 ##
 ## 跑法: godot --headless --path . -s res://tools/test_checkpoints.gd
 
 const Cases := preload("res://tools/gate_cases.gd")
 const GATE_COUNT := 10
 const ON_ROAD_TOL := 0.5      ## 门到路中心的允许偏差 (m)
+const MIN_GAP := 15.0         ## 相邻两个门的最短间距 (m)
 
 var _bad := 0
 
 
 func _initialize() -> void:
-	print("=== 检查点门禁（门位布局 + 分叉配对门）===")
+	print("=== 检查点门禁（门位布局 + 分叉附近不设门）===")
 	for c: Dictionary in Cases.menu_cases():
 		_check(c)
 	print("")
@@ -47,7 +50,9 @@ func _check(c: Dictionary) -> void:
 	var field := TerrainField.new(int(c["seed"]), float(c["rim_start"]), float(c["rim_width"]))
 	var path := TrackPath.generate(field, c["spec"])
 	var layout := MainGame.gate_layout(path, GATE_COUNT)
-	print("[%s] 采样点 %d  分叉 %d" % [str(c["tag"]), path.sample_count, path.branches.size()])
+	var banned := MainGame.banned_ranges(path)
+	print("[%s] 采样点 %d  分叉 %d  禁区 %s" % [
+		str(c["tag"]), path.sample_count, path.branches.size(), str(banned)])
 
 	_ok(layout.size() == GATE_COUNT, "%d 个门号齐全" % GATE_COUNT, "实际 %d" % layout.size())
 
@@ -56,47 +61,69 @@ func _check(c: Dictionary) -> void:
 	var prev_idx := -1
 	var order_ok := true
 	var on_main_ok := true
+	var in_banned_ok := true
+	var bad_banned: Array = []
+	var gaps_ok := true
+	var min_gap := 1e9
+	var prev_pos := Vector3.ZERO
 	for item in layout:
 		var gi := int(item["main_idx"])
 		if gi <= prev_idx:
 			order_ok = false
+		var pos: Vector3 = path.points[gi]
+		if prev_idx >= 0:
+			var gap := Vector2(pos.x - prev_pos.x, pos.z - prev_pos.z).length()
+			min_gap = minf(min_gap, gap)
+			if gap < MIN_GAP:
+				gaps_ok = false
+		prev_pos = pos
 		prev_idx = gi
-		var spots: Array = item["spots"]
-		if spots.is_empty():
-			on_main_ok = false
-			continue
-		var d := _dist_to_polyline(Vector2(spots[0]["pos"].x, spots[0]["pos"].z), main_line)
+		var d := _dist_to_polyline(Vector2(pos.x, pos.z), main_line)
 		if d > ON_ROAD_TOL:
 			on_main_ok = false
-	_ok(order_ok, "门号沿主线递增", "顺序乱了 —— R 里 next_gate 是按下标走的")
-	_ok(on_main_ok, "每个门号的主线门都在路面上（偏差 ≤ %.1f m）" % ON_ROAD_TOL)
+		# 4) 不能落在禁区里
+		if _in_ranges(gi, banned):
+			in_banned_ok = false
+			bad_banned.append(gi)
+	_ok(order_ok, "门号沿主线递增", "顺序乱了 —— next_gate 是按下标走的")
+	_ok(on_main_ok, "每个门都在主线路面上（偏差 ≤ %.1f m）" % ON_ROAD_TOL)
+	_ok(in_banned_ok,
+		"没有一个门落在分叉禁区里（分叉区间 ± %.0f m）" % MainGame.GATE_BRANCH_MARGIN,
+		"落在禁区里的门下标：%s" % str(bad_banned))
+	_ok(gaps_ok, "相邻两个门间距 ≥ %.0f m" % MIN_GAP, "最近的一对只隔 %.1f m" % min_gap)
 
-	# 3) + 4) 分叉配对门：逐条分叉核对「哪些门在它上面配了门」
+	# 5) 分叉上没有任何门：分叉区间里不设门，走分叉就不会漏检
 	for b in path.branches.size():
 		var e: TrackPath.Edge = path.branches[b]
 		var branch_line := _xz(e.points)
-		# 这条分叉上应该配门的门号（分叉区间严格跨过的门）
-		var expect: Array = []
-		for item in layout:
-			var gi := int(item["main_idx"])
-			if gi > e.from_idx and gi < e.to_idx:
-				expect.append(int(item["index"]))
-		# 实际在这条分叉上配了门的门号
-		var got: Array = []
+		var on_branch: Array = []
 		var on_road_ok := true
 		for item in layout:
-			for spot in item["spots"]:
-				if int(spot["branch"]) != b + 1:
-					continue
-				got.append(int(item["index"]))
-				var d := _dist_to_polyline(Vector2(spot["pos"].x, spot["pos"].z), branch_line)
-				if d > ON_ROAD_TOL:
-					on_road_ok = false
-		_ok(got == expect,
-			"分叉 %d（主线区间 %d~%d）上配的门号 = 区间内跨过的门号"
-			% [b, e.from_idx, e.to_idx],
-			"期望 %s，实际 %s" % [str(expect), str(got)])
-		_ok(on_road_ok, "分叉 %d 上的配对门都在分叉路面上（偏差 ≤ %.1f m）" % [b, ON_ROAD_TOL])
+			var gi := int(item["main_idx"])
+			var pos: Vector3 = path.points[gi]
+			if _dist_to_polyline(Vector2(pos.x, pos.z), branch_line) <= ON_ROAD_TOL:
+				on_branch.append(int(item["index"]))
+		_ok(on_branch.is_empty(),
+			"分叉 %d（主线区间 %d~%d）上没有任何门" % [b, e.from_idx, e.to_idx],
+			"这些门号落在分叉上：%s" % str(on_branch))
+		_ok(on_road_ok, "分叉 %d 路面检查正常" % b)
+
+	# 6) 单圈图：0 号门在起跑线、最后一个门在终点线
+	if not path.closed:
+		var first_idx := int(layout[0]["main_idx"])
+		var last_idx := int(layout[layout.size() - 1]["main_idx"])
+		_ok(first_idx == path.line_index,
+			"单圈：0 号门在起跑线（采样点 %d）" % path.line_index, "实际 %d" % first_idx)
+		_ok(last_idx == path.sample_count - 1,
+			"单圈：最后一个门在终点线（采样点 %d）" % (path.sample_count - 1),
+			"实际 %d" % last_idx)
+
+
+func _in_ranges(idx: int, ranges: Array) -> bool:
+	for r in ranges:
+		if idx >= int(r[0]) and idx <= int(r[1]):
+			return true
+	return false
 
 
 func _xz(pts: PackedVector3Array) -> PackedVector2Array:

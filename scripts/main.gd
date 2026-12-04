@@ -3,6 +3,11 @@ extends Node3D
 ## 越野狂飙 —— 主流程：程序化生成世界 -> 组装车辆 -> 比赛流程。
 
 const GATE_COUNT := 10
+## 分叉区间前后多远不设检查点 (m)
+##
+## 分叉口附近挤着检查点，玩家一眼看到两个门，视线全被挡了 ——
+## 而分叉口恰恰是最需要看清路的地方。
+const GATE_BRANCH_MARGIN := 20.0
 const AI_COUNT := 3
 ## 光幕离摄像机多近开始淡出 / 多远淡完 (m)。
 ##
@@ -656,67 +661,118 @@ func _build_gates() -> void:
 		_gate_strips.append([])
 	for item in gate_layout(path, GATE_COUNT):
 		var i := int(item["index"])
-		_gate_idx.append(int(item["main_idx"]))
-		for spot in item["spots"]:
-			_make_gate(curtain_mesh, strip_mesh, spot["pos"], spot["tan"], i)
+		var idx := int(item["main_idx"])
+		_gate_idx.append(idx)
+		_make_gate(curtain_mesh, strip_mesh, path.points[idx], path.tangent_at(idx), i)
 	gate_count = GATE_COUNT
 
 
 ## 检查点的**门位布局**（静态函数，门禁直接调）。
 ##
-## 返回 [{index, main_idx, spots: [{pos, tan}]}]：
-##   index    = 门号（0 起；3D 里显示 index + 1）
+## 返回 [{index, main_idx}]：
+##   index    = 门号（0 起；HUD 上显示 index + 1）
 ##   main_idx = 这个门在**主线**上的采样点下标
-##   spots    = 这个门号的全部物理位置：spots[0] 是主线上的门，
-##              后面跟着覆盖该门号的每条分叉上的**配对门**（同号，同样算数）。
-##              每个 spot 带 branch 标记：0 = 主线，b+1 = 第 b 条分叉。
 ##
-## 分叉区间里的门**必须在分叉上再配一个同号门**：走分叉的车过的也是同一个检查点，
-## 否则抄近道就会漏掉检查点 —— 这类漏检是静默的（程序不报错，只是圈数不涨），
-## 所以配对关系由 tools/test_checkpoints.gd 盯着。
+## **分叉区间里不设门，分叉区间前后 20 m 内也不设门**。
+##
+## 为什么：分叉口附近挤着检查点，玩家一眼就看到两个门（主线的 + 分叉上的），
+## 视线全被挡了，「看路」这件事直接受影响 —— 而分叉口恰恰是最需要看清路的地方。
+##
+## 附带的好处：分叉区间里一个门都没有，走分叉抄近道就**不可能漏检**，
+## 不再需要在分叉上配「同号门」—— 配对门那套逻辑整个没了，
+## 玩家也不会在两条路上看到两个一模一样的检查点而怀疑自己漏了。
 static func gate_layout(path: TrackPath, gate_count: int) -> Array:
 	var out: Array = []
-	var n := path.sample_count
+	var free := _free_gate_indices(path)
+	var m := free.size()
+	if m == 0:
+		return out
 	for i in gate_count:
-		var idx := 0
+		var j := 0
 		if path.closed:
-			# 闭合环：0 号门 = 起跑线（主线 0 号点），其余均分
-			idx = (i * (n / gate_count)) % n
+			# 闭环：0 号门 = 起跑线（free[0] 就是采样点 0），其余均分
+			j = int(round(float(i) * float(m) / float(gate_count)))
 		else:
-			# 单圈：从起跑线一路排到终点，最后一个门就是终点线
-			idx = path.line_index + int(round(
-				float(n - 1 - path.line_index) * float(i) / float(gate_count - 1)))
-		out.append({
-			"index": i,
-			"main_idx": idx,
-			"spots": [{"pos": path.points[idx], "tan": path.tangent_at(idx), "branch": 0}],
-		})
-	# 分叉上的配对门
+			# 单圈：0 号门 = 起跑线，最后一个门 = 终点线
+			j = int(round(float(i) * float(m - 1) / float(gate_count - 1)))
+		j = clampi(j, 0, m - 1)
+		out.append({"index": i, "main_idx": int(free[j])})
+	return out
+
+
+## 分叉附近的**禁区**（主线采样点下标区间，闭区间）。
+##
+## 每条分叉的 [from_idx, to_idx] 区间，加上前后 GATE_BRANCH_MARGIN 米。
+## 返回已合并的区间列表 [[lo, hi], ...]（主线下标，闭区间）。
+## 门禁直接调它 —— 禁区怎么算只有这一份。
+static func banned_ranges(path: TrackPath) -> Array:
+	var n := path.sample_count
+	var pts := path.points
+	if n < 2 or path.branches.is_empty():
+		return []
+	# 主线累积弧长（采样点等距，但按弧长算最稳）
+	var cum := PackedFloat32Array()
+	cum.resize(n)
+	cum[0] = 0.0
+	for i in range(1, n):
+		cum[i] = cum[i - 1] + pts[i - 1].distance_to(pts[i])
+	var ranges: Array = []
 	for b in path.branches.size():
 		var e: TrackPath.Edge = path.branches[b]
-		# 落在这一段里的门号（按主线上的先后顺序）
-		var hits: Array = []
-		for item in out:
-			var gi := int(item["main_idx"])
-			if gi <= e.from_idx or gi >= e.to_idx:
-				continue
-			hits.append(item)
-		# 配对门的位置**不跟着主线门走**，而是放在分叉的中段（0.35~0.65）。
-		#
-		# 为什么：配对门按主线门的位置对齐的话，就可能正好落在分叉口上 ——
-		# 玩家刚进分叉口，主线门和分叉门两个检查点同时出现在眼前，
-		# 两个金色的门挤在一块，路都看不清了。挪到中段，
-		# 两个门在空间上拉开距离，一路只有一个显眼的东西。
-		#
-		# 语义不受影响：配对门只要在分叉区间里，走分叉的车过它就算过这个检查点。
-		var cnt := hits.size()
-		for i in cnt:
-			# 中段错开摆：区间里有几个门号就分几份，别叠在一起
-			var u := 0.35 + 0.30 * (float(i) + 0.5) / float(cnt)
-			var k := int(round(float(e.points.size() - 1) * u))
-			(hits[i]["spots"] as Array).append(
-				{"pos": e.points[k], "tan": path.tangent_at_edge(b + 1, k), "branch": b + 1})
+		# 往前 margin 米
+		var lo := e.from_idx
+		while lo > 0 and cum[e.from_idx] - cum[lo] < GATE_BRANCH_MARGIN:
+			lo -= 1
+		# 往后 margin 米
+		var hi := e.to_idx
+		while hi < n - 1 and cum[hi] - cum[e.to_idx] < GATE_BRANCH_MARGIN:
+			hi += 1
+		ranges.append([lo, hi])
+	# 合并重叠的禁区（两条分叉挨得近时会重叠）
+	ranges.sort_custom(func(a: Array, b: Array) -> bool: return int(a[0]) < int(b[0]))
+	var merged: Array = []
+	for r in ranges:
+		if merged.is_empty():
+			merged.append([int(r[0]), int(r[1])])
+			continue
+		var last: Array = merged[merged.size() - 1]
+		if int(r[0]) <= int(last[1]) + 1:
+			last[1] = maxi(int(last[1]), int(r[1]))
+		else:
+			merged.append([int(r[0]), int(r[1])])
+	return merged
+
+
+## 可以放门的采样点下标（按主线顺序排好）。
+##
+## = 主线采样点 - 禁区。起跑线（闭环是 0 号采样点，单圈是 line_index）
+## 和终点线（单圈的最后一个采样点）**豁免**：它们是赛制的起止，不是普通检查点。
+static func _free_gate_indices(path: TrackPath) -> PackedInt32Array:
+	var n := path.sample_count
+	var out := PackedInt32Array()
+	var banned := banned_ranges(path)
+	var keep: Array = []
+	if path.closed:
+		keep.append(0)
+	else:
+		keep.append(path.line_index)
+		keep.append(n - 1)
+	var i := 0
+	if not path.closed:
+		i = path.line_index
+	while i < n:
+		if keep.has(i) or not _in_ranges(i, banned):
+			out.append(i)
+		i += 1
 	return out
+
+
+## 下标落在任一禁区里吗
+static func _in_ranges(idx: int, ranges: Array) -> bool:
+	for r in ranges:
+		if idx >= int(r[0]) and idx <= int(r[1]):
+			return true
+	return false
 
 
 ## 立一个检查点门（门框 + 感应区 + 门号牌），返回这个 Area3D
