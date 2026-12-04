@@ -2,20 +2,12 @@ class_name LoadingScreen
 extends Control
 ## 加载界面：标题 + 动态进度条 + 阶段文案。
 ##
-## 加载完之后不直接开赛 —— 停 5 秒等玩家按任意键开始
-## （这 5 秒里按了键就立刻开始）。玩家得看一眼赛道、想一下怎么开；
-## 倒计时一上来就被 GO! 糊脸是很没参与感的。
+## 加载完**直接开赛** —— 以前这里是「停 5 秒等玩家按任意键开始」，
+## 现在去掉了：加载条走完就进比赛，接着是 3 秒倒计时。
 ##
 ## 进度条是「动态」的：阶段推进时只改目标值，显示值每帧往目标靠 ——
 ## 阶段耗时不均匀（雕刻地形最慢），直接跳会一卡一卡。
-##
-## 必须 PROCESS_MODE_ALWAYS：等待玩家按键的那 5 秒里树是暂停的
-## （免得车在加载界面底下偷偷溜走），暂停的树不再处理输入。
 
-signal start_requested()
-
-## 等待玩家按键的秒数
-const WAIT_SECONDS := 5.0
 const BAR_WIDTH := 520.0
 const BAR_HEIGHT := 14.0
 ## 进度条每秒追多少个百分点（追得比阶段快，看起来才顺）
@@ -27,19 +19,12 @@ const TEXT_DIM := Color(0.62, 0.63, 0.66)
 
 var _bar: ProgressBar
 var _stage_label: Label
-var _hint_label: Label
-var _count_label: Label
 var _target := 0.0
-var _waiting := false
-var _done := false
-var _left := 0.0
 
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
-	# 等待按键期间树是暂停的，菜单要是不设 ALWAYS 就收不到按键
-	process_mode = Node.PROCESS_MODE_ALWAYS
 	_build()
 
 
@@ -104,20 +89,6 @@ func _build() -> void:
 	box.add_child(_centered(_stage_label))
 	box.add_child(_spacer(20))
 
-	# 等待阶段才显示的东西
-	_hint_label = Label.new()
-	_hint_label.text = I18n.t("load.press_any_key")
-	_hint_label.add_theme_font_size_override("font_size", 24)
-	_hint_label.add_theme_color_override("font_color", TEXT)
-	_hint_label.visible = false
-	box.add_child(_centered(_hint_label))
-
-	_count_label = Label.new()
-	_count_label.add_theme_font_size_override("font_size", 72)
-	_count_label.add_theme_color_override("font_color", ACCENT)
-	_count_label.visible = false
-	box.add_child(_centered(_count_label))
-
 
 func _bar_style(color: Color) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
@@ -152,67 +123,8 @@ func set_progress(v: float) -> void:
 	_target = clampf(v, 0.0, 1.0) * 100.0
 
 
-## 加载完了：进入「按任意键开始」的等待状态
-func wait_for_start() -> void:
-	_waiting = true
-	_left = WAIT_SECONDS
-	if _hint_label:
-		_hint_label.visible = true
-	if _count_label:
-		_count_label.visible = true
-	_update_count()
-
-
-## 现在是不是在等玩家按键（门禁 / 调试用）
-func is_waiting() -> bool:
-	return _waiting and not _done
-
-
-## 跳过等待，直接开始
-func start_now() -> void:
-	_start()
-
-
 # ---------------------------------------------------------------- 运行
 
 func _process(delta: float) -> void:
 	if _bar != null and absf(_bar.value - _target) > 0.05:
 		_bar.value = move_toward(_bar.value, _target, BAR_SPEED * delta)
-	if _waiting and not _done:
-		_left -= delta
-		_update_count()
-		if _left <= 0.0:
-			# 没人按就自己开始 —— 不能把人卡在这儿
-			_start()
-
-
-func _update_count() -> void:
-	if _count_label:
-		_count_label.text = str(maxi(int(ceil(_left)), 1))
-
-
-func _start() -> void:
-	if _done:
-		return
-	_done = true
-	_waiting = false
-	if _count_label:
-		_count_label.visible = false
-	start_requested.emit()
-
-
-## 任意键 / 鼠标 / 手柄按钮都能开始
-func _unhandled_input(event: InputEvent) -> void:
-	if not _waiting or _done:
-		return
-	var pressed := false
-	if event is InputEventKey:
-		pressed = event.pressed and not event.is_echo()
-	elif event is InputEventMouseButton:
-		pressed = event.pressed
-	elif event is InputEventJoypadButton:
-		pressed = event.pressed
-	if not pressed:
-		return
-	_start()
-	get_viewport().set_input_as_handled()

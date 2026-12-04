@@ -1,6 +1,6 @@
 extends Node
 class_name RaceManager
-## 比赛流程：倒计时 -> 逐圈计时 -> 名次统计 -> 完赛。
+## 比赛流程：倒计时（3 秒）-> 逐圈计时 -> 名次统计 -> 完赛。
 
 signal countdown_tick(value: int)
 signal countdown_finished()
@@ -30,7 +30,7 @@ var player: RallyCar
 var racers: Array = []          ## [{node: Node, progress: float}]
 var countdown_value := 3.0
 
-var _countdown := 3.999
+var _countdown := 2.999
 var _lap_running := false
 var _finished := false
 
@@ -42,7 +42,7 @@ func setup(p_total_laps: int, p_gate_count: int) -> void:
 
 func start_countdown() -> void:
 	state = State.COUNTDOWN
-	_countdown = 3.999
+	_countdown = 2.999
 
 
 func _process(delta: float) -> void:

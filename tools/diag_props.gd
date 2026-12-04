@@ -20,24 +20,11 @@ func _initialize() -> void:
 	root.add_child(_main)
 
 
-func _press_start_key() -> void:
-	var down := InputEventKey.new()
-	down.keycode = KEY_SPACE
-	down.physical_keycode = KEY_SPACE
-	down.pressed = true
-	Input.parse_input_event(down)
-	var up := InputEventKey.new()
-	up.keycode = KEY_SPACE
-	up.physical_keycode = KEY_SPACE
-	up.pressed = false
-	Input.parse_input_event(up)
-
 
 func _process(_delta: float) -> bool:
 	if not _ready_done:
 		if _main.get("player") == null:
 			return false
-		_press_start_key()
 		if _main.get("_loading_layer") != null:
 			return false
 		_ready_done = true

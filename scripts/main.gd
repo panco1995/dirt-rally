@@ -280,27 +280,12 @@ func _build_world() -> void:
 	_build_environment()
 	_build_hud()
 	_setup_pause_menu()
-	# 加载完了不直接开赛：让玩家看一眼、按任意键开始
-	await _wait_for_start()
+	# 加载完直接开赛：没有「按任意键开始」的等待，倒计时接着往下走
 	if _loading_layer:
 		_loading_layer.queue_free()
 		_loading_layer = null
 		_loading_screen = null
 	_start_race()
-
-
-## 加载完之后的「按任意键开始」。
-##
-## 等待期间把树冻住：不然车会在加载界面底下溜走，倒计时也会自己走完。
-## 加载页是 PROCESS_MODE_ALWAYS，暂停的树照样收得到按键。
-func _wait_for_start() -> void:
-	if _loading_screen == null:
-		return
-	get_tree().paused = true
-	_loading_screen.set_progress(1.0)
-	_loading_screen.wait_for_start()
-	await _loading_screen.start_requested
-	get_tree().paused = false
 
 
 # ---------------------------------------------------------------- 暂停菜单
@@ -1323,7 +1308,9 @@ func _on_countdown_finished() -> void:
 	if _demo_driver:
 		_demo_driver.active = true
 	if hud:
-		hud.push_message("GO!", 1.0, Color(0.4, 1.0, 0.45))
+		# GO 画在**倒计时数字同一个位置**（HUD._draw_center 里画），
+		# 不走消息队列 —— 消息队列画在屏幕正中偏下，跟数字对不上。
+		hud.show_go()
 
 
 ## 完赛：弹结算页（总用时 / 最快圈 / 名次 + 重新开始 / 返回主菜单）
@@ -1353,7 +1340,7 @@ func _restart() -> void:
 	race.completed_laps = 0
 	race.next_gate = 0
 	race.checkpoints_hit = 0
-	race._countdown = 3.999
+	race._countdown = 2.999
 	race._lap_running = false
 	_set_gate_highlight(0)
 	var start_idx := path.start_index

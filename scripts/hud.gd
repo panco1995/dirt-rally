@@ -20,6 +20,13 @@ const DIAL_RED_FROM := 0.70
 const DIAL_AMBER := 0.055
 ## 刻度：40 格，每 5 格一根主刻度
 const DIAL_TICKS := 40
+## GO 字显示多久 (s)
+const GO_DURATION := 1.1
+## 倒计时大数字背后的圆：半径 (px) + 半透明浅灰
+##
+## 没有它的话，大数字直接压在沙地上 —— 浅色背景上根本看不清。
+const COUNTDOWN_DISC_R := 78.0
+const COUNTDOWN_DISC_COLOR := Color(0.88, 0.89, 0.92, 0.16)
 
 ## ── 小地图（跟随窗口，车头朝上）────────────────────────────
 ## 圆形面板的直径 (px)
@@ -72,6 +79,9 @@ var _font_italic_bold: SystemFont     ## 斜体加粗
 var _font_num: SystemFont             ## 仪表盘数字（拉丁窄斜体）
 var _gear_box := StyleBoxFlat.new()   ## 挡位框（圆角，预先建好别每帧 new）
 var _messages: Array = []      ## [{text, time, color}]
+## GO 字的剩余显示时间（0 = 不显示）。
+## 它画在**倒计时数字同一个位置**，所以单独一个计时器，不进消息队列。
+var _go_left := 0.0
 ## 每条边的世界 XZ 点（0 = 主线，其余 = 分叉），由 set_track() 填
 var _map_edges: Array = []
 ## 小地图当前的视点状态（_process 更新，_draw 用）
@@ -103,6 +113,14 @@ func push_message(text: String, duration: float = 2.0, color: Color = ACCENT) ->
 		_messages.pop_front()
 
 
+## 显示「GO」：发车那一刻的字。
+##
+## 位置和倒计时数字**完全一致**（同一个 _draw_center 里画），
+## 不走消息队列 —— 消息队列在屏幕正中偏下，跟倒计时的大数字对不齐。
+func show_go() -> void:
+	_go_left = GO_DURATION
+
+
 ## 清掉所有临时提示。
 ##
 ## 暂停菜单要用：提示文字画在屏幕正中偏下，而暂停菜单也居中 ——
@@ -112,6 +130,8 @@ func clear_messages() -> void:
 
 
 func _process(delta: float) -> void:
+	if _go_left > 0.0:
+		_go_left -= delta
 	for i in range(_messages.size() - 1, -1, -1):
 		_messages[i]["time"] = float(_messages[i]["time"]) - delta
 		if float(_messages[i]["time"]) <= 0.0:
@@ -610,12 +630,33 @@ func _draw_north() -> void:
 		Color(1, 1, 1, 0.92))
 
 
+## 倒计时数字（和 GO）背后的半透明浅灰圆。
+##
+## 圆心跟着数字的基线走，半径跟着数字的缩放脉冲一起变 ——
+## 圆始终把字包在里面，不会出现「字跑出圆外」。
+func _draw_countdown_disc(vp: Vector2, scale_pop: float, alpha: float = 1.0) -> void:
+	var c := Vector2(vp.x * 0.5, vp.y * 0.42 + 60.0 * scale_pop - 42.0)
+	var col := COUNTDOWN_DISC_COLOR
+	col.a *= alpha
+	draw_circle(c, COUNTDOWN_DISC_R * scale_pop, col)
+
+
 func _draw_center(vp: Vector2) -> void:
 	if race.state == RaceManager.State.COUNTDOWN:
 		var v := int(ceil(max(race.countdown_value, 0.0)))
 		var scale_pop := 1.0 + 0.12 * fmod(race.countdown_value, 1.0)
 		var txt := str(maxi(v, 1))
+		_draw_countdown_disc(vp, scale_pop)
 		draw_string(_font_bold, Vector2(vp.x * 0.5 - 120.0, vp.y * 0.42 + 60.0 * scale_pop), txt, HORIZONTAL_ALIGNMENT_CENTER, 240, int(110 * scale_pop), ACCENT)
+		return
+	# GO：跟倒计时数字同一个位置、同一个字号，只是慢慢淡出
+	if _go_left <= 0.0:
+		return
+	var u := 1.0 - _go_left / GO_DURATION
+	var alpha := clampf(1.0 - u * u, 0.0, 1.0)
+	var col := Color(ACCENT.r, ACCENT.g, ACCENT.b, alpha)
+	_draw_countdown_disc(vp, 1.0, alpha)
+	draw_string(_font_bold, Vector2(vp.x * 0.5 - 120.0, vp.y * 0.42 + 60.0), "GO", HORIZONTAL_ALIGNMENT_CENTER, 240, 110, col)
 
 
 func _draw_messages(vp: Vector2) -> void:
