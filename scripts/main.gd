@@ -11,10 +11,10 @@ const GATE_BRANCH_MARGIN := 20.0
 const AI_COUNT := 3
 ## 光幕离摄像机多近开始淡出 / 多远淡完 (m)。
 ##
-## 摄像机跟在车后约 7 m，所以车正好在门上的那一刻，摄像机离幕还有 8 m 左右 ——
+## 摄像机跟在车后约 5.8 m，所以车正好在门上的那一刻，摄像机离幕还有 6 m 左右 ——
 ## 一片 10 m 宽的面在那么近的地方会盖掉大半个视野，不淡掉就会糊住画面
 ## （沙漠里本来一片米黄，看着就是「唰地白一下」）。
-## 所以幕到眼前就该变薄：远处（30 m 外）是实打实的金色，
+## 所以幕到眼前就该变薄：远处（13 m 外）是实打实的金色，
 ## 快到跟前时只剩一层薄光，好让过门时那一下「变亮」有个干净的底子。
 const CURTAIN_FADE_NEAR := 5.0
 const CURTAIN_FADE_FAR := 13.0
@@ -51,17 +51,17 @@ var player: RallyCar
 var ai_cars: Array[RallyCar] = []
 var ai_drivers: Array[AIDriver] = []
 var gates: Array[Area3D] = []
-## 检查点数量（不含分叉上的配对门）。门禁按这个数核对。
+## 检查点数量。门禁按这个数核对。
 var gate_count := GATE_COUNT
 ## 每个检查点在主线上的采样点下标（R 键复位要按它取路面朝向）
 var _gate_idx := PackedInt32Array()
 ## 每个门号对应的门：index -> Array[Area3D]。
-## 分叉区间里同一个门号有**两个**物理门（主线一个、分叉一个），所以是数组。
+## 分叉区间不设门，一个门号现在只有一个物理门（数组结构保留）。
 var _gates_by_index: Array = []
 ## 每个门号对应的光幕网格 / 地面光条（都按门号分组，结构同 _gates_by_index）
 var _gate_curtains: Array = []
 ## 每块光幕自己的材质实例：淡出系数按「这块幕离摄像机多远」单独算，
-## 分叉区间里同一个门号两块幕一远一近，共享材质就没法分别淡出。
+## 共用一份材质就没法分别淡出。
 var _gate_curtain_mats: Array = []
 var _gate_strips: Array = []
 ## 过门时正在淡出的门号（-1 = 没有）
@@ -480,7 +480,7 @@ func _parse_cmdline() -> void:
 			_selection["map"] = args[i + 1]
 			i += 1
 		elif args[i] == "--view" and i + 1 < args.size():
-			# 直接指定视角 id（chase / close / hood / cockpit / far / side / top）
+			# 直接指定视角 id（close / hood）
 			# 配合 --shot 用来逐个视角截图核对
 			_selection["view"] = args[i + 1]
 			i += 1
@@ -615,11 +615,6 @@ func _build_props() -> void:
 			var outward: PackedVector3Array = spots.get("outward", PackedVector3Array())
 			add_child(PropFactory.make_breakable(mi, body, xforms, outward))
 		prop_spots[nm] = xforms
-
-
-## 取某点处的地形高度（网格插值，仅供一般查询）
-func _ground_y(x: float, z: float) -> float:
-	return WorldGen.sample_height(world["heights"], world["res"], _world_size, x, z)
 
 
 ## 取某点处的「真实碰撞面」高度（放车用）。
@@ -864,8 +859,7 @@ func _build_gate_strip_mesh() -> ArrayMesh:
 ## 玩家得分辨「这是门变白了」还是「这是过门的特效」。
 ## 淡出和门的语义一致 —— 这道门被穿过去了、消耗掉了，所以它散了。
 ##
-## 淡出的是**这个门号的所有光幕**：分叉区间里同一个门号有主线和分叉两块，
-## 只淡一块的话，玩家从另一条路看过去会发现门还在 —— 检查点明明已经过了。
+## 淡出的是**这个门号的所有光幕**（一个门号现在只有一块幕，但代码按整组淡出）。
 func _trigger_gate_fade_out(index: int) -> void:
 	if index < 0 or index >= _gate_curtains.size():
 		return
@@ -875,9 +869,7 @@ func _trigger_gate_fade_out(index: int) -> void:
 
 ## 高亮「下一个检查点」的门。
 ##
-## 分叉区间里同一个门号有 2 个物理门（主线一个、分叉一个），
-## **两个都要亮** —— 玩家看到两个亮着的同号门，走哪条路都对得上号，
-## 不会以为漏了检查点（小地图的橙色菱形同理，两个位置都画）。
+## 高亮的是这个门号下的所有光条（一个门号现在只有一个物理门）。
 func _set_gate_highlight(index: int) -> void:
 	if _gate_highlight == index:
 		return
@@ -945,7 +937,7 @@ func _update_curtain_fade(delta: float) -> void:
 
 
 ## 把「下一个检查点」的门位置喂给 HUD（小地图上画黄圈）。
-## 同一个门号可能有多个物理位置（分叉区间里主线 / 分叉各一个），全都要给。
+## 同一个门号下的所有物理位置都喂过去（现在每个门号只有一个门）。
 func _update_hud_gate() -> void:
 	if hud == null:
 		return
@@ -1157,7 +1149,7 @@ func _on_player_impact(strength: float) -> void:
 		camera.shake(strength)
 
 
-## 撞断了可破坏道具（木栅栏）：木头碎裂的声响 + 镜头抖一下
+## 撞断了可破坏道具（木栅栏）：复用撞击音（力度 ×0.85）+ 镜头抖一下
 func _on_player_break(strength: float) -> void:
 	if sfx:
 		sfx.play_impact(strength * 0.85)
@@ -1178,13 +1170,11 @@ func _update_flip_hint() -> void:
 
 func _print_race_state() -> void:
 	var ai0 := 0.0
-	var ai_spd := 0.0
 	var ai_dist := 0.0
 	var ai_idx := 0
 	if ai_drivers.size() > 0:
 		ai0 = ai_drivers[0].progress()
 		var c0: RallyCar = ai_cars[0]
-		ai_spd = c0.speed
 		path.nearest(c0.global_position.x, c0.global_position.z)
 		ai_dist = path.last_dist
 		ai_idx = ai_drivers[0].target_index

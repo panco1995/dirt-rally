@@ -19,7 +19,7 @@ extends SceneTree
 ##   6. 地图页右边挂着路线预览
 ##   7. 进页时预览的是当前选中的地图的路线
 ##   8. 点图 = 选中它（打勾）并切预览，**不开赛**；开赛靠「确定」
-##   9. 预览画出来的路线点数 = 420（跟正式赛道同一条线的采样数）
+##   9. 预览画出来的路线跟正式赛道**逐点一致**（主线 + 分叉都算）
 ##
 ## 跑法: godot --headless --fixed-fps 60 --path . -s res://tools/test_previews.gd
 
@@ -29,8 +29,6 @@ var _menu: GameMenu
 var _frame := 0
 var _bad := 0
 var _phase := 0
-## 当前预览里挂着几台车（网格节点）
-var _shown_models: Array = []
 
 
 func _initialize() -> void:

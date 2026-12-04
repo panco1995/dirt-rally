@@ -16,7 +16,7 @@ class_name CameraRig
 ##   直线加速时 want_pos 以车速往前跑，_base_pos 追不上，
 ##   稳态滞后 = 车速 × 时间常数 = v / 6.5 米：
 ##     15.6 m/s 时水平距离 5.80 → 8.24 m
-##     33 m/s（极速）时是 10.9 m，车在画面里小了一半 ——
+##     38.5 m/s（极速）时是 11.7 m，车在画面里小了一半 ——
 ##     看着像「镜头自己往后跑」，其实是滞后。
 ##   现在改成：**平滑方向、用车当前的位置重建机位**。
 ##   方向有滞后 → 转向时镜头还是会甩到车后面；距离恒定 → 跟速度无关。
@@ -82,11 +82,6 @@ func view_id() -> String:
 	return str(VIEWS[view]["id"])
 
 
-## 当前视角的 i18n key
-func view_name_key() -> String:
-	return str(VIEWS[view]["name"])
-
-
 ## 镜头到车的水平距离（米）—— 实测值，机位实际变换算出来的。
 ##
 ## 门禁靠它钉死「距离不随速度变」（见 tools/test_camera_distance.gd）。
@@ -123,12 +118,7 @@ func set_view(i: int) -> void:
 	_apply_view(false)
 
 
-## 第一人称视角要不要把自己车的车身藏起来
-func hides_target_body() -> bool:
-	return bool(VIEWS[view].get("hide_body", false))
-
-
-## 撞击时要不要抖这个视角（侧视 / 俯视是观察用的，不抖）
+## 撞击时要不要抖这个视角
 func wants_shake() -> bool:
 	return bool(VIEWS[view]["shake"])
 
@@ -176,7 +166,7 @@ func _process(delta: float) -> void:
 			# 为什么不平滑世界坐标（早先版本是 _base_pos.lerp(want_pos, …)）：
 			#   世界坐标平滑 = 追一个以车速前进的目标，稳态滞后 = 车速 × 时间常数。
 			#   时间常数 1/6.5 s，于是镜头越跑越远（15.6 m/s 时 5.8 → 8.24 m，
-			#   极速时 10.9 m），车在画面里越缩越小。
+			#   极速时 11.7 m），车在画面里越缩越小。
 			#   现在机位每帧用车**当前**位置重建 → 距离恒定，与速度无关。
 			#
 			# 平滑的是方向，不是位置：

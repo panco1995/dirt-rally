@@ -81,19 +81,13 @@ func _initialize() -> void:
 	print("  采样点          : %d" % samples)
 	print("  d 非单调次数    : %d  (0 = 距离场平滑, 色带不会锯齿)" % mono_fail)
 
-	# 标柱数量与间距
-	var spacing := 3
-	var count := int(path.sample_count / spacing) * 2
-	print("")
-	print("--- 路肩标柱 ---")
-	print("  数量           : %d 根（每侧 %d 根）" % [count, count / 2])
-	print("  横向间距       : %.2f m" % (path.total_length / float(path.sample_count) * float(spacing)))
-	print("  距中线         : 4.60 m")
 	quit()
 
 
 func _band(d: float, half: float, fade: float, edge_c: float, sh_c: float) -> String:
-	# 与 terrain.gdshader 的分层逻辑保持一致
+	# 分层数值以 terrain.gdshader 为准：橙边线中心 = road_half_width + edge_width × 0.5
+	# = 4.50 m（edge_width = 1.0），实心到 ±0.34、淡出到 ±0.60；
+	# 这里的 edge_c / ±0.425 还是按旧边线宽度取的，中心比 shader 偏 0.125 m。
 	if absf(d - edge_c) <= 0.425:
 		return "橙"
 	if absf(d - sh_c) <= 1.25 and d > half:

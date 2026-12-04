@@ -23,19 +23,6 @@ extends RefCounted
 ## 并行后贴图总耗时约 60 ms。
 
 
-## 创建一张带 alpha 通道、且预留 mipmap 链的画布。
-## use_mipmaps 必须为 true，否则后面 generate_mipmaps() 会直接报错返回。
-static func _img(w: int, h: int) -> Image:
-	# 必须带 alpha 通道，否则粒子贴图会变成硬边方块
-	return Image.create_empty(w, h, true, Image.FORMAT_RGBA8)
-
-
-## 生成 mipmap 链并包成纹理
-static func _tex(img: Image) -> ImageTexture:
-	img.generate_mipmaps()
-	return ImageTexture.create_from_image(img)
-
-
 ## 二维整数哈希 -> [-1, 1]
 static func _hash2(ix: int, iy: int, seed_v: int) -> float:
 	var h := (ix * 374761393 + iy * 668265263 + seed_v * 1442695041) & 0x7fffffff
@@ -282,18 +269,6 @@ static func tire(size: int = 64, seed_v: int = 512) -> ImageTexture:
 		if band < 0.32:
 			col = col.darkened(0.45)
 		return col)
-	return _tex_from_bytes(size, buf)
-
-
-## 车漆：带金属闪粉的纯色
-static func paint(size: int = 64, base: Color = Color(0.85, 0.25, 0.12), seed_v: int = 88) -> ImageTexture:
-	var t1 := _tables(16, 2, seed_v)
-	var inv := 1.0 / float(size)
-	var buf := _fill(size, func(x: int, y: int) -> Color:
-		var u := (float(x) + 0.5) * inv
-		var v := (float(y) + 0.5) * inv
-		var n := _b(_pfbm(u, v, t1, 16))
-		return base.lerp(base.lightened(0.18), n * 0.5))
 	return _tex_from_bytes(size, buf)
 
 

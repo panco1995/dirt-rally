@@ -10,7 +10,6 @@ var _player: AudioStreamPlayer
 var _base_pitch := 0.85
 var _target_pitch := 0.85
 var _target_db := -20.0
-var enabled := true
 
 
 ## 引擎音量（分贝）：油门越大声，车速越高也越响。

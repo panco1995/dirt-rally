@@ -72,7 +72,7 @@ func _initialize() -> void:
 	root.add_child(ground)
 
 	# BENCH_CAR 环境变量可以指定要测哪台车（车模 FBX 路径）。
-	# 不设就用默认车型。七台车的轮距 / 轮半径不一样，抓地力也会不一样，
+	# 不设就用默认车型。九台车的轮距 / 轮半径不一样，抓地力也会不一样，
 	# AI 的限速常数得按最差的那台来。
 	var car_path := OS.get_environment("BENCH_CAR")
 	var car_model: CarModel = null

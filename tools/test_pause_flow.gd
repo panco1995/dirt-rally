@@ -15,7 +15,7 @@ extends SceneTree
 const SETTLE_FRAMES := 5     ## 等主菜单建好
 const BUILD_FRAMES := 130   ## 等世界生成完（_build_world 每个阶段 await 一帧）
 const FREEZE_FRAMES := 40   ## 暂停期间要过的帧数
-const START_FRAMES := 30    ## 按键开始之后，等比赛真正开起来的帧数
+const START_FRAMES := 30    ## 等比赛真正开起来的帧数
 const TIMEOUT_FRAMES := 1200 ## 兜底：20 秒还没跑完就判超时
 
 var _main: MainGame
@@ -287,7 +287,7 @@ func _finish_race() -> void:
 		_fail("race 是 null")
 		return
 	race.state = RaceManager.State.RACING
-	for i in 60:
+	for _i in 60:
 		race.notify_gate(race.next_gate, _main.player)
 		if race.state == RaceManager.State.FINISHED:
 			break

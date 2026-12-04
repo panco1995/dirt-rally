@@ -1,7 +1,7 @@
 extends SceneTree
 ## 道具碰撞门禁：车撞到地图里的障碍物不能穿过去。
 ##
-## 缺陷背景：道具（岩石 / 仙人掌 / 枯木 / 灌木 / 轮胎墙 / 路肩标柱 / 旗帜）
+## 缺陷背景：道具（岩石 / 仙人掌 / 枯木 / 灌木 / 轮胎墙 / 旗帜）
 ## 全部是 MultiMeshInstance3D —— 纯视觉，一个碰撞体都没有。
 ## 车撞上去直接穿过去，轮胎墙这种「外围护栏」更是形同虚设。
 ##
@@ -182,9 +182,7 @@ func _start_case() -> void:
 
 ## 查撞击盒撞到了谁：撞到非地形的 StaticBody3D 才算「被障碍挡住」
 func _check_contacts() -> void:
-	var seen: Array[String] = []
 	for b in _box.get_colliding_bodies():
-		seen.append(b.name)
 		if not (b is StaticBody3D):
 			continue
 		_hit = true

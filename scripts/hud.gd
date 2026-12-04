@@ -18,7 +18,7 @@ const DIAL_RADIUS := 86.0
 const DIAL_RED_FROM := 0.70
 ## 低速琥珀段（起步那一小段）
 const DIAL_AMBER := 0.055
-## 刻度：40 格，每 5 格一根主刻度
+## 刻度：41 根（40 格），每 5 格一根主刻度
 const DIAL_TICKS := 40
 ## GO 字显示多久 (s)
 const GO_DURATION := 1.1
@@ -76,8 +76,7 @@ var minimap: Texture2D
 var world_size := 320.0
 var ai_cars: Array = []
 ## 下一个检查点的门位置。**可能不止一个**：
-## 分叉区间里同一个门号在主线和分叉上各有一个物理门，两个都要标出来，
-## 玩家走哪条路都认得出这个号。
+## 同一个门号下的物理门都标出来（分叉配对门已取消，现在每个门号只有一个门）。
 var next_gate_positions: Array[Vector3] = []
 ## 下一个门是第几个（1 起算），小地图上标在黄圈旁边
 var next_gate_number := 0
@@ -173,7 +172,7 @@ func _draw() -> void:
 	if race == null:
 		return
 	var vp := get_viewport_rect().size
-	_draw_lap_panel(vp)
+	_draw_lap_panel()
 	_draw_rank_panel(vp)
 	_draw_checkpoint_panel(vp)
 	_draw_speedometer(vp)
@@ -192,7 +191,7 @@ func _panel(rect: Rect2) -> void:
 ## 圈数写成「标签 + 大号分数」：中文是「第 1 / 2 圈」，英文是「LAP 1 / 2」。
 ## 标签放前面还是后面由 hud.lap_prefix / hud.lap_suffix 两个词条决定（中文要后缀，
 ## 英文要前缀，日文只要后缀）。
-func _draw_lap_panel(vp: Vector2) -> void:
+func _draw_lap_panel() -> void:
 	var r := Rect2(Vector2(16, 14), Vector2(286, 146))
 	_panel(r)
 	var base_y := r.position.y + 48.0
@@ -291,7 +290,7 @@ func _draw_rank_panel(vp: Vector2) -> void:
 
 ## 速度表：右下角的圆形仪表盘（参考图那种）。
 ##
-## 盘面：近黑半透明底盘 + 一圈表盘弧（低速琥珀 / 中高速红区）+ 41 根刻度
+## 盘面：近黑半透明底盘 + 一圈表盘弧（低速琥珀 / 中高速红区）+ 41 根刻度（40 格）
 ## + 刻度数字 + 正中的大号速度 + 细红指针 + 盘底的挡位框。
 ##
 ## 指针画在数字**之前**：数字是不透明的，把指针尾端挡住 ——
@@ -430,8 +429,7 @@ func _draw_minimap(vp: Vector2) -> void:
 	_draw_map_nodes()
 
 	# 下一个检查点：橙色的菱形（深色描边 + 白芯），比节点大一圈。
-	# 分叉区间里同一个门号有两个位置（主线 / 分叉各一个），都画出来 ——
-	# 玩家看到两个一样的标记，走哪条都对得上，不会以为漏了。
+	# 同一个门号下的位置都画出来（分叉配对门已取消，现在每个门号只有一个门）。
 	if show_next_gate:
 		for gp3 in next_gate_positions:
 			var gp := _mpx + map_project(Vector2(gp3.x, gp3.z), _mc, _myaw, _mk)

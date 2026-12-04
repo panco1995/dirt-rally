@@ -14,7 +14,6 @@ const BAR_HEIGHT := 14.0
 const BAR_SPEED := 90.0
 
 const ACCENT := Color(1.0, 0.78, 0.22)
-const TEXT := Color(0.94, 0.94, 0.91)
 const TEXT_DIM := Color(0.62, 0.63, 0.66)
 
 var _bar: ProgressBar

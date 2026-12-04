@@ -7,7 +7,7 @@ extends Control
 ##
 ## 页面用栈管理：_stack 最后一个是当前页，Esc 弹出一层。
 ##
-## 目前每页只有少量可选项（1 辆车、1 张图），但结构按「可扩展到多辆多图」写：
+## 目前每页只有少量可选项（9 辆车、3 张图），但结构按「可扩展到多辆多图」写：
 ## 选项都是数据驱动的（MODES / CARS / MAPS 三个表），加内容只要改表。
 ##
 ## **一个类，两种模式**（见 Mode）：
@@ -24,8 +24,6 @@ signal pause_action(action: PauseAction)
 signal opened()
 ## 玩家换了语言（main.gd 靠它改窗口标题）
 signal language_changed(code: String)
-## 暂停模式关闭时发
-signal closed()
 
 
 ## 这个实例扮演什么角色。
@@ -66,7 +64,7 @@ const TEXT := MenuTheme.TEXT
 const TEXT_DIM := MenuTheme.TEXT_DIM
 const PANEL_BG := Color(0.05, 0.06, 0.08, 0.72)
 
-## 游戏模式。时间赛标为未实现，菜单里不可选。
+## 游戏模式。时间赛未实现，菜单里禁用（灰字、不可点，不加文字标注）。
 ## desc 只是元数据（以后做副标题 / tooltip 用），菜单里只显示名字。
 const MODES := [
 	{"id": "race", "name": "mode.race", "desc": "mode.race.desc", "enabled": true},
@@ -401,7 +399,7 @@ func _build_page(page: int, page_title: String, options: Array, big: bool = fals
 		host.add_child(ibox)
 		_info_items[page] = ibox
 
-	# 侧栏页（选车页）：选项列在左，预览面板在右。
+	# 侧栏页（选车页 / 选地图页）：选项列在左，预览面板在右。
 	# 预览是「看着选车」，不该被挤到按钮下面去。
 	var side_host: Control = host
 	if side_panel != null:
@@ -541,11 +539,6 @@ func go_back() -> void:
 	_pop()
 
 
-## 让当前页的第一个可点按钮拿到焦点
-func focus_current() -> void:
-	_focus_first(_stack[_stack.size() - 1])
-
-
 # ---------------------------------------------------------------- 暂停模式
 
 ## 打开暂停菜单：显示 + 暂停整棵树。
@@ -571,7 +564,6 @@ func close_menu() -> void:
 		return
 	visible = false
 	get_tree().paused = false
-	closed.emit()
 
 
 ## 显示结算页：比赛结束后由 main.gd 调用。
@@ -622,11 +614,6 @@ func set_page_info(page: int, rows: Array) -> void:
 		value.add_theme_font_size_override("font_size", 22)
 		value.add_theme_color_override("font_color", TEXT)
 		grid.add_child(value)
-
-
-## 菜单是否开着（暂停页或结算页）
-func is_pause_open() -> bool:
-	return visible
 
 
 ## 当前页
@@ -1229,8 +1216,3 @@ func goto_page(page_name: String) -> void:
 		new_stack.append(target)
 	_stack = new_stack
 	_show_page(target)
-
-
-## 菜单是否还开着（主流程用它决定要不要处理游戏输入）
-func is_active() -> bool:
-	return visible

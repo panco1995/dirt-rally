@@ -66,7 +66,7 @@ static func _height_at(field: TerrainField, path: TrackPath, x: float, z: float)
 		return base
 	# 路面高度用「折线精确投影 + 沿线插值」，不是最近采样点的离散高度。
 	# 否则有纵坡的路段上，横向偏移会让最近采样点跳索引，路面出现台阶，
-	# 底盘前下角会插进路面把车钉死（详见 TrackPath.flat_height 的注释）。
+	# 底盘前下角会插进路面把车钉死（详见 TrackPath.project 的注释）。
 	# 分叉口那一段还要把两条路的路面高度混起来（详见 flat_height_blended）。
 	path.project()
 	var flat := path.flat_height_blended()
@@ -79,7 +79,7 @@ static func _height_at(field: TerrainField, path: TrackPath, x: float, z: float)
 	return lerpf(flat, base, t)
 
 ## 顶点色：只做明暗/色偏微调，主色交给沙地贴图
-static func _vertex_color(h: float, road_dist: float) -> Color:
+static func _vertex_color(h: float) -> Color:
 	var t := clampf((h + 12.0) / 46.0, 0.0, 1.0)
 	var low := Color(0.98, 0.92, 0.84)
 	var high := Color(0.80, 0.82, 0.90)
@@ -106,8 +106,8 @@ static func build_terrain(field: TerrainField, path: TrackPath, lib: MaterialLib
 	#
 	# 每个顶点都要问一次「离赛道多远、在赛道的哪个位置」。高度场和 UV 用的是同一份答案，
 	# 所以合成一遍：先 nearest_full() 定位，再 project() 精确投影，路面高度直接取
-	# last_flat_y。分开两遍算等于每个顶点多查一次哈希、多做一次折线投影 ——
-	# 地图放大到 480 m 后这一段是地形生成的大头。
+	# flat_height_blended()。分开两遍算等于每个顶点多查一次哈希、多做一次折线投影 ——
+	# 地图放大到 460~540 m 后这一段是地形生成的大头。
 	var heights := PackedFloat32Array()
 	var road_d := PackedFloat32Array()
 	var road_lat := PackedFloat32Array()
@@ -173,7 +173,7 @@ static func build_terrain(field: TerrainField, path: TrackPath, lib: MaterialLib
 			var d := road_d[k]
 			verts[k] = Vector3(x, h, z)
 			# UV2.x = 到赛道的距离，交给 shader 在沙地/泥土之间平滑过渡
-			cols[k] = _vertex_color(h, d)
+			cols[k] = _vertex_color(h)
 			# 路面泥土贴图用「赛道空间 UV」：
 			#   UV.x         = 横向偏移（米，带符号）
 			#   (UV.y,UV2.y) = 沿赛道里程的单位圆编码 (cos, sin)
@@ -270,6 +270,7 @@ static func sample_height(heights: PackedFloat32Array, res: int, world_size: flo
 ##
 ## 分辨率 512²：世界 460 m → 1.11 px/m，小地图窗口 150 m（208 px）时是 1.25 倍放大，
 ## 地形是平滑渐变，放大后看不出块状。再往上是白花钱（768² 要 239 ms）。
+## 这组数是按 460 m 的世界算的：世界越大每米像素越少（540 m 时 0.95 px/m，约 1.46 倍放大）。
 static func _build_minimap(heights: PackedFloat32Array, res: int, world_size: float) -> ImageTexture:
 	var size := 512
 	var img := Image.create_empty(size, size, false, Image.FORMAT_RGB8)

@@ -2,7 +2,7 @@ extends SceneTree
 ## 可撞断栅栏门禁：开放赛道的木栅栏，撞得够狠能撞断，车冲出去但速度要打折。
 ##
 ## 判据：
-##   1. 沙漠图（开放）确实有木栅栏，而且沿赛道两侧连续排布
+##   1. 沙漠图（开放）确实有木栅栏，而且沿赛道两侧间隔排布
 ##   2. 低速撞上去栅栏不倒（车被弹开，栅栏还在）
 ##   3. 高速撞上去这一段栅栏断掉（碰撞形状被禁用 + 视觉消失）
 ##   4. 撞断后车速被打折（不能白撞出去）
@@ -179,14 +179,6 @@ func _is_broken(idx: int) -> bool:
 		return false
 	var cs := _fence_body.get_child(idx) as CollisionShape3D
 	return cs != null and cs.disabled
-
-
-func _count_disabled() -> int:
-	var n := 0
-	for c in _fence_body.get_children():
-		if c is CollisionShape3D and (c as CollisionShape3D).disabled:
-			n += 1
-	return n
 
 
 ## 封闭赛道（峡谷）应该是铁栅栏，不能两种同时有

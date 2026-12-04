@@ -7,7 +7,7 @@ extends SceneTree
 ## 这段链路断掉的话，菜单看着完全正常，点「开始游戏」却什么都不发生，
 ## 而且 menu 门禁一条都不会红 —— 因为它根本没碰 main.gd。
 ##
-## 怎么验：真的把 main.tscn 装进来，真的点那四个按钮，然后看世界在不在。
+## 怎么验：真的把 main.tscn 装进来，真的点那六个按钮，然后看世界在不在。
 ##
 ## 跑法: godot --headless --fixed-fps 60 --path . -s res://tools/test_menu_flow.gd
 

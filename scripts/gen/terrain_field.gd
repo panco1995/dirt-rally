@@ -57,8 +57,3 @@ func base_height(x: float, z: float) -> float:
 	var rim := clampf((dist - rim_start) / maxf(rim_width, 1.0), 0.0, 1.0)
 	h += ridge * ridge * 26.0 * rim
 	return h
-
-
-## 用于给顶点着色的坡度/高度信息
-func surface_hint(x: float, z: float, h: float) -> float:
-	return h

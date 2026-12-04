@@ -13,7 +13,7 @@ extends SceneTree
 ##   这样量跟「埋进地里的深度」无关，只看坡度对不对齐。
 ##
 ## 判据：
-##   1. 护栏（追尾机位 / 铁栅栏）两端的高低差必须够小（≤ 3 cm）
+##   1. 护栏（木栅栏 / 铁栅栏）两端的高低差必须够小（≤ 3 cm）
 ##   2. 护栏的朝向必须跟路面坡度一致（夹角 ≤ 1°）
 ##   3. 竖着的道具（旗帜 / 轮胎墙）必须保持竖直 —— 别把坡度带到它们身上
 ##   4. 赛道剖面必须已经建好（有 grade_profile），否则护栏会静默退回水平
@@ -61,7 +61,7 @@ func _check_all() -> void:
 	var world_size: float = _main.get("_world_size")
 
 	# 判据 4：坡度剖面必须已经建好。
-	# build_profiles() 在 TrackPath.generate() 里调用，正常流程下一定建好了；
+	# build_profiles_for() 在 TrackPath.generate() 里调用，正常流程下一定建好了；
 	# 万一没有，护栏会静默退回水平 —— 这里显式判红，别让它悄悄溜过去。
 	if path.grade_profile.is_empty():
 		_bad += 1

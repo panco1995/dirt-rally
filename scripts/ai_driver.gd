@@ -39,7 +39,7 @@ var _bump_timer := 0.0     ## 油门开着但速度极低的持续时间（比 _
 ## 前车检测：车身前方这个扇区里有车，就认为被挡
 const AVOID_PROBE_LEN := 9.0    ## 向前探多远（米）
 const AVOID_PROBE_HALF := 2.6   ## 探测扇形的半宽（米）
-const AVOID_MIN_SPEED := 0.55   ## 前车速度低于此比例时，限速生效
+const AVOID_MIN_SPEED := 0.55   ## 贴近时目标速度 = 前车速度 × 0.55（远处放宽到 ×0.95）
 ## 避让时的最低爬行速度。再低就会死锁（详见 _probe_blocker 里的说明）。
 ## 取 4.0 m/s：足够让 AI 绕过停着的车，又不至于撞上去。
 const CRAWL_SPEED := 4.0

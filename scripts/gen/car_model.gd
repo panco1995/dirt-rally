@@ -581,8 +581,6 @@ static func _build_mesh(members: Array) -> Dictionary:
 ## （primitive 建的，有 UV）。车漆那一组正好把两者混在一起。
 static func _merge_arrays(list: Array) -> Array:
 	var verts := PackedVector3Array()
-	var norms := PackedVector3Array()
-	var uvs := PackedVector2Array()
 	var idx := PackedInt32Array()
 	var has_n := true
 	var has_uv := true

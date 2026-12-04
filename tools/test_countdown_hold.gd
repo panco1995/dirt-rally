@@ -3,7 +3,7 @@ extends SceneTree
 ##
 ## 缺陷现象：倒计时期间车会往后面溜。
 ##   起点在 9.9% 的上坡上，倒计时期间不踩刹车 → 沿坡自由下滑。
-##   实测（--fixed-fps 60，起跑点放车、倒计时 4 s）：
+##   实测（--fixed-fps 60，起跑点放车、倒计时 3 s）：
 ##     玩家车（倒计时时刹车被清零）  沿赛道后退 7.500 m
 ##     AI 车（倒计时时刹车=1.0）      沿赛道后退 5.661 m
 ##       —— AI 反而好一些？不对：刹车=1 在低速会触发 car.gd 的「倒车」分支
@@ -20,7 +20,7 @@ extends SceneTree
 
 ## 用例表：菜单里的三张图 + 7 张换种子的图（几何参数跟着地图走，见 gate_cases.gd）
 const Cases := preload("res://tools/gate_cases.gd")
-const HOLD_FRAMES := 240      ## 驻车 4 s（比赛倒计时就是 4 s）
+const HOLD_FRAMES := 240      ## 驻车 4 s（比赛倒计时只有 3 s）
 const DRIVE_FRAMES := 180     ## 解除驻车后再跑 3 s
 const END_FRAMES := 1500      ## 比赛结束后再跑 25 s（要够车自然减速停稳）
 

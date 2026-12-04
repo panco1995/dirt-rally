@@ -87,9 +87,9 @@ func _process(_delta: float) -> bool:
 		return false
 	_ticks += 1
 
-	# ── 阶段 A：用 C 键把七个视角轮一遍，记录都到过了 ──
+	# ── 阶段 A：用 V 键把两个视角轮一遍，记录都到过了 ──
 	# 阶段计时用 _ticks（只算比赛开始之后的帧），不用 _frame ——
-	# 倒计时那 4 s 里按键是不处理的，用 _frame 的话阶段早就跑完了
+	# 倒计时那 3 s 里按键是不处理的，用 _frame 的话阶段早就跑完了
 	var cycle_frames := 30
 	var phase := _ticks / cycle_frames
 	if phase <= CameraRig.VIEWS.size():
@@ -154,7 +154,7 @@ func _report() -> void:
 			missing += "%s " % spec["id"]
 	if missing != "":
 		_bad += 1
-		print("✗ 有视角没被 C 键轮到：%s" % missing)
+		print("✗ 有视角没被 V 键轮到：%s" % missing)
 	else:
 		print("✓ %d 个视角都能用 V 键切到" % CameraRig.VIEWS.size())
 

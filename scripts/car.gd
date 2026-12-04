@@ -3,7 +3,6 @@ class_name RallyCar
 ## 街机化越野车控制器：油门/刹车/转向/手刹，带速度相关的转向衰减与下压力。
 ## 车轮外观按引擎的真实接触点摆放，避免轮胎陷入地形。
 
-signal speed_changed(speed: float)
 signal impact(strength: float)   ## 碰撞强度 0~1（撞障碍物 / 硬着陆），用于音效与镜头震动
 signal broke_obstacle(strength: float)   ## 撞断了可破坏道具（木栅栏），强度 0~1
 
@@ -56,7 +55,6 @@ var _wheels: Array[VehicleWheel3D] = []
 var _wheel_visual: Array[MeshInstance3D] = []
 var _wheel_attach: Array[Vector3] = []
 var _dust: Array[GPUParticles3D] = []
-var _last_speed_report := 0.0
 var _prev_vel := Vector3.ZERO
 var _impact_timer := 0.0
 var _lock_pose := false        ## 是否锁死位姿（倒计时期间；比赛结束时只抱死轮子，让车自然减速）
@@ -146,7 +144,8 @@ func _physics_process(delta: float) -> void:
 		w.steering = -_steer_cur if w.use_as_steering else 0.0
 		var wb := brake_force
 		if handbrake and not w.use_as_steering:
-			# 手刹：后轮抱死 + 后轮抓地骤降 → 车尾失去侧向支撑而甩出去
+			# 手刹：后轮抱死（抓地取 handbrake_grip，默认与 grip 同值；
+			# 要让后轮真的失去侧向支撑，得把它调到 <1）
 			w.wheel_friction_slip = handbrake_grip
 			wb = maxf(brake_force, max_brake_force * handbrake_brake)
 		else:
@@ -194,7 +193,7 @@ func _physics_process(delta: float) -> void:
 
 	# 撞击检测。
 	# 水平方向的突然减速 = 真的撞上了东西（岩石 / 轮胎墙 / 别的车）；
-	# 垂直方向的突变 = 压过起伏路面，不算撞击。
+	# 垂直方向的大幅突变 = 硬着陆：同样按撞击算（放撞击音 + 抖镜头）。
 	var dv := linear_velocity - _prev_vel
 	var dh := Vector3(dv.x, 0.0, dv.z).length()
 	if dh > IMPACT_H_SPEED:
@@ -229,17 +228,13 @@ func _physics_process(delta: float) -> void:
 		# 不清零的话速度表会在倒计时期间显示 1 km/h。
 		speed = 0.0
 
-	if absf(speed - _last_speed_report) > 0.4:
-		_last_speed_report = speed
-		speed_changed.emit(speed)
 
-
-## 触发一次撞击（供音效与镜头震动使用），带冷却，避免连续帧重复触发
-## 撞断了可破坏道具（由 PropFactory 的撞断处理调用）
+## 撞断了可破坏道具（由 PropFactory 的撞断处理调用）：转发 broke_obstacle 信号
 func emit_break(strength: float) -> void:
 	broke_obstacle.emit(strength)
 
 
+## 触发一次撞击（供音效与镜头震动使用），带冷却，避免连续帧重复触发
 func _emit_impact(strength: float) -> void:
 	if strength <= 0.02 or _impact_timer > 0.0:
 		return

@@ -62,7 +62,7 @@ func _ready() -> void:
 	back.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(back)
 
-	# 上图下按钮：路线 + 「确定」
+	# 上图下按钮：路线 + 「返回 / 确定」
 	var stack := VBoxContainer.new()
 	stack.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	# 底部留 8 px：按钮的样式本身带一点外扩，贴死底边会溢出展台底板
@@ -123,7 +123,7 @@ func set_actions_disabled(on: bool) -> void:
 
 
 ## 显示某张图的路线。spec 是 GameMenu.MAPS 里的一行
-## （seed / basin / length / layout / jumps / forks）。
+## （seed / basin / length / layout / jumps / forks / max_grade）。
 func show_route(spec: Dictionary) -> void:
 	_shown_spec = spec
 	var outline := TrackPath.outline_for(TrackPath.spec_of(spec))

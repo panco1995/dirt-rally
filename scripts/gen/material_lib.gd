@@ -41,8 +41,6 @@ var board_mat: StandardMaterial3D   ## 弯道提示牌的白底
 var gate_strip_mat: StandardMaterial3D      ## 下一个门脚下的发光地面条
 var ramp_mat: StandardMaterial3D    ## 跳板：醒目的橙黄色，老远就能看到
 
-var _paints: Dictionary = {}
-
 
 func _init(seed_v: int = 20260901) -> void:
 	sand_tex = TextureGen.sand(128, seed_v)
@@ -125,8 +123,6 @@ func _init(seed_v: int = 20260901) -> void:
 	marker_mat.emission_energy_multiplier = 0.85
 	marker_mat.roughness = 0.55
 
-	# 标柱杆身：浅灰白，和橙色顶帽形成两段式，远处更容易分辨
-
 	dust_mat = StandardMaterial3D.new()
 	dust_mat.albedo_texture = dust_tex
 	dust_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -149,19 +145,7 @@ func _init(seed_v: int = 20260901) -> void:
 	rust_mat.roughness = 0.92
 	rust_mat.metallic = 0.15
 
-	# 弯道提示牌：白底，和橙色边线/标柱区分开
-	# 光幕：不打光（unshaded）+ 半透明 —— 它是「光」不是实体，
-	# 不受日照影响才能一直读成发光的一片。
-	#
-	# 上下浓淡靠**顶点色**（vertex_color_use_as_albedo）实现：光幕网格的
-	# 四个顶点里，贴地那两个 alpha=1、顶端那两个 alpha=0，
-	# 于是越往上越透明 —— 这才是「光墙 / 光帘」的质感。
-	# 不用渐变贴图：Godot 纹理坐标的 V 轴朝下，贴图渐变的方向是反的，
-	# 做出来会变成「上浓下淡」，一块悬在半空的板子。
-	#
-	# 普通门的颜色是**青蓝**而不是白：沙漠里本来就一片米黄，
-	# 淡白色的幕叠上去会「变成白板」，读不出那是光。
-
+	# 地面发光条：不透明的自发光橙条，贴在下一个门脚下
 	gate_strip_mat = StandardMaterial3D.new()
 	gate_strip_mat.albedo_color = Color(1.0, 0.72, 0.20)
 	gate_strip_mat.emission_enabled = true
@@ -174,12 +158,25 @@ func _init(seed_v: int = 20260901) -> void:
 	ramp_mat.roughness = 0.72
 	ramp_mat.metallic = 0.05
 
+	# 弯道提示牌：白底，和橙色边线区分开
 	board_mat = StandardMaterial3D.new()
 	board_mat.albedo_color = Color(0.93, 0.92, 0.88)
 	board_mat.roughness = 0.6
 	board_mat.metallic = 0.0
 	board_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 
+
+# 光幕：不打光（unshaded）+ 半透明 —— 它是「光」不是实体，
+# 不受日照影响才能一直读成发光的一片。
+#
+# 上下浓淡靠**顶点色**（vertex_color_use_as_albedo）实现：光幕网格的
+# 四个顶点里，贴地那两个 alpha=1、顶端那两个 alpha=0，
+# 于是越往上越透明 —— 这才是「光墙 / 光帘」的质感。
+# 不用渐变贴图：Godot 纹理坐标的 V 轴朝下，贴图渐变的方向是反的，
+# 做出来会变成「上浓下淡」，一块悬在半空的板子。
+#
+# 普通门的颜色是**青蓝**而不是白：沙漠里本来就一片米黄，
+# 淡白色的幕叠上去会「变成白板」，读不出那是光。
 
 ## 造一块检查点光幕的材质。
 ##
@@ -199,21 +196,4 @@ func make_gate_light_mat(base: Color, emit: Color, energy: float) -> StandardMat
 	m.emission_enabled = true
 	m.emission = emit
 	m.emission_energy_multiplier = energy
-	return m
-
-
-## 车漆（按颜色缓存）
-func paint(color: Color) -> StandardMaterial3D:
-	var key := color.to_html(false)
-	if _paints.has(key):
-		return _paints[key]
-	var m := StandardMaterial3D.new()
-	m.albedo_texture = TextureGen.paint(64, color, 88)
-	m.metallic = 0.0
-	m.metallic_specular = 0.45
-	m.roughness = 0.52
-	m.clearcoat_enabled = true
-	m.clearcoat = 0.3
-	m.clearcoat_roughness = 0.42
-	_paints[key] = m
 	return m

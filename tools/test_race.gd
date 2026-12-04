@@ -29,9 +29,6 @@ func _process(_delta: float) -> bool:
 	if _frame > 260 and _frame % 20 == 0:
 		var g := (race.next_gate)
 		race.notify_gate(g, car)
-		var lines := []
-		for i in race.completed_laps:
-			lines.append(race.best_lap)
 		print("  gate=%d -> next=%d  完成圈数=%d  state=%d (2=完赛)  best=%.2f  total=%.2f" % [
 			g, race.next_gate, race.completed_laps, race.state, race.best_lap, race.race_time])
 		if race.state == RaceManager.State.FINISHED:

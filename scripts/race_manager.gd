@@ -2,7 +2,6 @@ extends Node
 class_name RaceManager
 ## 比赛流程：倒计时（3 秒）-> 逐圈计时 -> 名次统计 -> 完赛。
 
-signal countdown_tick(value: int)
 signal countdown_finished()
 signal lap_completed(lap: int, lap_time: float)
 signal checkpoint_passed(count: int, total: int)
@@ -13,7 +12,7 @@ enum State { COUNTDOWN, RACING, FINISHED }
 var total_laps := 3
 var gate_count := 0
 ## 单圈（点到点）赛道：检查点沿赛道从起点排到终点，按顺序过完最后一个就完赛。
-## 没有「圈」的概念 —— 不需要过起跑线，也不需要 total_laps。
+## sprint = true 时按点到点跑，忽略 total_laps。
 var sprint := false
 var state: State = State.COUNTDOWN
 
@@ -50,8 +49,6 @@ func _process(delta: float) -> void:
 		State.COUNTDOWN:
 			_countdown -= delta
 			countdown_value = max(_countdown, 0.0)
-			var v := int(ceil(countdown_value))
-			countdown_tick.emit(v)
 			if _countdown <= 0.0:
 				state = State.RACING
 				countdown_finished.emit()

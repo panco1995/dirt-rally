@@ -144,7 +144,7 @@ func _make_player(p_name: String, p_stream: AudioStreamWAV, p_db: float) -> Audi
 	return p
 
 
-## 绑定车辆
+## 预留接口，目前不做事
 func setup(_car: RallyCar) -> void:
 	pass
 

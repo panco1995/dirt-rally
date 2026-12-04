@@ -7,7 +7,6 @@ extends SceneTree
 ##
 ## 跑法: godot --headless --path . -s res://tools/diag_track_profile.gd
 
-var field: TerrainField
 var path: TrackPath
 var heights: PackedFloat32Array
 var res: int
@@ -37,10 +36,10 @@ func _initialize() -> void:
 		var p := path.points[i]
 		var tan := path.tangent_at(i)
 		var right := tan.cross(Vector3.UP).normalized()
-		# 纵向坡度：前后各 5 米的落差
+		# 纵向坡度：前后各 5 个采样点（≈6.7 m）的落差
 		var pa := path.points[(i - 5 + path.sample_count) % path.sample_count]
 		var pb := path.points[(i + 5) % path.sample_count]
-		var slope := (pb.y - pa.y) / 10.0
+		var slope := (pb.y - pa.y) / (10.0 * TrackPath.SAMPLE_SPACING)
 		# 弯角：前后 22 个采样的切向夹角
 		var t1 := path.tangent_at(i)
 		var t2 := path.tangent_at((i + 22) % path.sample_count)

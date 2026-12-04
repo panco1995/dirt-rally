@@ -7,7 +7,7 @@ extends SceneTree
 ##   前后/左右 分类错了，AI 转向就会反
 ##   车身尺寸  用来生成碰撞盒
 ##
-## 跑法: godot --headless --path . -s res://tools/inspect_cars.gd
+## 跑法: godot --headless --path . -s res://tools/diag_cars.gd
 
 const PATHS := [
 	"res://assets/cars/SUV.fbx",

@@ -3,11 +3,11 @@ extends Node3D
 ##
 ## 为什么不用 SceneTree 脚本（extends SceneTree）取帧：那种模式下
 ## get_viewport().get_texture().get_image() 拿到的帧不会真正刷新，
-## 实测各变体的帧校验和完全相同（见 git 历史里的 diag_road_ab）。
+## 实测各变体的帧校验和完全相同。
 ## 本探针是一个正常场景节点，走完整渲染管线，取帧可靠。
 ##
 ## 用法：
-##   godot --path . res://tools/road_probe.tscn [--out 前缀] [--no-sun] [--no-fog] [--no-shadow] [--mipmap]
+##   godot --path . res://tools/road_probe.tscn [--out 前缀] [--idx 30,100,...] [--no-sun] [--no-fog] [--no-shadow]
 ##
 ## 输出：
 ##   每个位置的路面颜色、细节颗粒度、纹理主方向相对路面方向的夹角
@@ -16,7 +16,7 @@ extends Node3D
 const Cases := preload("res://tools/gate_cases.gd")
 const SEED := 20260901
 const TRACK_INDICES: Array[int] = [30, 100, 170, 240, 310, 380]
-const PATCH := 22          ## 采样块边长（像素）
+const PATCH := 22          ## 采样块半边长（像素，实际取 2×PATCH 见方）
 const LOOKAHEAD := 15     ## 采样点在前方的采样点数（约 20 m）
 
 var path: TrackPath

@@ -39,7 +39,7 @@ func _initialize() -> void:
 	root.add_child(car)
 
 
-func _process(delta: float) -> bool:
+func _process(_delta: float) -> bool:
 	_frame += 1
 	if _frame < 30:
 		return false

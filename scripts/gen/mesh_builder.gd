@@ -96,14 +96,12 @@ func add_cylinder(a: Vector3, b: Vector3, radius: float, mat: Material, segments
 	var ring_a: Array[Vector3] = []
 	var ring_b: Array[Vector3] = []
 	var norm_a: Array[Vector3] = []
-	var norm_b: Array[Vector3] = []
 	for i in segments:
 		var ang := TAU * float(i) / float(segments)
 		var radial := right * cos(ang) + up2 * sin(ang)
 		ring_a.append(a + radial * radius)
 		ring_b.append(b + radial * rt)
 		norm_a.append(radial)
-		norm_b.append(radial)
 	for i in segments:
 		var j := (i + 1) % segments
 		var u0 := float(i) / float(segments)

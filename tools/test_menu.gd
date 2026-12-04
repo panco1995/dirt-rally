@@ -212,7 +212,7 @@ func _check_option_labels() -> void:
 	var names := {
 		GameMenu.Page.MODE: ["Race", "Time Trial"],
 		GameMenu.Page.CAR: ["SUV", "Sports Car", "Sports Coupe", "Family Sedan",
-			"Compact Hatch", "Taxi", "Police Cruiser"],
+			"Compact Hatch", "Taxi", "Police Cruiser", "Dirt Pickup", "Support Van"],
 		GameMenu.Page.MAP: ["Desert Circuit", "Canyon Circuit", "Wasteland Sprint"],
 		GameMenu.Page.DIFFICULTY: ["Easy", "Normal", "Hard"],
 	}
@@ -337,7 +337,7 @@ func _check_rebuild_no_growth() -> void:
 	# 数**所有后代**，不能只数直接子节点：
 	# 攒东西的地方（行容器）比页面容器深一层，只数直接子节点根本量不到。
 	var n0 := _count_descendants(host)
-	for i in 3:
+	for _i in 3:
 		# 显式标类型：Dictionary 取值是 Variant，:= 推断不出来会直接解析失败
 		var btns: Array = _menu._buttons[GameMenu.Page.DIFFICULTY]
 		(btns[1] as Button).pressed.emit()

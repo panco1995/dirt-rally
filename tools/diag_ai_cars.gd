@@ -14,7 +14,7 @@ var _frame := 0
 var _hits := {}
 
 
-func _on_impact(strength: float, who: int) -> void:
+func _on_impact(_strength: float, who: int) -> void:
 	_hits[who] = int(_hits.get(who, 0)) + 1
 
 

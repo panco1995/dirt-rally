@@ -165,7 +165,7 @@ var _grid := {}
 var _cell_seed := {}    ## Vector2i -> int（每个格子的最近采样点，作精修起点）
 var _search_best := 1e9
 var _search_best_i := -1
-var _qx := 0.0          ## 最近点查询的 x（供 flat_height() 做精确投影）
+var _qx := 0.0          ## 最近点查询的 x（供 project() 做精确投影）
 var _qz := 0.0          ## 最近点查询的 z
 ## 所有边的采样点拼成一条（主线在前，分叉依次在后），空间哈希按下标存
 var _all := PackedVector3Array()
@@ -509,7 +509,7 @@ static func _estimate_len(basin: float, gap: float, n: int, is_closed: bool) -> 
 	var gaps := PackedFloat32Array()
 	for i in n:
 		vs.append((float(i) - float(n - 1) * 0.5) * gap)
-	for i in range(1, n):
+	for _i in range(1, n):
 		gaps.append(gap)
 	var d_extra := clampf(gap - 2.0 * HAIRPIN_MIN_R - 1.0, 0.0, LEG_SKEW_MAX) * 0.5
 	var h := _leg_half_for(r_s, vs, gaps, d_extra) - 2.0
@@ -912,7 +912,7 @@ static func _occ_dist(occ: Dictionary, occ_pts: PackedVector2Array, occ_arc: Pac
 	return sqrt(best)
 
 
-## 三次 Hermite 曲线（1 m 间距，不含起点）
+## 三次 Hermite 曲线（约 0.77 m 间距，不含起点）
 static func _hermite(p0: Vector2, m0: Vector2, p1: Vector2, m1: Vector2) -> PackedVector2Array:
 	var n := maxi(8, int(ceil(p0.distance_to(p1) * 1.3)))
 	var out := PackedVector2Array()
@@ -1640,13 +1640,6 @@ static func build_profiles_for(pts: PackedVector3Array, is_closed: bool, total: 
 	return [smooth, grade]
 
 
-## 主线的半径 / 坡度剖面（外部按需重建用）
-func build_profiles() -> void:
-	var prof := build_profiles_for(points, closed, total_length)
-	radius_profile = prof[0]
-	grade_profile = prof[1]
-
-
 ## 赛道路面在采样点 index 处的法线（出生/复位时让车身对齐路面坡度用）
 ## 路面横向是平的（赛道压平只改高度不改横向），纵向坡度直接取剖面值。
 func surface_normal(index: int) -> Vector3:
@@ -2051,37 +2044,6 @@ func project() -> void:
 	last_seg_f = best_f
 	last_proj_dist = sqrt(best_d)
 	last_arc = _arc_of(last_edge, float(best_seg) + best_f)
-
-
-## 精确投影后的路面高度。
-## 只算高度，不算横向偏移与里程 —— 地形高度场每帧要算十万次，能省一半就省一半。
-func flat_height() -> float:
-	var i := last_local
-	if i < 0:
-		return 0.0
-	var pts := edge_points(last_edge)
-	var n := pts.size()
-	var edge_closed := last_edge == 0 and closed
-	var best_d := 1e9
-	var best_y := pts[i].y
-	for k in 2:
-		var seg := _idx(n, edge_closed, i - 1 + k)
-		var a := pts[seg]
-		var b := pts[_idx(n, edge_closed, seg + 1)]
-		var ab := b - a
-		ab.y = 0.0
-		var l2 := ab.length_squared()
-		var f := 0.0
-		if l2 > 0.0001:
-			var ap := Vector3(_qx - a.x, 0.0, _qz - a.z)
-			f = clampf(ap.dot(ab) / l2, 0.0, 1.0)
-		var cx := a.x + ab.x * f
-		var cz := a.z + ab.z * f
-		var d := (cx - _qx) * (cx - _qx) + (cz - _qz) * (cz - _qz)
-		if d < best_d:
-			best_d = d
-			best_y = lerpf(a.y, b.y, f)
-	return best_y
 
 
 ## 分叉口附近的路面高度：两条路在岔口处是**叠在一起**的，

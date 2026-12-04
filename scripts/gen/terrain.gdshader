@@ -20,7 +20,9 @@ uniform sampler2D dirt_tex : source_color, filter_linear_mipmap, repeat_enable;
 
 uniform float sand_scale = 0.08;
 uniform float dirt_scale = 0.12;
-uniform float track_length = 564.0;   // 赛道总长（米），用于把单位圆角度还原成里程
+// 赛道总长（米），用于把单位圆角度还原成里程。
+// 默认值只是占位（沙漠图 1050 m），运行时由 WorldGen.build_terrain 覆盖成实际赛道长度。
+uniform float track_length = 1050.0;
 uniform float road_half_width = 4.0;   // 赛道平直区半宽
 uniform float road_fade = 3.4;         // 泥土 -> 沙地 过渡宽度
 uniform float specular_amount = 0.08;
@@ -82,7 +84,7 @@ void fragment() {
 	// --- 3) 橙色连续边线：赛道内外两侧各一条，画出明确边界 ---
 	float e_center = road_half_width + edge_width * 0.5;
 	float e = 1.0 - smoothstep(edge_width * 0.34, edge_width * 0.60, abs(d - e_center));
-	// 远处边线过窄会闪烁，随距离淡出（远处靠标柱提供方位）
+	// 远处边线过窄会闪烁，随距离淡出（远处靠旗帜 / 围栏提供方位）
 	float fade = 1.0 - smoothstep(70.0, 150.0, length((VIEW_MATRIX * vec4(wpos, 1.0)).xyz));
 	base = mix(base, edge_color, e * edge_strength * fade);
 

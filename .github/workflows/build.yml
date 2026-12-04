@@ -110,7 +110,7 @@ jobs:
           fi
 
   # ─────────────────────────────────────────────────────────────
-  # 完整门禁：只在打 tag / 手动触发时跑（约 20 分钟，主要是多地图门禁）
+  # 完整门禁：只在打 tag / 手动触发时跑（多地图 / 硬赛道 / 安全系数三个门禁）
   # ─────────────────────────────────────────────────────────────
   gate-full:
     name: 完整门禁（多地图 / 硬赛道 / 安全系数）
@@ -159,7 +159,7 @@ jobs:
     name: 打包 Windows / macOS / Linux
     needs: gate
     runs-on: ubuntu-latest
-    # 模板 1.28 GB + macOS universal 打包较慢，默认 40 分钟容易在导出阶段被杀
+    # 模板 1.28 GB + macOS universal 打包较慢，默认 60 分钟容易在导出阶段被杀
     timeout-minutes: 60
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.package)
     steps:

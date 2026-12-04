@@ -1,5 +1,5 @@
 extends SceneTree
-## 暂停菜单门禁：验证暂停页的五个选项、开合逻辑（开 = 暂停游戏 / 关 = 恢复）、
+## 暂停菜单门禁：验证暂停页的四个选项、开合逻辑（开 = 暂停游戏 / 关 = 恢复）、
 ## Esc 键、各个按钮发出的动作，以及设置页的进出。
 ##
 ## 暂停菜单用的就是主菜单那套 GameMenu（Mode.PAUSE），所以这里测的是
@@ -104,7 +104,7 @@ func _run_checks() -> void:
 	_check_style()
 
 
-## 五个选项都在，文字和顺序都对
+## 四个选项都在，文字和顺序都对
 func _check_options() -> void:
 	var btns := _btns()
 	if btns.size() != EXPECT_TEXT.size():

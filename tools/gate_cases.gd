@@ -27,14 +27,6 @@ const EXTRA_SEEDS := {
 }
 
 
-## 菜单里的某张图（找不到返回空字典）
-static func menu_map(id: String) -> Dictionary:
-	for m: Dictionary in GameMenu.MAPS:
-		if str(m["id"]) == id:
-			return m
-	return {}
-
-
 ## 把一张地图配置展开成门禁要用的全部参数
 static func _expand(m: Dictionary, tag: String, is_menu: bool) -> Dictionary:
 	return {

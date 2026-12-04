@@ -7,7 +7,7 @@ static func build_rock_mesh(lib: MaterialLib, seed_v: int) -> ArrayMesh:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_v
 	b.add_sphere(Vector3.ZERO, 1.0, lib.rock_mat, 6, 9, rng, 0.42)
-	# 底部压平一点，看起来像嵌在地里
+	# 球心放在原点，埋进地里靠 scatter 的 sink 参数
 	return b.build()
 
 
@@ -57,8 +57,6 @@ static func build_flag_mesh(lib: MaterialLib) -> ArrayMesh:
 	return b.build()
 
 
-## 路肩标柱：白色杆身 + 橙色顶帽 + 橙色顶牌。
-## 沿赛道两侧连续排列，给出赛道的垂直边界参照（平面色带给不出纵深信息）。
 ## 油桶：竖立的圆柱 + 两道加强箍
 static func build_oil_drum_mesh(lib: MaterialLib, seed_v: int) -> ArrayMesh:
 	var b := MeshBuilder.new()
@@ -142,7 +140,7 @@ static func build_fence_mesh(lib: MaterialLib) -> ArrayMesh:
 ## 铁栅栏的一段（3.4 m 长）：两根横梁 + 一根立柱。
 ##
 ## 铁栅栏是**封闭赛道**的围墙：连续、撞不烂，车只能在墙里跑。
-## 摆放时每隔 2 个采样点放一段（3.25 m），段长 3.4 m，重叠 0.15 m 接得上 ——
+## 摆放时每隔 2 个采样点（2.68 m）放一段，段长 3.4 m，重叠 0.72 m 接得上 ——
 ## 段之间不能有缝，不然车能钻过去。
 ##
 ## 局部 Z 是长轴（跟赛道切线同向），理由同 build_fence_mesh。
@@ -240,7 +238,7 @@ static func make_breakable(mm: MultiMeshInstance3D, body: StaticBody3D, xforms: 
 				return
 		# 一次撞断**连续几段**：只断一段的话，左右邻段还挡着，
 		# 车冲进去就卡在缝里 —— 那不叫「撞断通过」。
-		# 段与段之间有缝（2.3 m 的段、3.25 m 的间距），断三段能留出 ~7 m 的口子。
+		# 段与段之间有缝（2.3 m 的段、2.68 m 的间距），断三段能留出 ~7 m 的口子。
 		for k in range(idx - BREAK_SPREAD, idx + BREAK_SPREAD + 1):
 			if k < 0 or k >= xforms.size() or broken.has(k):
 				continue
@@ -284,7 +282,6 @@ const SHAPE_CACTUS := {"kind": SHAPE_CYLINDER, "radius": 0.26, "height": 2.50, "
 const SHAPE_TREE := {"kind": SHAPE_CYLINDER, "radius": 0.24, "height": 2.90, "offset": Vector3(0.0, 1.45, 0.0)}
 ## 灌木：压低到 0.65 m 高 —— 撞上去是「蹭过草丛」，不是被弹飞
 const SHAPE_BUSH := {"kind": SHAPE_SPHERE, "radius": 0.50, "height": 0.0, "offset": Vector3(0.0, 0.15, 0.08)}
-## 路肩标柱：视觉半径 0.07，加粗到 0.09 才挡得住车
 ## 旗帜的旗杆
 const SHAPE_FLAG := {"kind": SHAPE_CYLINDER, "radius": 0.06, "height": 2.20, "offset": Vector3(0.0, 1.10, 0.0)}
 ## 轮胎墙：3 层轮胎，整体 0.17~1.03 m
@@ -454,13 +451,13 @@ static func scatter(world_size: float, heights: PackedFloat32Array, res: int, pa
 	return {"xforms": xforms, "cols": cols}
 
 
-## 沿赛道按里程摆一串道具（路肩标柱 / 旗帜 / 轮胎墙 / 木栅栏共用）。
+## 沿赛道按里程摆一串道具（旗帜 / 轮胎墙 / 木栅栏共用）。
 ##   offset      离中心线的横向距离（米）
 ##   spacing     每隔几个采样点放一个
 ##   both_sides  两侧都放；只放单侧时用 side（-1 左 / +1 右）
 ##   yaw_follow  朝向是否跟着赛道切线（轮胎墙是圆的，可以不跟）
 ##   sink        往下埋多少（斜坡上防止悬空）
-##   follow_slope 朝向是否**连坡度**一起跟（护栏要，标柱 / 旗帜 / 轮胎墙不要）
+##   follow_slope 朝向是否**连坡度**一起跟（护栏要，旗帜 / 轮胎墙不要）
 ##   slope_len   follow_slope 时量坡度用的段长（米）：
 ##                护栏自己两端的地面对齐了，横杆才跟地面平行。
 ##                传 0 就退回用赛道中线的坡度（不推荐，见 _slope_basis）。
@@ -476,7 +473,7 @@ static func along_path(path: TrackPath, heights: PackedFloat32Array, res: int, w
 	else:
 		sides.append(side)
 	var has_forks := path.branches.size() > 0
-	# 主线和每条分叉都要摆：分叉是真正的路，两侧同样要有护栏 / 标柱
+	# 主线和每条分叉都要摆：分叉是真正的路，两侧同样要有护栏 / 旗帜
 	for e in path.edge_count():
 		var pts := path.edge_points(e)
 		var n := pts.size()
@@ -624,7 +621,7 @@ static func prop_types(lib: MaterialLib, seed_v: int, world_size: float, heights
 	var rs := res
 	var pt := path
 	# 散布类道具的数量按世界面积缩放：这些数是按 320 m 的世界调的，
-	# 世界放大到 400~480 m 之后不跟着涨的话，景物密度会明显变稀。
+	# 世界放大到 460~540 m 之后不跟着涨的话，景物密度会明显变稀。
 	var k_area := (ws / 320.0) * (ws / 320.0)
 	var out: Array = [
 		{
@@ -689,7 +686,7 @@ static func prop_types(lib: MaterialLib, seed_v: int, world_size: float, heights
 		},
 		# 木栅栏：开放赛道的拦车线。
 		#
-		# 间隔排布（每 2 个采样点一段，段长 2.3 m、间距 3.25 m，留 0.95 m 的缝）——
+		# 间隔排布（每 2 个采样点（2.68 m）一段，段长 2.3 m，缝 0.38 m）——
 		# 缝比车窄，车钻不过去，只能撞。撞得够狠（见 BREAK_SPEED）能撞断，
 		# 撞断后这段栅栏消失，车冲出去，但速度要打折（见 PropFactory 的撞断处理）。
 		{
@@ -703,8 +700,8 @@ static func prop_types(lib: MaterialLib, seed_v: int, world_size: float, heights
 			# 封闭赛道用铁栅栏，木栅栏就不放了（两种不同时出现）
 			"only_barrier": "fence",
 		},
-		# 弯道提示牌：只立在急弯外侧。横向 12 m 落在路肩带之外、
-		# 轮胎墙（9.8 m）与木栅栏（13.5 m）之间，不会挡住冲出赛道的车。
+		# 弯道提示牌：只立在急弯外侧。横向 12 m 在木栅栏（6.0 m）外侧、
+		# 轮胎墙（16 m）内侧，不会挡住冲出赛道的车。
 		{
 			"name": "ArrowBoards",
 			"label": "弯道提示牌",

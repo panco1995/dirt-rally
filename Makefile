@@ -4,7 +4,7 @@
 #      make help       同上
 #
 # 约定：
-#   * 所有门禁都必须带 --fixed-fps 60（物理脚本不锁帧，帧数换算出的秒数全是错的）
+#   * 物理相关的门禁必须带 --fixed-fps 60（物理脚本不锁帧，帧数换算出的秒数全是错的）
 #   * Godot 的 quit() 失败时也返回 0，所以「跑完了」不等于「通过了」。
 #     每个门禁都要同时看退出码和日志里有没有脚本错误 —— 和 CI 同一套判红逻辑。
 
@@ -32,7 +32,9 @@ LOG_DIR := build/logs
 # 门禁清单
 # ─────────────────────────────────────────────────────────────
 
-# 快速门禁：CI 的 gate job，每次 push / PR 都跑。
+# 快速门禁：CI 的 gate job 每次 push / PR 都跑其中 14 个，
+# 下面这 6 个（test_maps / test_camera_views / test_previews /
+# test_breakable_fence / test_minimap / test_checkpoints）CI 没跑，只有本地跑。
 GATES := \
 	test_spawn_fit \
 	test_countdown_hold \
@@ -55,7 +57,8 @@ GATES := \
 	test_minimap \
 	test_checkpoints
 
-# 完整门禁：CI 的 gate-full job，打 tag 时跑（耗时约 20 分钟）。
+# 完整门禁：CI 的 gate-full job 跑 test_ai_seeds / test_ai_hard_track / test_ai_safety
+# （打 tag 时跑），test_ai_long_run CI 没跑，只有本地跑。
 GATES_FULL := \
 	test_ai_long_run \
 	test_ai_seeds \
@@ -125,8 +128,8 @@ help:
 	@echo ""
 	@echo "门禁（失败会返回非零退出码）："
 	@echo "  make check         跑全部门禁（快速 + 完整），相当于本地跑一遍 CI"
-	@echo "  make gate          跑快速门禁（CI 的 gate job，每次 push 都跑这批）"
-	@echo "  make gate-full     跑完整门禁（CI 的 gate-full job，多地图压测，约 20 分钟）"
+	@echo "  make gate          跑快速门禁（20 个；CI 的 gate job 只跑其中 14 个）"
+	@echo "  make gate-full     跑完整门禁（多地图 / 硬赛道 / 安全系数 + AI 长跑；CI 不跑 AI 长跑）"
 	@echo "  make headless      无头全量运行，检查 0 脚本错误"
 	@echo ""
 	@echo "  单个门禁（名字见 make gates-list）："
@@ -137,7 +140,7 @@ help:
 	@echo "    make test_ai_long_run / test_ai_seeds / test_ai_hard_track / test_ai_safety"
 	@echo ""
 	@echo "诊断（只出数据，不判红）："
-	@echo "  make bench         操控手感基准（极速 / 加速 / 转向 / 手刹 / 刹车）"
+	@echo "  make bench         操控手感基准（极速 / 加速 / 转向 / 手刹 / 刹车 / 倒车）"
 	@echo "  make diag          全部诊断脚本"
 	@echo "  make diag-list     列出所有诊断脚本"
 	@echo ""
@@ -237,7 +240,7 @@ test_pause_flow:
 test_i18n:
 	@$(call RUN_GATE,test_i18n,--fixed-fps 60)
 
-# 视角门禁：七个视角切得到、FOV 不随速度变、第一人称藏车身。
+# 视角门禁：两个视角切得到、FOV 不随速度变、第一人称藏车身。
 test_camera_views:
 	@$(call RUN_GATE,test_camera_views,--fixed-fps 60)
 
@@ -258,7 +261,7 @@ test_breakable_fence:
 test_minimap:
 	@$(call RUN_GATE,test_minimap,)
 
-# 检查点门禁：门位布局 + 分叉配对门（漏检查点是静默失败，必须钉住）
+# 检查点门禁：门位布局（漏检查点是静默失败，必须钉住）
 test_checkpoints:
 	@$(call RUN_GATE,test_checkpoints,)
 

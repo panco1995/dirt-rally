@@ -90,16 +90,6 @@ func rebind(action: String, physical_codes: Array) -> bool:
 	return true
 
 
-## 恢复某个动作的默认键位（写盘）
-func reset_action(action: String) -> bool:
-	if not ACTIONS.has(action):
-		return false
-	_custom.erase(action)
-	_apply(action, ACTIONS[action])
-	GameSettings.save_bindings(_custom)
-	return true
-
-
 ## 恢复全部默认键位（写盘）
 func reset_all() -> void:
 	_custom.clear()

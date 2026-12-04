@@ -64,7 +64,6 @@ func _run(spec: Dictionary, seed_v: int, layout: String, basin: float, tag: Stri
 	var field := TerrainField.new(seed_v, basin + 22.0, 60.0)
 	var path := TrackPath.generate(field, spec)
 	var t2 := Time.get_ticks_msec()
-	var pts: PackedVector3Array = outline["points"]
 	var min_r := 1e9
 	for r in path.radius_profile:
 		min_r = minf(min_r, r)
