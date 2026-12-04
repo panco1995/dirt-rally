@@ -28,6 +28,7 @@ var dust_mat: StandardMaterial3D
 var drum_mat: StandardMaterial3D     ## 油桶：锈红铁皮
 var rust_mat: StandardMaterial3D    ## 废车壳：发暗的锈蚀钢板
 var board_mat: StandardMaterial3D   ## 弯道提示牌的白底
+var ramp_mat: StandardMaterial3D    ## 跳板：醒目的橙黄色，老远就能看到
 
 var _paints: Dictionary = {}
 
@@ -138,6 +139,11 @@ func _init(seed_v: int = 20260901) -> void:
 	rust_mat.metallic = 0.15
 
 	# 弯道提示牌：白底，和橙色边线/标柱区分开
+	ramp_mat = StandardMaterial3D.new()
+	ramp_mat.albedo_color = Color(0.93, 0.58, 0.12)
+	ramp_mat.roughness = 0.72
+	ramp_mat.metallic = 0.05
+
 	board_mat = StandardMaterial3D.new()
 	board_mat.albedo_color = Color(0.93, 0.92, 0.88)
 	board_mat.roughness = 0.6

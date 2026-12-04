@@ -2,7 +2,6 @@ class_name MainGame
 extends Node3D
 ## 越野狂飙 —— 主流程：程序化生成世界 -> 组装车辆 -> 比赛流程。
 
-const TOTAL_LAPS := 3
 const GATE_COUNT := 10
 const AI_COUNT := 3
 ## 加载阶段总数（进度条按这个算百分比）
@@ -15,10 +14,15 @@ const STAGE_TOTAL := 8
 ## 默认值 = 沙漠图，保证 --nomenu 直连（无头门禁）走的是同一条参数路径。
 var map_id := "desert"
 var _seed := 20260901
-var _world_size := 320.0
-var _track_radius := 95.0
-var _rim_start := 126.0
-var _rim_width := 70.0
+var _world_size := 460.0
+## 盆地半径（米）：赛道必须整个留在里面（见 TrackPath._serpentine_radius）。
+## 赛道变长只能靠把盆地做大 —— 蛇形折返要在里面来回掉头。
+var _basin := 175.0
+var _rim_start := 193.0
+var _rim_width := 45.0
+var _map_laps := 3             ## 这张图跑几圈（单圈图 = 1）
+## 传给 TrackPath.generate() 的赛道参数（TrackPath.spec_of(地图配置) 的结果）
+var _track_spec: Dictionary = {}
 
 var lib: MaterialLib
 var field: TerrainField
@@ -31,6 +35,12 @@ var player: RallyCar
 var ai_cars: Array[RallyCar] = []
 var ai_drivers: Array[AIDriver] = []
 var gates: Array[Area3D] = []
+## 检查点数量（不含分叉上的配对门）。门禁按这个数核对。
+var gate_count := GATE_COUNT
+## 每个检查点在主线上的采样点下标（R 键复位要按它取路面朝向）
+var _gate_idx := PackedInt32Array()
+## 每个检查点对应的主线门（HUD 指示「下一个门」用；分叉上的配对门不在这里）
+var _gate_main: Array[Area3D] = []
 var audio: EngineAudio
 var sfx: AudioFx
 var _last_checkpoint := Vector3.ZERO
@@ -139,19 +149,28 @@ func _apply_map(id: String) -> void:
 	map_id = str(chosen["id"])
 	_seed = int(chosen["seed"])
 	_world_size = float(chosen["world_size"])
-	_track_radius = float(chosen["track_radius"])
+	_basin = float(chosen["basin"])
 	_rim_start = float(chosen["rim_start"])
 	_rim_width = float(chosen["rim_width"])
+	_map_laps = int(chosen.get("laps", 3))
 	_map_barrier = str(chosen.get("barrier", "fence"))
-	# 参数耦合自检：赛道的最外圈（基准半径 × 1.24 的随机上限）必须留在
-	# 山脊起点以内，山脊起点又必须留在世界边界以内。违反的话会生出一张
-	# 「赛道插进山体」或「山脊被裁掉」的图，而且不报错 —— 只能靠这里拦。
-	var track_outer := _track_radius * 1.24
-	if track_outer >= _rim_start:
-		push_error("地图 %s 参数不合理：赛道最外圈 %.1f m 顶到了山脊起点 %.1f m" % [
-			map_id, track_outer, _rim_start])
-	if _rim_start + _rim_width > _world_size * 0.5 + _rim_width * 0.5:
-		push_warning("地图 %s：山脊（%.1f + %.1f）超出世界半宽 %.1f，外圈会被裁掉" % [
+	_track_spec = TrackPath.spec_of(chosen)
+	# 参数耦合自检：违反的话会生出一张「赛道插进山体」或「盆地被裁掉」的图，
+	# 而且不报错 —— 只能靠这里拦。
+	#   盆地（赛道 + 护栏 + 路面过渡带）必须整个落在世界方形里；
+	#   山脊起点必须在盆地之外（否则山直接压在赛道上）；
+	#   山脊起点还要在世界半宽以内，否则盆地外面一圈全是平地。
+	if _basin >= _world_size * 0.5:
+		push_error("地图 %s 参数不合理：盆地半径 %.1f m 超出世界半宽 %.1f m" % [
+			map_id, _basin, _world_size * 0.5])
+	if _rim_start < _basin:
+		push_error("地图 %s 参数不合理：山脊起点 %.1f m 压在盆地（半径 %.1f m）里面" % [
+			map_id, _rim_start, _basin])
+	if _rim_start >= _world_size * 0.5:
+		push_warning("地图 %s：山脊起点 %.1f m 已经在世界半宽 %.1f 之外，盆地外面没有山" % [
+			map_id, _rim_start, _world_size * 0.5])
+	elif _rim_start + _rim_width * 0.5 > _world_size * 0.5:
+		push_warning("地图 %s：山脊（%.1f + %.1f）有一半以上在世界半宽 %.1f 之外，外圈会被裁掉" % [
 			map_id, _rim_start, _rim_width, _world_size * 0.5])
 
 
@@ -182,6 +201,22 @@ func _ai_car_spec(i: int) -> Dictionary:
 	return GameMenu.CARS[(start + i) % n]
 
 
+## 第 i 台 AI 的发车格：排在玩家前面（+4 / +9 / +14 个采样点）。
+## 单圈赛道是一条开放折线，不能绕回，所以夹到终点前。
+func _grid_index(i: int) -> int:
+	var idx := path.start_index + 4 + i * 5
+	return idx % path.sample_count if path.closed else mini(idx, path.sample_count - 1)
+
+
+## 第 i 台 AI 走哪些分叉：{分叉下标: true}。
+## 交错着选，保证每条分叉都有车走、每台车的路线都不一样。
+func _ai_take(i: int) -> Dictionary:
+	var take := {}
+	for b in path.branches.size():
+		take[b] = (i + b) % 2 == 0
+	return take
+
+
 ## 构建世界并开赛（菜单路径与测试直连共用）
 func _build_world() -> void:
 	# 从主菜单再开一局时，上一局的世界已经被拆掉了，但几个数组里可能还留着
@@ -200,7 +235,7 @@ func _build_world() -> void:
 	lib = MaterialLib.new(_seed)
 	await _stage(I18n.t("load.path"))
 	field = TerrainField.new(_seed, _rim_start, _rim_width)
-	path = TrackPath.generate(field, _seed, 420, _track_radius)
+	path = TrackPath.generate(field, _track_spec)
 	_make_race()
 	await _stage(I18n.t("load.terrain"))
 	world = WorldGen.build_terrain(field, path, lib, _world_size)
@@ -502,6 +537,38 @@ func _build_terrain() -> void:
 	body.add_child(mi)
 	add_child(body)
 	# 路面已并入地形网格（泥土面），与碰撞高度场完全同面，无需额外的路面带
+	_build_world_walls()
+
+
+## 世界边界墙：地形网格到 world_size 为止，再往外是空的。
+##
+## 盆地放大之后山脊会被地图边界裁掉一截，盆地外面可能只剩几米缓坡；
+## 开放赛道的木栅栏又是撞得断的 —— 车冲出去会直接开出世界掉进虚空。
+## 四面各堵一堵看不见的墙（比地形高得多，飞坡也翻不过去）。
+func _build_world_walls() -> void:
+	var half := _world_size * 0.5
+	var thick := 20.0
+	var tall := 200.0
+	var body := StaticBody3D.new()
+	body.name = "WorldWalls"
+	body.collision_layer = 1
+	body.collision_mask = 1
+	for side in 4:
+		var along_x := side < 2
+		var sign_f := -1.0 if side % 2 == 0 else 1.0
+		var shape := BoxShape3D.new()
+		if along_x:
+			shape.size = Vector3(_world_size + thick * 2.0, tall, thick)
+		else:
+			shape.size = Vector3(thick, tall, _world_size + thick * 2.0)
+		var cs := CollisionShape3D.new()
+		cs.shape = shape
+		if along_x:
+			cs.position = Vector3(0.0, tall * 0.5 - 60.0, sign_f * (half + thick * 0.5))
+		else:
+			cs.position = Vector3(sign_f * (half + thick * 0.5), tall * 0.5 - 60.0, 0.0)
+		body.add_child(cs)
+	add_child(body)
 
 
 func _build_props() -> void:
@@ -553,32 +620,56 @@ func _build_gates() -> void:
 		return
 	var gate_mesh := _build_gate_mesh()
 	var n := path.sample_count
-	var step := n / GATE_COUNT
+	_gate_idx.clear()
+	_gate_main.clear()
 	for i in GATE_COUNT:
-		var idx := (i * step) % n
-		var p := path.points[idx]
-		var tan := path.tangent_at(idx)
-		var right := tan.cross(Vector3.UP).normalized()
-		var basis := Basis(right, Vector3.UP, -tan)
+		var idx := 0
+		if path.closed:
+			# 闭合环：0 号门 = 起跑线（主线 0 号点），其余均分
+			idx = (i * (n / GATE_COUNT)) % n
+		else:
+			# 单圈：从起跑线一路排到终点，最后一个门就是终点线
+			idx = path.line_index + int(round(
+				float(n - 1 - path.line_index) * float(i) / float(GATE_COUNT - 1)))
+		_gate_idx.append(idx)
+		_gate_main.append(_make_gate(gate_mesh, path.points[idx], path.tangent_at(idx), i))
+	# 分叉区间里的门要在分叉上配一个**同号门**：走分叉的车过的也是同一个检查点，
+	# 否则抄近道会漏掉检查点、名次和进度对不上。
+	for b in path.branches.size():
+		var e := path.branches[b]
+		for i in _gate_idx.size():
+			var gi := _gate_idx[i]
+			if gi <= e.from_idx or gi >= e.to_idx:
+				continue
+			var k := int(round(float(e.points.size() - 1) * float(gi - e.from_idx)
+				/ float(e.to_idx - e.from_idx)))
+			_make_gate(gate_mesh, e.points[k], path.tangent_at_edge(b + 1, k), i)
+	gate_count = GATE_COUNT
 
-		var gate := Area3D.new()
-		gate.name = "Gate%d" % i
-		gate.collision_layer = 0
-		gate.collision_mask = 1
-		gate.monitoring = true
-		gate.global_transform = Transform3D(basis, p)
-		var shape := BoxShape3D.new()
-		shape.size = Vector3(14.0, 7.0, 3.0)
-		var cs := CollisionShape3D.new()
-		cs.shape = shape
-		cs.position = Vector3(0, 2.6, 0)
-		gate.add_child(cs)
-		var mi := MeshInstance3D.new()
-		mi.mesh = gate_mesh
-		gate.add_child(mi)
-		gate.body_entered.connect(_on_gate_entered.bind(i))
-		add_child(gate)
-		gates.append(gate)
+
+## 立一个检查点门（门框 + 感应区），返回这个 Area3D
+func _make_gate(mesh: ArrayMesh, p: Vector3, tan: Vector3, index: int) -> Area3D:
+	var right := tan.cross(Vector3.UP).normalized()
+	var basis := Basis(right, Vector3.UP, -tan)
+	var gate := Area3D.new()
+	gate.name = "Gate%d" % index
+	gate.collision_layer = 0
+	gate.collision_mask = 1
+	gate.monitoring = true
+	gate.global_transform = Transform3D(basis, p)
+	var shape := BoxShape3D.new()
+	shape.size = Vector3(14.0, 7.0, 3.0)
+	var cs := CollisionShape3D.new()
+	cs.shape = shape
+	cs.position = Vector3(0, 2.6, 0)
+	gate.add_child(cs)
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	gate.add_child(mi)
+	gate.body_entered.connect(_on_gate_entered.bind(index))
+	add_child(gate)
+	gates.append(gate)
+	return gate
 
 
 func _build_gate_mesh() -> ArrayMesh:
@@ -599,7 +690,7 @@ func _build_cars() -> void:
 	player = CarFactory.build_car(lib, _car_model, "PlayerCar") as RallyCar
 	player.is_player = true
 	player.grip = 1.0
-	var start_idx := path.sample_count - 8
+	var start_idx := path.start_index
 	var sp := path.points[start_idx]
 	var stan := path.tangent_at(start_idx)
 	player.place_on_ground(Vector3(sp.x, 0, sp.z), _place_y(sp.x, sp.z), atan2(-stan.x, -stan.z),
@@ -610,7 +701,8 @@ func _build_cars() -> void:
 
 	if _demo_autopilot:
 		var demo := AIDriver.new()
-		demo.setup(player, path)
+		# 演示车只走主线（不分叉）：门禁 / 截图要的是一条确定的路线
+		demo.setup(player, path.build_route())
 		# 演示用车比 AI 保守一些，避免高速过弯翻车（真实玩家可用 R 键复位）
 		demo.max_speed = 24.0
 		demo.safety_factor = 0.80
@@ -618,7 +710,7 @@ func _build_cars() -> void:
 		_demo_driver = demo
 
 	for i in AI_COUNT:
-		var idx := (start_idx + 4 + i * 5) % path.sample_count
+		var idx := _grid_index(i)
 		var ap := path.points[idx]
 		var atan := path.tangent_at(idx)
 		# AI 开玩家没选的那几台车，一台一个车型，场上好认
@@ -632,7 +724,7 @@ func _build_cars() -> void:
 			path.surface_normal(idx))
 		add_child(car)
 		var drv := AIDriver.new()
-		drv.setup(car, path)
+		drv.setup(car, path.build_route(_ai_take(i)))
 		drv.max_speed = 26.0 + float(i) * 1.0
 		drv.safety_factor = 0.85
 		add_child(drv)
@@ -728,8 +820,10 @@ func _build_hud() -> void:
 func _make_race() -> void:
 	race = RaceManager.new()
 	race.name = "RaceManager"
-	race.total_laps = TOTAL_LAPS
+	race.total_laps = _map_laps
 	race.gate_count = GATE_COUNT
+	# 单圈（点到点）赛道：过完最后一个检查点就完赛
+	race.sprint = not path.closed
 	add_child(race)
 
 	race.lap_completed.connect(_on_lap_completed)
@@ -874,15 +968,22 @@ func _update_progress() -> void:
 	var idx := path.last_index
 	if idx >= 0:
 		var n := path.sample_count
-		var d := (idx - _player_idx + n) % n
-		if d < n / 2:
-			_player_idx = idx
-		_player_progress = float(_player_idx) / float(n)
+		if path.closed:
+			var d := (idx - _player_idx + n) % n
+			if d < n / 2:
+				_player_idx = idx
+			_player_progress = float(_player_idx) / float(n)
+		else:
+			# 单圈：没有绕回，索引直接比。只挡住「一下子退回很远」，
+			# 倒车 / 被撞回去几米仍然如实反映在进度里。
+			if idx >= _player_idx - n / 4:
+				_player_idx = idx
+			_player_progress = float(_player_idx) / float(maxi(n - 1, 1))
 	race.racers[0]["progress"] = _player_progress + float(race.completed_laps)
 	for i in ai_drivers.size():
 		race.racers[i + 1]["progress"] = ai_drivers[i].progress()
-	if hud and race.next_gate < gates.size():
-		var g := gates[race.next_gate]
+	if hud and race.next_gate < _gate_main.size():
+		var g := _gate_main[race.next_gate]
 		hud.next_gate_pos = g.global_position
 		hud.show_next_gate = true
 
@@ -895,13 +996,15 @@ func _on_gate_entered(body: Node, index: int) -> void:
 
 func _on_checkpoint(count: int, total: int) -> void:
 	# 记录最近通过的检查点，用于 R 键复位
-	var passed := (race.next_gate - 1 + GATE_COUNT) % GATE_COUNT
-	var g := gates[passed]
-	if g:
-		_last_checkpoint = g.global_position
-		var idx := (passed * (path.sample_count / GATE_COUNT)) % path.sample_count
-		var tan := path.tangent_at(idx)
-		_last_yaw = atan2(-tan.x, -tan.z)
+	var passed := race.next_gate - 1
+	if not race.sprint:
+		passed = (passed + GATE_COUNT) % GATE_COUNT
+	if passed < 0 or passed >= _gate_idx.size():
+		return
+	var idx := _gate_idx[passed]
+	_last_checkpoint = path.points[idx]
+	var tan := path.tangent_at(idx)
+	_last_yaw = atan2(-tan.x, -tan.z)
 
 
 func _on_lap_completed(lap: int, lap_time: float) -> void:
@@ -933,9 +1036,11 @@ func _on_race_finished(summary: Dictionary) -> void:
 	# 各语言标签长度不同，分列才排得齐。
 	var rows: Array = [
 		[I18n.t("result.total_time"), RaceManager.format_time(float(summary["total_time"]))],
-		[I18n.t("result.best_lap"), RaceManager.format_time(float(summary["best_lap"]))],
-		[I18n.t("result.rank"), "P%d / %d" % [int(summary["rank"]), race.racer_total]],
 	]
+	# 单圈没有「最快圈」这回事（一圈就是全程），不摆这一行
+	if not race.sprint:
+		rows.append([I18n.t("result.best_lap"), RaceManager.format_time(float(summary["best_lap"]))])
+	rows.append([I18n.t("result.rank"), "P%d / %d" % [int(summary["rank"]), race.racer_total]])
 	_pause_menu.show_result(rows)
 
 
@@ -949,15 +1054,7 @@ func _restart() -> void:
 	race.checkpoints_hit = 0
 	race._countdown = 3.999
 	race._lap_running = false
-	var start_idx := path.sample_count - 8
-	for d in ai_drivers:
-		d.active = false
-		d.laps_done = 0
-		d.target_index = start_idx
-	if _demo_driver:
-		_demo_driver.active = false
-		_demo_driver.laps_done = 0
-		_demo_driver.target_index = start_idx
+	var start_idx := path.start_index
 	_player_idx = 0
 	var sp := path.points[start_idx]
 	var stan := path.tangent_at(start_idx)
@@ -967,10 +1064,21 @@ func _restart() -> void:
 	_last_yaw = atan2(-stan.x, -stan.z)
 	player.park()
 	for i in ai_cars.size():
-		var idx := (start_idx + 4 + i * 5) % path.sample_count
+		var idx := _grid_index(i)
 		var ap := path.points[idx]
 		var atan := path.tangent_at(idx)
 		ai_cars[i].place_on_ground(Vector3(ap.x, 0, ap.z), _place_y(ap.x, ap.z), atan2(-atan.x, -atan.z),
 			path.surface_normal(idx))
-		ai_drivers[i].target_index = idx
+	# AI 的 target_index 是**路线**上的下标（走分叉的路线比主线短，下标对不上主线），
+	# 所以放完车再按车的实际位置重新定位，不能直接抄主线索引。
+	for i in ai_drivers.size():
+		var d := ai_drivers[i]
+		d.active = false
+		d.laps_done = 0
+		d.target_index = d.route.nearest(ai_cars[i].global_position.x, ai_cars[i].global_position.z)
+	if _demo_driver:
+		_demo_driver.active = false
+		_demo_driver.laps_done = 0
+		_demo_driver.target_index = _demo_driver.route.nearest(
+			player.global_position.x, player.global_position.z)
 	race.start_countdown()

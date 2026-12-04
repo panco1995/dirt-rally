@@ -154,6 +154,32 @@ func add_sphere(center: Vector3, radius: float, mat: Material, rings: int = 7, s
 			_tri(s, p0, p2, p3, out, [Vector2(0, 0), Vector2(1, 1), Vector2(0, 1)])
 
 
+## 楔形坡道（跳板）：入口边在 z=0 / y=0，沿 +Z 升到 height，出口端是立面。
+## 局部 X 是横跨赛道的方向，宽度关于 x=0 对称。
+func add_wedge(width: float, height: float, length: float, mat: Material) -> void:
+	var s := _surf_for(mat)
+	var hw := width * 0.5
+	var p00 := Vector3(-hw, 0.0, 0.0)
+	var p10 := Vector3(hw, 0.0, 0.0)
+	var p11 := Vector3(hw, 0.0, length)
+	var p01 := Vector3(-hw, 0.0, length)
+	var t11 := Vector3(hw, height, length)
+	var t01 := Vector3(-hw, height, length)
+	var uv := [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)]
+	# 坡面（车开上去的那一面）
+	_tri(s, p00, p10, t11, Vector3.UP, [uv[0], uv[1], uv[2]])
+	_tri(s, p00, t11, t01, Vector3.UP, [uv[0], uv[2], uv[3]])
+	# 出口端立面
+	_tri(s, p01, p11, t11, Vector3(0, 0, 1), [uv[0], uv[1], uv[2]])
+	_tri(s, p01, t11, t01, Vector3(0, 0, 1), [uv[0], uv[2], uv[3]])
+	# 底面（埋在路面里，一般看不见，但留着免得从侧面穿帮）
+	_tri(s, p00, p10, p11, Vector3.DOWN, [uv[0], uv[1], uv[2]])
+	_tri(s, p00, p11, p01, Vector3.DOWN, [uv[0], uv[2], uv[3]])
+	# 两侧三角
+	_tri(s, p00, p01, t01, Vector3.LEFT, [uv[0], uv[1], uv[2]])
+	_tri(s, p10, p11, t11, Vector3.RIGHT, [uv[0], uv[1], uv[2]])
+
+
 ## 收尾：生成 ArrayMesh
 func build() -> ArrayMesh:
 	var mesh := ArrayMesh.new()

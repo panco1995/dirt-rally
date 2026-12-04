@@ -67,7 +67,9 @@ static func _height_at(field: TerrainField, path: TrackPath, x: float, z: float)
 	# 路面高度用「折线精确投影 + 沿线插值」，不是最近采样点的离散高度。
 	# 否则有纵坡的路段上，横向偏移会让最近采样点跳索引，路面出现台阶，
 	# 底盘前下角会插进路面把车钉死（详见 TrackPath.flat_height 的注释）。
-	var flat := path.flat_height()
+	# 分叉口那一段还要把两条路的路面高度混起来（详见 flat_height_blended）。
+	path.project()
+	var flat := path.flat_height_blended()
 	if d <= ROAD_HALF_WIDTH:
 		return flat
 	var t := (d - ROAD_HALF_WIDTH) / (ROAD_FEATHER - ROAD_HALF_WIDTH)
@@ -100,13 +102,53 @@ static func build_terrain(field: TerrainField, path: TrackPath, lib: MaterialLib
 	var half := world_size * 0.5
 	var res := int(world_size) + 1
 
-	# --- 1) 高度场（1 米精度），同时用于渲染网格与物理碰撞 ---
+	# --- 1) 高度场（1 米精度）+ 赛道空间 UV，一次查完 ---
+	#
+	# 每个顶点都要问一次「离赛道多远、在赛道的哪个位置」。高度场和 UV 用的是同一份答案，
+	# 所以合成一遍：先 nearest_full() 定位，再 project() 精确投影，路面高度直接取
+	# last_flat_y。分开两遍算等于每个顶点多查一次哈希、多做一次折线投影 ——
+	# 地图放大到 480 m 后这一段是地形生成的大头。
 	var heights := PackedFloat32Array()
+	var road_d := PackedFloat32Array()
+	var road_lat := PackedFloat32Array()
+	var road_arc := PackedFloat32Array()
+	var road_n := PackedVector3Array()
 	heights.resize(res * res)
+	road_d.resize(res * res)
+	road_lat.resize(res * res)
+	road_arc.resize(res * res)
+	road_n.resize(res * res)
 	for j in res:
 		var z := -half + float(j)
 		for i in res:
-			heights[j * res + i] = _height_at(field, path, -half + float(i), z)
+			var k := j * res + i
+			var x := -half + float(i)
+			var base := field.base_height(x, z)
+			# 赛道空间 UV 要给每个顶点都算出来，而离赛道很远的点
+			# nearest() 的 3×3 哈希邻域查不到，必须扩圈兜底，
+			# 否则这些顶点的 UV 退化成一个点，贴图被拉成大块条纹。
+			path.nearest_full(x, z)
+			var d := path.last_dist
+			var flat := base
+			if path.last_local >= 0:
+				# 精确折线投影：路面高度 + 横向偏移 + 沿赛道里程
+				path.project()
+				# 分叉口那一段要把两条路的路面高度混起来，否则岔口处会有台阶
+				flat = path.flat_height_blended()
+				road_lat[k] = path.last_lateral
+				road_arc[k] = path.last_arc
+				road_n[k] = path.last_normal()
+			road_d[k] = d
+			if d <= ROAD_HALF_WIDTH:
+				heights[k] = flat
+			elif d < ROAD_FEATHER:
+				var t := (d - ROAD_HALF_WIDTH) / (ROAD_FEATHER - ROAD_HALF_WIDTH)
+				t = t * t * (3.0 - 2.0 * t)
+				# 注意方向：t=0 是赛道边缘（= flat），t=1 是过渡带末端（= base）。
+				# 写成 lerpf(base, flat, t) 会在路边留下 1 米多高的垂直悬崖，车会卡死在坎上。
+				heights[k] = lerpf(flat, base, t)
+			else:
+				heights[k] = base
 
 	# --- 2) 顶点数据（法线用平滑后的高度场，避免 1 米尺度的陡面产生硬边高光条纹）---
 	var smooth := _blur_heights(heights, res, 2)
@@ -121,21 +163,16 @@ static func build_terrain(field: TerrainField, path: TrackPath, lib: MaterialLib
 	uvs.resize(res * res)
 	cols.resize(res * res)
 	uv2.resize(res * res)
+	var inv_len := 1.0 / maxf(path.total_length, 0.001)
 	for j in res:
 		for i in res:
 			var k := j * res + i
 			var x := -half + float(i)
 			var z := -half + float(j)
 			var h := heights[k]
+			var d := road_d[k]
 			verts[k] = Vector3(x, h, z)
 			# UV2.x = 到赛道的距离，交给 shader 在沙地/泥土之间平滑过渡
-			# 赛道空间 UV 要给每个顶点都算出来，而离赛道很远的点
-			# nearest() 的 3×3 哈希邻域查不到，必须扩圈兜底，
-			# 否则这些顶点的 UV 退化成一个点，贴图被拉成大块条纹。
-			path.nearest_full(x, z)
-			var d := path.last_dist
-			# 精确折线投影：横向偏移 + 沿赛道里程（赛道空间 UV 的两个坐标）
-			path.project()
 			cols[k] = _vertex_color(h, d)
 			# 路面泥土贴图用「赛道空间 UV」：
 			#   UV.x         = 横向偏移（米，带符号）
@@ -143,18 +180,20 @@ static func build_terrain(field: TerrainField, path: TrackPath, lib: MaterialLib
 			# 里程存成 (cos, sin) 而不是直接存米数，是因为闭合赛道在起点/终点处
 			# 里程会从 L 跳回 0：直接存米数的话，那一格插值会把贴图来回刷一遍；
 			# 存成单位圆之后插值走的是「短弧」，接缝自然消失。
-			var ang := TAU * path.last_arc / maxf(path.total_length, 0.001)
-			uvs[k] = Vector2(path.last_lateral, cos(ang))
+			var ang := TAU * road_arc[k] * inv_len
+			uvs[k] = Vector2(road_lat[k], cos(ang))
 			uv2[k] = Vector2(d, sin(ang))
 			# 法线：路面区用「理想路面法线」，其余用模糊高度场的法线。
-			# 赛道横截面被压平成一个平面（_height_at 里 d <= ROAD_HALF_WIDTH 直接取 flat），
+			# 赛道横截面被压平成一个平面（d <= ROAD_HALF_WIDTH 直接取 flat），
 			# 但模糊高度场的法线会把路肩起伏带进路面，
 			# 让路面明暗随位置乱跳（实测离中线 2.5 m 处横向倾角极差 3.8°）。
 			var n_terrain := Vector3(
 				smooth[j * res + maxi(i - 1, 0)] - smooth[j * res + mini(i + 1, res - 1)],
 				2.0,
 				smooth[maxi(j - 1, 0) * res + i] - smooth[mini(j + 1, res - 1) * res + i]).normalized()
-			var n_ideal := path.surface_normal(path.last_index)
+			var n_ideal := road_n[k]
+			if n_ideal.length_squared() < 0.5:
+				n_ideal = Vector3.UP
 			# 在路面边缘把理想法线平滑过渡回地形法线，避免硬接缝
 			var w_road := 1.0 - smoothstep(ROAD_HALF_WIDTH, ROAD_HALF_WIDTH + 2.5, d)
 			norms[k] = n_terrain.slerp(n_ideal, w_road).normalized()
@@ -233,19 +272,22 @@ static func _build_minimap(heights: PackedFloat32Array, res: int, path: TrackPat
 			var t := clampf((h + 12.0) / 46.0, 0.0, 1.0)
 			var col := Color(0.42, 0.36, 0.26).lerp(Color(0.86, 0.78, 0.60), t)
 			img.set_pixel(px, py, col)
-	# 赛道
-	var n := path.points.size()
-	for i in n:
-		var p := path.points[i]
-		var cx := int((p.x + half) / world_size * float(size))
-		var cy := int((p.z + half) / world_size * float(size))
-		for dy in range(-2, 3):
-			for dx in range(-2, 3):
-				var qx := cx + dx
-				var qy := cy + dy
-				if qx < 0 or qy < 0 or qx >= size or qy >= size:
-					continue
-				if absi(dx) + absi(dy) > 3:
-					continue
-				img.set_pixel(qx, qy, Color(0.30, 0.21, 0.13))
+	# 赛道：主线 + 每条分叉（分叉画得细一点，方便和主线区分）
+	var scale := float(size) / world_size
+	for b in path.edge_count():
+		var pts := path.edge_points(b)
+		var w := 2 if b == 0 else 1
+		for i in pts.size():
+			var p := pts[i]
+			var cx := int((p.x + half) * scale)
+			var cy := int((p.z + half) * scale)
+			for dy in range(-w, w + 1):
+				for dx in range(-w, w + 1):
+					var qx := cx + dx
+					var qy := cy + dy
+					if qx < 0 or qy < 0 or qx >= size or qy >= size:
+						continue
+					if absi(dx) + absi(dy) > 3:
+						continue
+					img.set_pixel(qx, qy, Color(0.30, 0.21, 0.13))
 	return ImageTexture.create_from_image(img)

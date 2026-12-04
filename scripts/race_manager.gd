@@ -12,6 +12,9 @@ enum State { COUNTDOWN, RACING, FINISHED }
 
 var total_laps := 3
 var gate_count := 0
+## 单圈（点到点）赛道：检查点沿赛道从起点排到终点，按顺序过完最后一个就完赛。
+## 没有「圈」的概念 —— 不需要过起跑线，也不需要 total_laps。
+var sprint := false
 var state: State = State.COUNTDOWN
 
 var race_time := 0.0
@@ -54,7 +57,8 @@ func _process(delta: float) -> void:
 				countdown_finished.emit()
 		State.RACING:
 			race_time += delta
-			if _lap_running:
+			# 单圈没有「过起跑线才开始计时」这一步：发车就开始算本圈用时
+			if _lap_running or sprint:
 				lap_time += delta
 		State.FINISHED:
 			pass
@@ -66,6 +70,17 @@ func notify_gate(index: int, body: Node) -> void:
 		return
 	if index != next_gate:
 		return
+	checkpoints_hit += 1
+	if sprint:
+		# 单圈：门是沿赛道排好的，最后一个就是终点线
+		next_gate = index + 1
+		checkpoint_passed.emit(checkpoints_hit, gate_count)
+		if next_gate >= gate_count:
+			completed_laps = 1
+			best_lap = race_time
+			lap_completed.emit(1, race_time)
+			_finish()
+		return
 	if next_gate == 0:
 		if _lap_running:
 			_complete_lap()
@@ -73,7 +88,6 @@ func notify_gate(index: int, body: Node) -> void:
 			_lap_running = true
 			lap_time = 0.0
 	next_gate = (next_gate + 1) % maxi(gate_count, 1)
-	checkpoints_hit += 1
 	checkpoint_passed.emit(checkpoints_hit, gate_count)
 
 

@@ -94,6 +94,14 @@ static func build_wreck_mesh(lib: MaterialLib, seed_v: int) -> ArrayMesh:
 
 
 ## 弯道提示牌：两根木桩 + 白底橙边的牌面。
+## 跳板：楔形坡道。尺寸取 TrackPath 的 JUMP_* 常量，
+## 摆放变换（朝向、路面坡度、往下埋 3 cm）由 TrackPath.jump_xform() 给。
+static func build_jump_ramp_mesh(lib: MaterialLib) -> ArrayMesh:
+	var mb := MeshBuilder.new()
+	mb.add_wedge(TrackPath.JUMP_WIDTH, TrackPath.JUMP_HEIGHT, TrackPath.JUMP_LENGTH, lib.ramp_mat)
+	return mb.build()
+
+
 ## 牌面法线垂直于赛道切线（由 corner_boards 的 yaw 决定），司机正面看得到；
 ## 立在急弯外侧，告诉玩家「前面要拐了」。
 static func build_arrow_board_mesh(lib: MaterialLib) -> ArrayMesh:
@@ -165,12 +173,22 @@ static func build_iron_railing_mesh(lib: MaterialLib) -> ArrayMesh:
 
 ## 撞断门槛（m/s）：低于这个速度栅栏不倒，车被弹开
 const BREAK_SPEED := 10.0
-## 感应区往外挪多远（米）：提前触发，车才撞得穿而不是被弹停
+## 感应区往**路这一侧**挪多远（米）：让「撞断」发生在真正撞上之前，
+## 否则物理先把车弹停了（速度全丢），车根本冲不出去。
+##
+## 为什么是往里挪不是往外挪：栅栏的碰撞体就在栅栏线上，
+## 感应区在碰撞体**外侧**的话，车从赛道上撞过来会**先撞上碰撞体**（速度全丢），
+## 感应区永远轮不到 —— 栅栏就永远撞不断（实测高速 22 m/s 撞上去纹丝不动）。
+## 往里挪 1.3 m：车头进入感应区时离碰撞体还有 1.3 m
+## （38.5 m/s 下约 2 个物理帧），断栅栏时车还是满速。
 const BREAK_LEAD := 1.3
 ## 一次撞断几段（以撞到的那段为中心，前后各这么多段）
 const BREAK_SPREAD := 1
 ## 撞断后保留的速度比例：撞断栅栏要吃掉一部分动能
 const BREAK_SPEED_KEEP := 0.6
+## 朝外速度至少要占多少（占撞断门槛的比例）：必须是**朝外撞**，
+## 沿着赛道蹭过去（或者骑在路肩上蹭到感应区）不算撞断
+const BREAK_OUTWARD_RATIO := 0.5
 
 
 ## 把道具接成「可撞断」的：返回要连到 body_shape_entered 的回调。
@@ -194,11 +212,13 @@ static func make_breakable(mm: MultiMeshInstance3D, body: StaticBody3D, xforms: 
 			continue
 		var scs := CollisionShape3D.new()
 		scs.shape = cs.shape.duplicate()
-		# 感应区往外挪 BREAK_LEAD：让「撞断」发生在真正撞上之前，
+		# 感应区往**路这一侧**挪 BREAK_LEAD：让「撞断」发生在真正撞上之前，
 		# 否则物理先把车弹停了（速度全丢），车根本冲不出去。
+		# 往里挪是必须的 —— 感应区在碰撞体外侧的话，车先撞碰撞体，
+		# 感应区永远轮不到，栅栏就永远撞不断（见 BREAK_LEAD 的注释）。
 		var xf := cs.transform
 		if i < outward.size():
-			xf.origin += outward[i] * BREAK_LEAD
+			xf.origin -= outward[i] * BREAK_LEAD
 		scs.transform = xf
 		area.add_child(scs)
 
@@ -213,6 +233,11 @@ static func make_breakable(mm: MultiMeshInstance3D, body: StaticBody3D, xforms: 
 		# 撞的速度不够 → 栅栏不倒（物理引擎已经把车弹开了）
 		if car.speed < BREAK_SPEED:
 			return
+		# 必须是**朝外撞**：感应区挪到了路这一侧，骑在路肩上蹭过去也会碰到它，
+		# 那种不算撞断（速度的方向得真的朝着栅栏外面）。
+		if idx < outward.size():
+			if car.linear_velocity.dot(outward[idx]) < BREAK_SPEED * BREAK_OUTWARD_RATIO:
+				return
 		# 一次撞断**连续几段**：只断一段的话，左右邻段还挡着，
 		# 车冲进去就卡在缝里 —— 那不叫「撞断通过」。
 		# 段与段之间有缝（2.3 m 的段、3.25 m 的间距），断三段能留出 ~7 m 的口子。
@@ -244,6 +269,7 @@ static func make_breakable(mm: MultiMeshInstance3D, body: StaticBody3D, xforms: 
 const SHAPE_SPHERE := "sphere"
 const SHAPE_CYLINDER := "cylinder"
 const SHAPE_BOX := "box"
+const SHAPE_CONVEX := "convex"
 
 ## 各类道具的碰撞形状。
 ## radius / height / size 是**未缩放**的基础尺寸（会乘上实例缩放）；
@@ -276,6 +302,9 @@ const SHAPE_FENCE := {"kind": SHAPE_BOX, "size": Vector3(0.14, 1.02, 2.30), "off
 ## 宁可撞得「准」也不要让车头从缝里钻过去。
 ## bounce = 0.16：撞上去会弹一下，弹开的力度随撞上去的速度变。
 const SHAPE_IRON_RAILING := {"kind": SHAPE_BOX, "size": Vector3(0.18, 1.10, 3.40), "offset": Vector3(0.0, 0.55, 0.0), "bounce": 0.16}
+## 跳板：楔形凸包。size = (宽, 高, 长)，入口边在 z=0 / y=0，沿 +Z 升到 height。
+## 不能用盒子：盒子会把坡道上方的空间也占掉，车从坡顶飞出去时会被空气墙挡住。
+const SHAPE_RAMP := {"kind": SHAPE_CONVEX, "size": Vector3(TrackPath.JUMP_WIDTH, TrackPath.JUMP_HEIGHT, TrackPath.JUMP_LENGTH), "offset": Vector3.ZERO}
 ## 油罐卡车（自制车模当路障）。
 ##
 ## 尺寸是**实测**出来的，不是估的：
@@ -290,6 +319,9 @@ const SHAPE_IRON_RAILING := {"kind": SHAPE_BOX, "size": Vector3(0.18, 1.10, 3.40
 const SHAPE_TANKER := {"kind": SHAPE_BOX, "size": Vector3(2.60, 2.90, 6.60), "offset": Vector3(0.0, 1.45, 0.28)}
 ## 油罐车实际车长（米）：摆放时按它量地面坡度，车头车尾同时贴地
 const TANKER_LEN := 6.60
+## 分叉口留空距离（米）：一条边上的道具离**另一条边**的中心线比这更近就不放。
+## 路面半宽 4 m、护栏在 6 m —— 7.5 m 保证护栏不会横在岔路上，也不会压在岔路的路面上。
+const FORK_CLEAR := 7.5
 
 
 ## 为一批道具实例生成碰撞体。
@@ -340,6 +372,18 @@ static func make_collision_body(body_name: String, xforms: Array, spec: Dictiona
 			var bx := BoxShape3D.new()
 			bx.size = Vector3(size.x * sx, size.y * sy, size.z * sz)
 			cs.shape = bx
+		elif kind == SHAPE_CONVEX:
+			# 楔形：入口边在 z=0 / y=0，沿 +Z 升到 height（size = 宽 / 高 / 长）
+			var hw := size.x * 0.5 * sx
+			var hh := size.y * sy
+			var ll := size.z * sz
+			var cv := ConvexPolygonShape3D.new()
+			cv.points = PackedVector3Array([
+				Vector3(-hw, 0.0, 0.0), Vector3(hw, 0.0, 0.0),
+				Vector3(hw, 0.0, ll), Vector3(-hw, 0.0, ll),
+				Vector3(hw, hh, ll), Vector3(-hw, hh, ll),
+			])
+			cs.shape = cv
 		else:
 			var sph := SphereShape3D.new()
 			sph.radius = radius * (sx + sz) * 0.5
@@ -425,28 +469,43 @@ static func along_path(path: TrackPath, heights: PackedFloat32Array, res: int, w
 	# 每段的「朝外方向」（从赛道中心指向该段的那一侧）。
 	# 可撞断的道具要用它把感应区挪到外侧 —— 提前触发，车才撞得穿而不是被弹停。
 	var outward := PackedVector3Array()
-	var n := path.points.size()
 	var sides: Array[float] = []
 	if both_sides:
 		sides.append(-1.0)
 		sides.append(1.0)
 	else:
 		sides.append(side)
-	for i in range(0, n, spacing):
-		var p := path.points[i]
-		var tan := path.tangent_at(i)
-		var right := tan.cross(Vector3.UP).normalized()
-		var yaw := atan2(tan.x, tan.z)
-		for side_f in sides:
-			var q := p + right * (offset * side_f)
-			var h := WorldGen.sample_height(heights, res, world_size, q.x, q.z)
-			var basis := Basis(Vector3.UP, yaw) if yaw_follow else Basis.IDENTITY
-			if yaw_follow and follow_slope:
-				basis = _slope_basis(heights, res, world_size, q, tan, slope_len)
-			xforms.append(Transform3D(basis, Vector3(q.x, h - sink, q.z)))
-			# right = -basis.x（推导见 README「道具的朝向」），所以朝外方向是 -basis.x * side
-			outward.append((-basis.x * signf(side_f)).normalized() if yaw_follow else right * signf(side_f))
+	var has_forks := path.branches.size() > 0
+	# 主线和每条分叉都要摆：分叉是真正的路，两侧同样要有护栏 / 标柱
+	for e in path.edge_count():
+		var pts := path.edge_points(e)
+		var n := pts.size()
+		for i in range(0, n, spacing):
+			var p := pts[i]
+			var tan := path.tangent_at_edge(e, i)
+			var right := tan.cross(Vector3.UP).normalized()
+			var yaw := atan2(tan.x, tan.z)
+			for side_f in sides:
+				var q := p + right * (offset * side_f)
+				# 分叉口留空：这一段离另一条边太近，护栏会横在岔路上
+				if has_forks and path.dist_to_other(q.x, q.z, e) < FORK_CLEAR:
+					continue
+				var h := WorldGen.sample_height(heights, res, world_size, q.x, q.z)
+				var basis := Basis(Vector3.UP, yaw) if yaw_follow else Basis.IDENTITY
+				if yaw_follow and follow_slope:
+					basis = _slope_basis(heights, res, world_size, q, tan, slope_len)
+				xforms.append(Transform3D(basis, Vector3(q.x, h - sink, q.z)))
+				# right = -basis.x（推导见 README「道具的朝向」），所以朝外方向是 -basis.x * side
+				outward.append((-basis.x * signf(side_f)).normalized() if yaw_follow else right * signf(side_f))
 	return {"xforms": xforms, "cols": [], "outward": outward}
+
+
+## 跳板：每块一个变换。朝向、路面坡度、往下埋 3 cm 都由 TrackPath.jump_xform() 算好了。
+static func jump_ramps(path: TrackPath) -> Dictionary:
+	var xforms: Array[Transform3D] = []
+	for j in path.jumps:
+		xforms.append(path.jump_xform(j))
+	return {"xforms": xforms, "cols": []}
 
 
 ## 顺着**当地地面**坡度的基向量：局部 Z 跟地面平行，局部 X 仍是水平的横跨方向。
@@ -498,35 +557,48 @@ static func _slope_basis(heights: PackedFloat32Array, res: int, world_size: floa
 ##   lead        提前多少个采样点立牌（司机要提前看到，不能立在弯心）
 static func corner_boards(path: TrackPath, heights: PackedFloat32Array, res: int, world_size: float, offset: float = 12.0, min_radius: float = 62.0, look: int = 18, lead: int = 8) -> Dictionary:
 	var xforms: Array[Transform3D] = []
-	var n := path.points.size()
-	if path.radius_profile.size() != n or n == 0:
-		return {"xforms": xforms, "cols": []}
-	for i in n:
-		var r := path.radius_profile[i]
-		if r > min_radius:
+	var has_forks := path.branches.size() > 0
+	# 主线和每条分叉上的急弯都要立牌
+	for e in path.edge_count():
+		var pts := path.edge_points(e)
+		var rad := path.radius_profile if e == 0 else path.branches[e - 1].radius
+		var n := pts.size()
+		if rad.size() != n or n == 0:
 			continue
-		# 局部极小：左右窗口内没有更小的半径，才算这个弯的弯心
-		var is_apex := true
-		for j in range(1, look + 1):
-			if path.radius_profile[(i - j + n) % n] < r or path.radius_profile[(i + j) % n] < r:
-				is_apex = false
-				break
-		if not is_apex:
-			continue
-		# 立牌点往前挪一段：司机在弯心之前就该看到提示
-		var k := (i - lead + n) % n
-		var tan := path.tangent_at(k)
-		var ahead := path.tangent_at((k + 8) % n)
-		var right := tan.cross(Vector3.UP).normalized()
-		# 赛道往 right 那边拐 → 牌子立在反方向的外侧
-		var turn := (ahead - tan).dot(right)
-		var side := -1.0 if turn > 0.0 else 1.0
-		var q := path.points[k] + right * (offset * side)
-		var h := WorldGen.sample_height(heights, res, world_size, q.x, q.z)
-		# +90°：牌面法线从「顺着赛道」转成「横着赛道」，司机正面看得到
-		var yaw := atan2(tan.x, tan.z) + PI * 0.5
-		xforms.append(Transform3D(Basis(Vector3.UP, yaw), Vector3(q.x, h, q.z)))
+		var closed := e == 0 and path.closed
+		for i in n:
+			var r := rad[i]
+			if r > min_radius:
+				continue
+			# 局部极小：左右窗口内没有更小的半径，才算这个弯的弯心
+			var is_apex := true
+			for j in range(1, look + 1):
+				if rad[_wrap_idx(i - j, n, closed)] < r or rad[_wrap_idx(i + j, n, closed)] < r:
+					is_apex = false
+					break
+			if not is_apex:
+				continue
+			# 立牌点往前挪一段：司机在弯心之前就该看到提示
+			var k := _wrap_idx(i - lead, n, closed)
+			var tan := path.tangent_at_edge(e, k)
+			var ahead := path.tangent_at_edge(e, _wrap_idx(k + 8, n, closed))
+			var right := tan.cross(Vector3.UP).normalized()
+			# 赛道往 right 那边拐 → 牌子立在反方向的外侧
+			var turn := (ahead - tan).dot(right)
+			var side := -1.0 if turn > 0.0 else 1.0
+			var q := pts[k] + right * (offset * side)
+			if has_forks and path.dist_to_other(q.x, q.z, e) < FORK_CLEAR:
+				continue
+			var h := WorldGen.sample_height(heights, res, world_size, q.x, q.z)
+			# +90°：牌面法线从「顺着赛道」转成「横着赛道」，司机正面看得到
+			var yaw := atan2(tan.x, tan.z) + PI * 0.5
+			xforms.append(Transform3D(Basis(Vector3.UP, yaw), Vector3(q.x, h, q.z)))
 	return {"xforms": xforms, "cols": []}
+
+
+## 采样点下标：闭合折线绕回，开放折线夹到两端
+static func _wrap_idx(i: int, n: int, closed: bool) -> int:
+	return posmod(i, n) if closed else clampi(i, 0, n - 1)
 
 
 ## ───────────────────── 道具类型表（表驱动） ─────────────────────
@@ -551,6 +623,9 @@ static func prop_types(lib: MaterialLib, seed_v: int, world_size: float, heights
 	var hs := heights
 	var rs := res
 	var pt := path
+	# 散布类道具的数量按世界面积缩放：这些数是按 320 m 的世界调的，
+	# 世界放大到 400~480 m 之后不跟着涨的话，景物密度会明显变稀。
+	var k_area := (ws / 320.0) * (ws / 320.0)
 	var out: Array = [
 		{
 			"name": "Rocks",
@@ -558,7 +633,7 @@ static func prop_types(lib: MaterialLib, seed_v: int, world_size: float, heights
 			"mesh": func() -> ArrayMesh: return build_rock_mesh(lib, seed_v + 1),
 			"shape": SHAPE_ROCK,
 			"place": func() -> Dictionary:
-				return scatter(ws, hs, rs, pt, 240, seed_v + 1, Vector2(0.45, 1.5), 12.0, 30.0, 0.22),
+				return scatter(ws, hs, rs, pt, int(240 * k_area), seed_v + 1, Vector2(0.45, 1.5), 12.0, 30.0, 0.22),
 		},
 		{
 			"name": "Cacti",
@@ -566,7 +641,7 @@ static func prop_types(lib: MaterialLib, seed_v: int, world_size: float, heights
 			"mesh": func() -> ArrayMesh: return build_cactus_mesh(lib),
 			"shape": SHAPE_CACTUS,
 			"place": func() -> Dictionary:
-				return scatter(ws, hs, rs, pt, 110, seed_v + 2, Vector2(0.7, 1.5), 13.0, 22.0, 0.18),
+				return scatter(ws, hs, rs, pt, int(110 * k_area), seed_v + 2, Vector2(0.7, 1.5), 13.0, 22.0, 0.18),
 		},
 		{
 			"name": "Trees",
@@ -574,7 +649,7 @@ static func prop_types(lib: MaterialLib, seed_v: int, world_size: float, heights
 			"mesh": func() -> ArrayMesh: return build_dead_tree_mesh(lib, seed_v + 3),
 			"shape": SHAPE_TREE,
 			"place": func() -> Dictionary:
-				return scatter(ws, hs, rs, pt, 70, seed_v + 3, Vector2(0.7, 1.4), 14.0, 24.0, 0.2),
+				return scatter(ws, hs, rs, pt, int(70 * k_area), seed_v + 3, Vector2(0.7, 1.4), 14.0, 24.0, 0.2),
 		},
 		{
 			"name": "Bushes",
@@ -582,7 +657,7 @@ static func prop_types(lib: MaterialLib, seed_v: int, world_size: float, heights
 			"mesh": func() -> ArrayMesh: return build_bush_mesh(lib, seed_v + 4),
 			"shape": SHAPE_BUSH,
 			"place": func() -> Dictionary:
-				return scatter(ws, hs, rs, pt, 160, seed_v + 4, Vector2(0.6, 1.6), 11.5, 26.0, 0.3),
+				return scatter(ws, hs, rs, pt, int(160 * k_area), seed_v + 4, Vector2(0.6, 1.6), 11.5, 26.0, 0.3),
 		},
 		# 巨石：同一个造型函数换一套 seed + 更大缩放，远看和「岩石」不是同一批东西，
 		# 但只多一个 draw call。想让场景不那么「复制粘贴」，这是最便宜的一档。
@@ -592,7 +667,7 @@ static func prop_types(lib: MaterialLib, seed_v: int, world_size: float, heights
 			"mesh": func() -> ArrayMesh: return build_rock_mesh(lib, seed_v + 7),
 			"shape": SHAPE_BOULDER,
 			"place": func() -> Dictionary:
-				return scatter(ws, hs, rs, pt, 55, seed_v + 7, Vector2(1.5, 2.6), 15.0, 30.0, 0.22, Callable(), 0.30),
+				return scatter(ws, hs, rs, pt, int(55 * k_area), seed_v + 7, Vector2(1.5, 2.6), 15.0, 30.0, 0.22, Callable(), 0.30),
 		},
 		# 油桶堆：成组的工业垃圾，给空地一点「被使用过」的痕迹
 		{
@@ -601,7 +676,7 @@ static func prop_types(lib: MaterialLib, seed_v: int, world_size: float, heights
 			"mesh": func() -> ArrayMesh: return build_oil_drum_mesh(lib, seed_v + 5),
 			"shape": SHAPE_DRUM,
 			"place": func() -> Dictionary:
-				return scatter(ws, hs, rs, pt, 90, seed_v + 5, Vector2(0.9, 1.15), 12.5, 26.0, 0.16, Callable(), 0.06),
+				return scatter(ws, hs, rs, pt, int(90 * k_area), seed_v + 5, Vector2(0.9, 1.15), 12.5, 26.0, 0.16, Callable(), 0.06),
 		},
 		# 废车壳：沙漠里最显眼的地标物，数量少但体型大
 		{
@@ -610,7 +685,7 @@ static func prop_types(lib: MaterialLib, seed_v: int, world_size: float, heights
 			"mesh": func() -> ArrayMesh: return build_wreck_mesh(lib, seed_v + 6),
 			"shape": SHAPE_WRECK,
 			"place": func() -> Dictionary:
-				return scatter(ws, hs, rs, pt, 26, seed_v + 6, Vector2(0.9, 1.2), 16.0, 28.0, 0.18, Callable(), 0.16),
+				return scatter(ws, hs, rs, pt, int(26 * k_area), seed_v + 6, Vector2(0.9, 1.2), 16.0, 28.0, 0.18, Callable(), 0.16),
 		},
 		# 木栅栏：开放赛道的拦车线。
 		#
@@ -648,7 +723,12 @@ static func prop_types(lib: MaterialLib, seed_v: int, world_size: float, heights
 			"mesh": func() -> ArrayMesh: return build_flag_mesh(lib),
 			"shape": SHAPE_FLAG,
 			"place": func() -> Dictionary:
-				return along_path(pt, hs, rs, ws, 8.2, 10),
+				# 开放赛道的旗杆要挪到轮胎墙（16 m）外面。
+				# 木栅栏在 6.0 m，撞断之后车要能真的开到沙漠里去 ——
+				# 旗杆要是还留在 8.2 m，正好挡在这条逃生路线中间：
+				# 实测高速撞断栅栏后 2.2 m 就撞上一根旗杆，车当场停住。
+				# 封闭赛道（铁栅栏）车本来出不去，旗杆留在 8.2 m 当赛道边界参照。
+				return along_path(pt, hs, rs, ws, 19.0 if barrier == "fence" else 8.2, 10),
 		},
 		{
 			"name": "TireWalls",
@@ -662,6 +742,16 @@ static func prop_types(lib: MaterialLib, seed_v: int, world_size: float, heights
 				# 挪到 16 m 就是远处的装饰，车能真的开到沙漠里去。
 				# 封闭赛道：铁栅栏本来就撞不烂，轮胎墙留在内侧当第二道装饰也没关系。
 				return along_path(pt, hs, rs, ws, 16.0 if barrier == "fence" else 9.8, 14, false),
+		},
+		# 跳板：楔形坡道。TrackPath 挑好位置并把路面整平（见 _apply_pad），
+		# 这里只负责把网格和凸包碰撞体摆上去。
+		{
+			"name": "JumpRamps",
+			"label": "跳板",
+			"mesh": func() -> ArrayMesh: return build_jump_ramp_mesh(lib),
+			"shape": SHAPE_RAMP,
+			"place": func() -> Dictionary:
+				return jump_ramps(pt),
 		},
 		# 油罐卡车：路边的大型路障 / 地标。
 		#

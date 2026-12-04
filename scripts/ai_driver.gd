@@ -8,7 +8,9 @@ class_name AIDriver
 const G := 9.8
 
 var car: RallyCar
-var path: TrackPath
+## AI 拿的是一条**摊平的**具体路线（TrackPath.build_route() 的结果）：
+## 主线 + 这台 AI 选走的分叉，重采样成一条普通折线。寻线代码因此完全不用知道分叉的存在。
+var route: TrackRoute
 var target_index := 0
 var look_ahead := 15
 var max_speed := 26.0        ## AI 的直线极速上限 (m/s)
@@ -55,9 +57,9 @@ const BUMP_TRIGGER := 1.8
 const REVERSE_TIME := 1.1
 
 
-func setup(p_car: RallyCar, p_path: TrackPath) -> void:
+func setup(p_car: RallyCar, p_route: TrackRoute) -> void:
 	car = p_car
-	path = p_path
+	route = p_route
 	target_index = 0
 
 
@@ -68,10 +70,8 @@ func _ready() -> void:
 	# 车可能不在 0 号点发车（演示车 / 测试里从索引 412 发车），
 	# 固定 0 会让寻线一开始朝错的方向，也让过线计数漏掉首次过线。
 	# 必须在 _ready 里做：setup() 调用时车还没入树，global_position 不可用。
-	if car != null and path != null and path.sample_count > 0:
-		path.nearest(car.global_position.x, car.global_position.z)
-		if path.last_index >= 0:
-			target_index = path.last_index
+	if car != null and route != null and route.sample_count > 0:
+		target_index = route.nearest(car.global_position.x, car.global_position.z)
 
 
 ## 用「车辆物理能力 + 赛道几何」算整条赛道的目标速度剖面。
@@ -81,11 +81,11 @@ func _ready() -> void:
 ##   2) 反向遍（刹车）保证来得及刹进下一个弯：v[i] ≤ √(v[i+1]² + 2·可用减速度·ds)
 ##   3) 正向遍（加速）保证加速得上去：v[i] ≤ √(v[i-1]² + 2·可用加速度·ds)
 func _build_speed_profile() -> void:
-	var n := path.sample_count if path != null else 0
+	var n := route.sample_count if route != null else 0
 	_speed_profile.clear()
 	if n == 0 or car == null:
 		return
-	var ds := path.total_length / float(n)
+	var ds := route.spacing()
 	var a_lat := car.max_lateral_accel
 	var a_brake := car.max_brake_decel
 	var a_accel := car.max_accel
@@ -93,17 +93,19 @@ func _build_speed_profile() -> void:
 
 	# 1) 逐点弯道限速
 	for i in n:
-		var r := maxf(path.radius_profile[i], 1.0)
-		var grade := path.grade_profile[i]
+		var r := maxf(route.radius_profile[i], 1.0)
+		var grade := route.grade_profile[i]
 		var cos_slope := 1.0 / sqrt(1.0 + grade * grade)
 		var v := safety_factor * sqrt(a_lat * cos_slope * r)
 		_speed_profile.append(minf(v, top))
 
 	# 2) 反向遍：刹车距离前瞻（上坡时可用减速度更大，下坡更小）
-	for k in range(1, n + 1):
+	#    闭合路线绕回起点扫满 n 段；开放路线只扫 n-1 段（末端没有「下一个点」）
+	var back_n := n if route.closed else n - 1
+	for k in range(1, back_n + 1):
 		var i := (n - k) % n
 		var j := (i + 1) % n
-		var a_dec := clampf(a_brake + G * path.grade_profile[i], 1.0, 60.0)
+		var a_dec := clampf(a_brake + G * route.grade_profile[i], 1.0, 60.0)
 		var cap := sqrt(_speed_profile[j] * _speed_profile[j] + 2.0 * a_dec * ds)
 		if _speed_profile[i] > cap:
 			_speed_profile[i] = cap
@@ -112,7 +114,7 @@ func _build_speed_profile() -> void:
 	for k in range(1, n):
 		var i := k
 		var j := (i - 1 + n) % n
-		var a_acc := clampf(a_accel - G * path.grade_profile[i], 0.5, 60.0)
+		var a_acc := clampf(a_accel - G * route.grade_profile[i], 0.5, 60.0)
 		var cap := sqrt(_speed_profile[j] * _speed_profile[j] + 2.0 * a_acc * ds)
 		if _speed_profile[i] > cap:
 			_speed_profile[i] = cap
@@ -126,7 +128,7 @@ func target_speed_at(index: int) -> float:
 
 
 func _physics_process(delta: float) -> void:
-	if car == null or path == null:
+	if car == null or route == null or route.sample_count == 0:
 		return
 	if not active:
 		# 倒计时 / 未起步：驻车锁住车。
@@ -147,19 +149,23 @@ func _physics_process(delta: float) -> void:
 	_timer -= delta
 	if _timer <= 0.0:
 		_timer = 0.2
-		var n := path.sample_count
-		var idx := path.nearest_ahead(car.global_position.x, car.global_position.z, target_index, 90)
-		# 只接受前进方向附近的更新，避免瞬移回退
-		var delta_idx := (idx - target_index + n) % n
-		if delta_idx < 45 or delta_idx > n - 45:
-			# 索引从高位回绕到低位 = 跑完一圈
-			if idx < target_index and (target_index - idx) > n / 2:
-				laps_done += 1
+		var n := route.sample_count
+		var idx := route.nearest_ahead(car.global_position.x, car.global_position.z, target_index, 90)
+		if route.closed:
+			# 只接受前进方向附近的更新，避免瞬移回退
+			var delta_idx := (idx - target_index + n) % n
+			if delta_idx < 45 or delta_idx > n - 45:
+				# 索引从高位回绕到低位 = 跑完一圈
+				if idx < target_index and (target_index - idx) > n / 2:
+					laps_done += 1
+				target_index = idx
+		elif idx >= target_index - 45:
+			# 开放路线（单圈）：开到终点就停在最后一个采样点，不绕回
 			target_index = idx
 
-	var n2 := path.sample_count
-	var aim_index := (target_index + look_ahead) % n2
-	var aim := path.points[aim_index]
+	var n2 := route.sample_count
+	var aim_index := (target_index + look_ahead) % n2 if route.closed else mini(target_index + look_ahead, n2 - 1)
+	var aim := route.points[aim_index]
 	var to_aim := aim - car.global_position
 	to_aim.y = 0.0
 	if to_aim.length_squared() < 0.01:
@@ -325,10 +331,10 @@ func _check_stuck(delta: float) -> void:
 
 ## 把车放回赛道当前节点上，正对前进方向
 func _recover() -> void:
-	var n := path.sample_count
+	var n := route.sample_count
 	var idx := target_index % n
-	var p := path.points[idx]
-	var tan := path.tangent_at(idx)
+	var p := route.points[idx]
+	var tan := route.tangent_at(idx)
 	var yaw := atan2(-tan.x, -tan.z)
 	# 向下打射线取真实地面高度，避免悬空落车把悬架压死
 	var gy := p.y
@@ -339,11 +345,14 @@ func _recover() -> void:
 	var hit := space.intersect_ray(q)
 	if not hit.is_empty():
 		gy = float(hit["position"].y)
-	car.place_on_ground(Vector3(p.x, 0, p.z), gy, yaw, path.surface_normal(idx))
+	car.place_on_ground(Vector3(p.x, 0, p.z), gy, yaw, route.surface_normal(idx))
 
 
-## 当前已行驶的赛道比例（0~1），用于排名
+## 当前已行驶的赛道比例，用于排名。
+## 走分叉时按「主线等效索引」折算（route.progress_of），所以名次口径和玩家一致。
 func progress() -> float:
-	if car == null or path == null:
+	if car == null or route == null or route.sample_count == 0:
 		return 0.0
-	return float(laps_done) + float(target_index) / float(path.sample_count)
+	if route.closed:
+		return float(laps_done) + route.progress_of(target_index)
+	return route.progress_of(target_index)

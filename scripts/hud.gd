@@ -73,7 +73,11 @@ func _draw_lap_panel(vp: Vector2) -> void:
 	_panel(r)
 	var x := r.position.x + 16.0
 	var y := r.position.y + 30.0
-	draw_string(_font_bold, Vector2(x, y), I18n.t("hud.lap") % [mini(race.completed_laps + 1, race.total_laps), race.total_laps], HORIZONTAL_ALIGNMENT_LEFT, -1, 22, ACCENT)
+	# 单圈（点到点）没有「第几圈」：标题换成「冲刺赛」，用时照常显示
+	var title := I18n.t("hud.lap") % [mini(race.completed_laps + 1, race.total_laps), race.total_laps]
+	if race.sprint:
+		title = I18n.t("hud.sprint")
+	draw_string(_font_bold, Vector2(x, y), title, HORIZONTAL_ALIGNMENT_LEFT, -1, 22, ACCENT)
 	y += 30.0
 	_draw_stat(x, y, I18n.t("hud.lap_time"), RaceManager.format_time(race.lap_time if race.state == RaceManager.State.RACING else 0.0), 18, TEXT_COL)
 	y += 26.0

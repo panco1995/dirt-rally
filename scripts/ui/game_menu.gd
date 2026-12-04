@@ -109,32 +109,51 @@ const CARS := [
 
 ## 可选地图。
 ##
-## ⚠️ 四个几何参数必须一起改，不能只动 world_size：
-##   world_size   世界边长（米）。地形网格是 world_size+1 个顶点，即 1 m 一格。
-##   track_radius 赛道基准半径。赛道控制在 ±24% 的随机起伏内（TrackPath.generate）。
-##   rim_start    外圈山脊的起始半径。地形在 dist > rim_start 处开始隆起。
-##   rim_width    山脊从 rim_start 到完全成型的宽度。
+## ⚠️ 几何参数必须一起改，不能只动 world_size：
+##   world_size  世界边长（米）。地形网格是 world_size+1 个顶点，即 1 m 一格。
+##   basin       盆地半径（米）。赛道整个留在里面 —— 赛道要变长只能靠把盆地做大
+##               （蛇形折返得在盆地里来回掉头，见 TrackPath._serpentine_radius）。
+##   rim_start   外圈山脊的起始半径。地形在 dist > rim_start 处开始隆起。
+##   rim_width   山脊从 rim_start 到完全成型的宽度。
+##   length      目标赛道长度（米）。生成器挑最接近的（腿数, 腿间距）组合。
+##   layout      "loop"   闭合环：跑 laps 圈
+##               "sprint" 单圈：起点到终点不闭合，过完最后一个检查点即完赛
+##   laps        跑几圈（sprint 固定 1）
+##   jumps       放几个飞车跳板（只放在按玩家极速飞出去还能落在路面上的位置，放不下就少放）
+##   forks       放几条分叉路线（切发卡弯的近道：更短但更急）
 ##
-## 为什么必须一起改：山脊是「把赛道围在盆地边缘」用的。只放大 world_size 而
-## 不动 rim_start，山脊会被推到地图外面，赛道周围剩一片平地；
-## 只放大 track_radius 而不动 world_size，赛道会撞到世界边界。
-## 三者的约束是：track_radius * 1.24 + 缓冲 < rim_start < world_size * 0.5。
+## 约束：basin < rim_start < world_size * 0.5，且山脊至少有一半落在世界里面。
+## 山脊被地图边界裁掉的话盆地外面就是一片平地，开放赛道的车撞断栅栏能直接开出世界。
 const MAPS := [
 	{
+		# 沙漠：蛇形折返 + 归航道，1050 m（比旧版 564 m 长 86%）。
+		# 最急的是发卡弯（半径 20~36 m），腿上是中速 S 弯。
 		"id": "desert", "name": "map.desert", "desc": "map.desert.desc", "enabled": true,
-		"seed": 20260901, "world_size": 320.0,
-		"track_radius": 95.0, "rim_start": 126.0, "rim_width": 70.0,
+		"seed": 20260901, "world_size": 460.0,
+		"basin": 175.0, "rim_start": 193.0, "rim_width": 45.0,
+		"length": 1050.0, "layout": "loop", "laps": 3,
+		"jumps": 2, "forks": 2,
 		# 开放赛道：两侧是木栅栏，间隔排布，撞得够狠能撞断冲出去
 		"barrier": "fence",
 	},
 	{
-		# 大图：世界 400 m、赛道基准半径 118 m。赛道长 682 m（比沙漠图长 21%），
-		# 最急弯半径 52 m（比沙漠图的 35 m 缓），是更偏高速的一版布局。
+		# 峡谷：大盆地，1800 m 的长环线 —— 腿更多、归航道更长，偏高速。
 		"id": "canyon", "name": "map.canyon", "desc": "map.canyon.desc", "enabled": true,
-		"seed": 771033, "world_size": 400.0,
-		"track_radius": 118.0, "rim_start": 155.0, "rim_width": 85.0,
+		"seed": 771033, "world_size": 540.0,
+		"basin": 215.0, "rim_start": 233.0, "rim_width": 50.0,
+		"length": 1800.0, "layout": "loop", "laps": 3,
+		"jumps": 3, "forks": 3,
 		# 封闭赛道：两侧是铁栅栏，连续、撞不烂，车只能在墙里跑
 		"barrier": "railing",
+	},
+	{
+		# 荒野冲刺：**单圈**（点到点）。起点和终点在盆地两端，只跑一遍。
+		"id": "sprint", "name": "map.sprint", "desc": "map.sprint.desc", "enabled": true,
+		"seed": 424242, "world_size": 460.0,
+		"basin": 176.0, "rim_start": 194.0, "rim_width": 45.0,
+		"length": 1700.0, "layout": "sprint", "laps": 1,
+		"jumps": 3, "forks": 2,
+		"barrier": "fence",
 	},
 ]
 
