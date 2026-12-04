@@ -51,7 +51,8 @@ GATES := \
 	test_camera_views \
 	test_camera_distance \
 	test_previews \
-	test_breakable_fence
+	test_breakable_fence \
+	test_minimap
 
 # 完整门禁：CI 的 gate-full job，打 tag 时跑（耗时约 20 分钟）。
 GATES_FULL := \
@@ -130,7 +131,8 @@ help:
 	@echo "  单个门禁（名字见 make gates-list）："
 	@echo "    make test_spawn_fit / test_countdown_hold / test_track / test_maps / test_road_uv"
 	@echo "    make test_race / test_prop_collision / test_prop_slope / test_audio / test_menu / test_menu_flow"
-	@echo "    make test_pause_menu / test_pause_flow / test_i18n / test_camera_views / test_camera_distance / test_previews / test_breakable_fence"
+	@echo "    make test_pause_menu / test_pause_flow / test_i18n / test_camera_views / test_camera_distance / test_previews"
+	@echo "    make test_breakable_fence / test_minimap"
 	@echo "    make test_ai_long_run / test_ai_seeds / test_ai_hard_track / test_ai_safety"
 	@echo ""
 	@echo "诊断（只出数据，不判红）："
@@ -249,6 +251,11 @@ test_previews:
 # 可撞断栅栏门禁：开放赛道的木栅栏，撞得够狠能撞断，车冲出去但速度打折。
 test_breakable_fence:
 	@$(call RUN_GATE,test_breakable_fence,--fixed-fps 60)
+
+# 小地图投影门禁：车头朝上 + 跟随窗口的方向 / 比例 / 视点偏移。
+# 纯数学，不跑物理 —— 投影错了不会报错，只是「看着别扭」，所以必须断言。
+test_minimap:
+	@$(call RUN_GATE,test_minimap,)
 
 # AI 长跑门禁：整场 200 秒不能有车永久卡死。
 # 短跑门禁抓不到「多圈后车头横在赛道上」那类死锁，见脚本头部说明。
