@@ -48,8 +48,13 @@ uniform float edge_width = 1.0;        // 边线宽度（米）
 uniform float edge_strength = 0.88;    // 边线不透明度
 
 // 细节法线参数
-uniform float detail_scale = 0.28;     // 世界坐标 -> 贴图 uv（1/0.28 ≈ 3.6 m 一块）
-uniform float detail_strength = 0.42;  // 细节法线与几何法线的混合权重
+// 细节块的**世界尺寸**不能太小。
+// 贴图 256 px，最细的噪声周期是 4 px；块越小，这些特征在世界尺度上就越细 ——
+// 块 3.6 m 时 4 px 只合 5.6 cm，20 m 外一个特征不到一个像素，
+// 直接走样成一片「麻点」（法线走样比颜色走样刺眼得多，会闪）。
+// 6.7 m 一块 → 最细特征 21 cm，跟得上像素。
+uniform float detail_scale = 0.15;     // 世界坐标 -> 贴图 uv（1/0.15 ≈ 6.7 m 一块）
+uniform float detail_strength = 0.50;  // 细节法线与几何法线的混合权重
 uniform float detail_fade = 45.0;      // 超过这个距离细节淡出（远处会闪）
 
 // 赛道空间采样：沿赛道里程（纵向）+ 横向偏移（横向）。

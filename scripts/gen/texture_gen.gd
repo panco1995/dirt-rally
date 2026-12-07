@@ -332,7 +332,10 @@ static func sand_set(size: int = 128, seed_v: int = 11) -> Dictionary:
 		o.g = col.g
 		o.b = col.b
 		o.a = 1.0
-		o.h = c * 0.62 + b * 0.38)
+		# 高度里**不要最细的那层噪声**（t3 是 64 周期 = 4 px 一循环）：
+		# 法线贴图里 4 px 的特征在地面上只有几厘米，远处直接走样成麻点。
+		# 颜色可以有（那是「沙粒」的质感），高度不行。
+		o.h = b * 0.72 + a * 0.28)
 	return _pack_set(size, out, 2.2, 2.4, 0.95, 0.10, 0.0)
 
 
@@ -346,14 +349,16 @@ static func sand(size: int = 128, seed_v: int = 11) -> ImageTexture:
 ## 高频要碎、要硬，不能像沙地那样软塌塌的。
 static func dirt_road_set(size: int = 256, seed_v: int = 77) -> Dictionary:
 	var t1 := _tables(16, 3, seed_v)
-	var t2 := _tables(64, 2, seed_v + 13)
+	# 中期噪声用 32 周期而不是 64：64 周期在 256 px 上是 4 px 一循环，
+	# 斑块细到在地面上只有 13 cm，远处看着像电视雪花而不是土块。
+	var t2 := _tables(32, 2, seed_v + 13)
 	var t3 := _tables(128, 1, seed_v + 41)
 	var inv := 1.0 / float(size)
 	var out := _fill(size, func(x: int, y: int, o: Sample) -> void:
 		var u := (float(x) + 0.5) * inv
 		var v := (float(y) + 0.5) * inv
 		var a := _b(_pfbm(u, v, t1, 16))
-		var b := _b(_pfbm(u, v, t2, 64))
+		var b := _b(_pfbm(u, v, t2, 32))
 		var c := _b(_pfbm(u, v, t3, 128))
 		var col := Color(0.56, 0.40, 0.26).lerp(Color(0.45, 0.31, 0.19), a)
 		col = col.lerp(Color(0.33, 0.22, 0.14), smoothstep(0.62, 1.0, b) * 0.7)
@@ -362,7 +367,7 @@ static func dirt_road_set(size: int = 256, seed_v: int = 77) -> Dictionary:
 		o.g = col.g
 		o.b = col.b
 		o.a = 1.0
-		o.h = c * 0.55 + b * 0.45)
+		o.h = b * 0.68 + a * 0.32)
 	return _pack_set(size, out, 1.9, 2.6, 0.88, 0.14, 0.0)
 
 

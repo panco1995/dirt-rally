@@ -28,21 +28,44 @@ func _vert(s: Surface, p: Vector3, n: Vector3, uv: Vector2) -> void:
 	s.uvs.append(uv)
 
 
-func _tri(s: Surface, a: Vector3, b: Vector3, c: Vector3, outward: Vector3, uvs: Array) -> void:
+## 一个三角形。
+##
+## norms 是可选的**逐顶点法线**（3 个 Vector3）：
+##   给了 → 平滑着色（圆柱侧面、球面），同一个法线会平滑地过渡到相邻面
+##   不给 → 平面着色（盒子的每个面各自一个法线）
+##
+## ⚠️ 以前这个函数**只**用面法线，哪怕调用方算好了平滑法线也会被丢掉：
+## `add_cylinder` 明明算出了相邻两段的平均法线，`add_sphere` 算出了质心方向，
+## 结果全被面法线覆盖 —— 于是**所有道具都是平直着色**：
+## 10 段的圆柱看起来是十边形，球体看起来是折面纸片。
+## 「低模像 PS1」的观感多半出在这里，不是面数的问题。
+##
+## outward 只用来纠正绕序（面法线跟它反向就翻一下 b / c）。
+## 绕序翻了的话逐顶点法线也要跟着翻，否则法线会指到背面。
+func _tri(s: Surface, a: Vector3, b: Vector3, c: Vector3, outward: Vector3, uvs: Array, norms: Array = []) -> void:
 	# 保证法线朝外
 	var n := (b - a).cross(c - a)
 	if outward != Vector3.ZERO and n.dot(outward) < 0.0:
 		var tmp := b
 		b = c
 		c = tmp
+		if norms.size() == 3:
+			norms = [norms[0], norms[2], norms[1]]
 		n = -n
 	if n.length_squared() < 1e-12:
 		return
 	n = n.normalized()
+	var na := n
+	var nb := n
+	var nc := n
+	if norms.size() == 3:
+		na = norms[0]
+		nb = norms[1]
+		nc = norms[2]
 	var i := s.verts.size()
-	_vert(s, a, n, uvs[0])
-	_vert(s, b, n, uvs[1])
-	_vert(s, c, n, uvs[2])
+	_vert(s, a, na, uvs[0])
+	_vert(s, b, nb, uvs[1])
+	_vert(s, c, nc, uvs[2])
 	s.inds.append(i)
 	s.inds.append(i + 1)
 	s.inds.append(i + 2)
@@ -105,19 +128,28 @@ func add_cylinder(a: Vector3, b: Vector3, radius: float, mat: Material, segments
 	var up2 := axis.cross(right).normalized()
 	var ring_a: Array[Vector3] = []
 	var ring_b: Array[Vector3] = []
-	var norm_a: Array[Vector3] = []
 	for i in segments:
 		var ang := TAU * float(i) / float(segments)
 		var radial := right * cos(ang) + up2 * sin(ang)
 		ring_a.append(a + radial * radius)
 		ring_b.append(b + radial * rt)
-		norm_a.append(radial)
+	# 侧面法线：圆台的要按坡度倾斜，不能直接用径向。
+	# 母线方向的法线 ∝ radial * 高 + axis * (下半径 - 上半径) ——
+	# 圆柱（上下同径）退化成纯径向，锥体则明显朝上倾。
+	var side_n: Array[Vector3] = []
+	for i in segments:
+		var ang := TAU * float(i) / float(segments)
+		var radial := right * cos(ang) + up2 * sin(ang)
+		side_n.append((radial * length + axis * (radius - rt)).normalized())
 	for i in segments:
 		var j := (i + 1) % segments
 		var u0 := float(i) / float(segments)
 		var u1 := float(j) / float(segments)
-		_tri(s, ring_a[i], ring_b[i], ring_b[j], (norm_a[i] + norm_a[j]).normalized(), [Vector2(u0, 0), Vector2(u0, 1), Vector2(u1, 1)])
-		_tri(s, ring_a[i], ring_b[j], ring_a[j], (norm_a[i] + norm_a[j]).normalized(), [Vector2(u0, 0), Vector2(u1, 1), Vector2(u1, 0)])
+		# 逐顶点法线 → 侧面平滑过渡，10 段的圆柱不再是十边形
+		_tri(s, ring_a[i], ring_b[i], ring_b[j], (side_n[i] + side_n[j]).normalized(),
+			[Vector2(u0, 0), Vector2(u0, 1), Vector2(u1, 1)], [side_n[i], side_n[i], side_n[j]])
+		_tri(s, ring_a[i], ring_b[j], ring_a[j], (side_n[i] + side_n[j]).normalized(),
+			[Vector2(u0, 0), Vector2(u1, 1), Vector2(u1, 0)], [side_n[i], side_n[j], side_n[j]])
 	if cap:
 		_vert(s, a, -axis, Vector2(0.5, 0.5))
 		for i in segments:
@@ -150,6 +182,35 @@ func add_sphere(center: Vector3, radius: float, mat: Material, rings: int = 7, s
 				rad = radius * (1.0 + d * jitter)
 			row.append(center + n * rad)
 		grid.append(row)
+	# 逐顶点法线：用网格相邻点的差分算。
+	#
+	# 比「每个面一个法线」光滑（球面不再是折面纸片），
+	# 又比「纯径向」准确 —— 石头表面的起伏能正确地影响明暗，
+	# 纯径向会把那些起伏抹平，石头看起来像颗肥皂。
+	#
+	# 经线方向（g）可以环绕：第 segments 列和第 0 列是同一个位置。
+	# 纬线方向（r）到极点就断了，那里退回径向（极点只有一个方向）。
+	var gnorm: Array = []
+	for r in rings + 1:
+		var row: Array = []
+		for g in segments + 1:
+			var p: Vector3 = grid[r][g]
+			var radial := (p - center).normalized()
+			var nrm := radial
+			if r > 0 and r < rings:
+				var gm := posmod(g - 1, segments)
+				var gp := posmod(g + 1, segments)
+				var du: Vector3 = grid[r][gp] - grid[r][gm]
+				var dv: Vector3 = grid[r + 1][g] - grid[r - 1][g]
+				var cr := du.cross(dv)
+				if cr.length_squared() > 1e-12:
+					cr = cr.normalized()
+					if cr.dot(radial) < 0.0:
+						cr = -cr
+					nrm = cr
+			row.append(nrm)
+		gnorm.append(row)
+
 	for r in rings:
 		for g in segments:
 			var p0: Vector3 = grid[r][g]
@@ -158,8 +219,12 @@ func add_sphere(center: Vector3, radius: float, mat: Material, rings: int = 7, s
 			var p3: Vector3 = grid[r + 1][g]
 			var c := (p0 + p1 + p2 + p3) * 0.25
 			var out := (c - center).normalized()
-			_tri(s, p0, p1, p2, out, [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1)])
-			_tri(s, p0, p2, p3, out, [Vector2(0, 0), Vector2(1, 1), Vector2(0, 1)])
+			var n0: Vector3 = gnorm[r][g]
+			var n1: Vector3 = gnorm[r][g + 1]
+			var n2: Vector3 = gnorm[r + 1][g + 1]
+			var n3: Vector3 = gnorm[r + 1][g]
+			_tri(s, p0, p1, p2, out, [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1)], [n0, n1, n2])
+			_tri(s, p0, p2, p3, out, [Vector2(0, 0), Vector2(1, 1), Vector2(0, 1)], [n0, n2, n3])
 
 
 ## 楔形坡道（跳板）：入口边在 z=0 / y=0，沿 +Z 升到 height，出口端是立面。
