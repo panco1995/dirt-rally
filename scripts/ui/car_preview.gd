@@ -90,6 +90,16 @@ func _ready() -> void:
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	e.ambient_light_color = Color(0.58, 0.64, 0.76)
 	e.ambient_light_energy = 0.9
+	# 色调映射要跟游戏内一致（ACES），否则菜单里和赛道上看到的同一台车是两个颜色
+	e.tonemap_mode = Environment.TONE_MAPPER_ACES
+	e.tonemap_exposure = 1.0
+	# 车灯 / 金属高光的溢出，和游戏内同一套参数
+	e.glow_enabled = true
+	e.glow_intensity = 0.55
+	e.glow_strength = 1.0
+	e.glow_bloom = 0.08
+	e.glow_hdr_threshold = 1.1
+	e.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
 	env.environment = e
 	_viewport.add_child(env)
 

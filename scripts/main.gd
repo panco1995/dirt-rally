@@ -1043,13 +1043,75 @@ func _build_environment() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 1.1
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.ambient_light_energy = 0.95
+	# ACES 而不是 AgX：AgX 会把沙漠的暖橙和蓝天一起压成灰，
+	# 这个项目的美术是「高饱和低多边形」，色调映射不能替美术做决定。
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_exposure = 1.0
+
+	# --- 屏幕空间环境光遮蔽 ---
+	# 沙漠正午本来就没有强烈的明暗对比，全靠 AO 把东西「钉」在地上：
+	# 车底、栏杆底、石头底会有一圈接触暗部。没有它，所有道具都像贴片浮在沙上。
+	env.ssao_enabled = true
+	env.ssao_radius = 2.2
+	env.ssao_intensity = 3.0
+	env.ssao_power = 1.5
+	env.ssao_detail = 0.5
+	env.ssao_light_affect = 0.15
+
+	# --- 辉光 ---
+	# 只让高光溢出（车灯、反光边线、被太阳直射的沙脊），不是给整个画面加滤镜。
+	env.glow_enabled = true
+	env.glow_intensity = 0.55
+	env.glow_strength = 1.0
+	env.glow_bloom = 0.08
+	env.glow_hdr_threshold = 1.1
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
+
+	# --- 体积雾 ---
+	# 阳光穿过沙尘形成光柱 / 空气感，这是「次世代」观感里最显眼的一项。
+	# 密度要克制：雾是「穿过体积」累积的，密度一高连头顶的蓝天都会被糊成灰。
+	# 0.004 × 64 m ≈ 0.25 光学厚度 —— 远处有一点空气感，天还蓝着。
+	env.volumetric_fog_enabled = true
+	env.volumetric_fog_density = 0.004
+	env.volumetric_fog_albedo = Color(0.90, 0.82, 0.68)
+	env.volumetric_fog_anisotropy = 0.3
+	env.volumetric_fog_length = 64.0
+	env.volumetric_fog_detail_spread = 2.0
+	env.volumetric_fog_emission = Color(0.0, 0.0, 0.0)
+	env.volumetric_fog_emission_energy = 0.0
+	env.volumetric_fog_gi_inject = 0.0
+
+	# --- SDFGI：真·间接光（默认关）---
+	# 沙地会把阳光反弹回物体底部，暗部不再是死黑。
+	# 实测（1280×720）：开着 FPS 120 → 94（-22%），画面上看不出差别 ——
+	# 原因有两个：一是这个场景是「正午开阔沙漠」，直射阳光压过一切间接光；
+	# 二是 SDFGI 的探针网格跟着摄像机走，追尾视角下高速行驶还会看到间接光跳变。
+	# 留着配置：以后场景有峡谷 / 室内 / 多层结构时，这一段直接打开就有用。
+	env.sdfgi_enabled = false
+	env.sdfgi_cascades = 4
+	env.sdfgi_min_cell_size = 0.4
+	env.sdfgi_read_sky_light = true
+	env.sdfgi_bounce_feedback = 0.0
+	env.sdfgi_energy = 1.0
+	env.sdfgi_normal_bias = 1.6
+	env.sdfgi_probe_bias = 1.6
+
+	# --- 屏幕空间反射 ---
+	# 车漆 / 车窗反射地面和天空，车身不再是纯色块。
+	env.ssr_enabled = true
+	env.ssr_max_steps = 48
+	env.ssr_fade_in = 0.2
+	env.ssr_fade_out = 2.0
+	env.ssr_depth_tolerance = 0.3
+
+	# 远景雾：只管远处褪色，密度比原来低一半（有体积雾了，别再糊一层）
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.87, 0.79, 0.64)
-	env.fog_density = 0.0022
+	env.fog_density = 0.0013
 	env.fog_sun_scatter = 0.4
 	env.fog_sky_affect = 0.0
+	env.fog_aerial_perspective = 0.3
 
 	var we := WorldEnvironment.new()
 	we.name = "WorldEnvironment"
@@ -1060,9 +1122,14 @@ func _build_environment() -> void:
 	sun.name = "Sun"
 	sun.rotation_degrees = Vector3(-46, -128, 0)
 	sun.light_color = Color(1.0, 0.95, 0.86)
-	sun.light_energy = 1.15
+	sun.light_energy = 1.35
 	sun.shadow_enabled = not _no_shadow
-	sun.directional_shadow_max_distance = 150.0
+	# 4 段 CSM：近处细、远处粗，一路铺到 220 m，
+	# 远处山脊和弯道边的道具才不会「影子一刀切断」
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sun.directional_shadow_max_distance = 220.0
+	sun.directional_shadow_fade_start = 0.92
+	sun.shadow_blur = 1.1
 	add_child(sun)
 
 
@@ -1198,10 +1265,10 @@ func _print_race_state() -> void:
 		ai_dist = path.last_dist
 		ai_idx = ai_drivers[0].target_index
 	path.nearest(player.global_position.x, player.global_position.z)
-	print("[race] lap=%d/%d gate=%d hits=%d spd=%.1f | pidx=%d pprog=%.3f (raw idx=%d dist=%.1f) | ai0=%.2f aiidx=%d off=%.1f | rank=%d" % [
+	print("[race] lap=%d/%d gate=%d hits=%d spd=%.1f | pidx=%d pprog=%.3f (raw idx=%d dist=%.1f) | ai0=%.2f aiidx=%d off=%.1f | rank=%d | fps=%d" % [
 		race.completed_laps, race.total_laps, race.next_gate, race.checkpoints_hit,
 		player.speed, _player_idx, _player_progress, path.last_index, path.last_dist,
-		ai0, ai_idx, ai_dist, race.player_rank])
+		ai0, ai_idx, ai_dist, race.player_rank, Engine.get_frames_per_second()])
 
 
 func _handle_input() -> void:
