@@ -960,7 +960,7 @@ func _build_cars() -> void:
 
 	player = CarFactory.build_car(lib, _car_model, "PlayerCar") as RallyCar
 	player.is_player = true
-	player.grip = 1.0
+	player.grip = RallyCar.DEFAULT_GRIP
 	var start_idx := path.start_index
 	var sp := path.points[start_idx]
 	var stan := path.tangent_at(start_idx)
@@ -990,7 +990,7 @@ func _build_cars() -> void:
 			CarModel.convention_from_name(str(spec.get("convention", "fbx"))))
 		var car := CarFactory.build_car(lib, model, "AICar%d" % i) as RallyCar
 		car.is_player = false
-		car.grip = 1.0
+		car.grip = RallyCar.DEFAULT_GRIP
 		car.place_on_ground(Vector3(ap.x, 0, ap.z), _place_y(ap.x, ap.z), atan2(-atan.x, -atan.z),
 			path.surface_normal(idx))
 		add_child(car)

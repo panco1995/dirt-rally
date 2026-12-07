@@ -13,11 +13,12 @@ extends SceneTree
 ##   throttle  油门（省略则按速度自动维持）
 ##   steer_max 覆盖最大转向角（rad）
 ##   grip      覆盖轮胎抓地参数
-##   hb_yaw / hb_grip / hb_brake   手刹偏航力矩 / 后轮抓地 / 后轮制动力倍率
+##   hb_grip / hb_brake           手刹后轮抓地 / 后轮制动力倍率
 ##   brake_force 覆盖每轮最大制动力 (N)
 
 const G := 9.8
 const DEFAULT_STEER_MAX := 0.42
+const DEFAULT_GRIP := 1.35
 const TOP_SPEED_FRAMES := 900      ## 极速用例的加速时长（900 帧 = 15 s）
 const REVERSE_FRAMES := 600        ## 倒车用例的时长（600 帧 = 10 s，足够退到稳态）
 const KMH_100 := 27.7778           ## 100 km/h 的 m/s
@@ -25,16 +26,16 @@ const KMH_20 := 5.5556             ## 20 km/h 的 m/s（倒车加速用时按它
 
 const TESTS := [
 	{"mode": "极速"},
-	{"mode": "转向", "speed": 10.0, "steer": 0.6, "grip": 1.0},
-	{"mode": "转向", "speed": 16.0, "steer": 0.6, "grip": 1.0},
-	{"mode": "转向", "speed": 22.0, "steer": 0.6, "grip": 1.0},
-	{"mode": "转向", "speed": 28.0, "steer": 0.6, "grip": 1.0},
-	{"mode": "转向", "speed": 22.0, "steer": 1.0, "grip": 1.0},
+	{"mode": "转向", "speed": 10.0, "steer": 0.6, "grip": 1.35},
+	{"mode": "转向", "speed": 16.0, "steer": 0.6, "grip": 1.35},
+	{"mode": "转向", "speed": 22.0, "steer": 0.6, "grip": 1.35},
+	{"mode": "转向", "speed": 28.0, "steer": 0.6, "grip": 1.35},
+	{"mode": "转向", "speed": 22.0, "steer": 1.0, "grip": 1.35},
 	{"mode": "转向", "speed": 22.0, "steer": 1.0, "grip": 2.0},
 	{"mode": "手刹", "speed": 22.0, "steer": 1.0, "throttle": 0.45,
-		"hb_yaw": 1800.0, "hb_grip": 1.0},
+		"hb_grip": 0.85},
 	{"mode": "手刹", "speed": 16.0, "steer": 1.0, "throttle": 0.45,
-		"hb_yaw": 1800.0, "hb_grip": 1.0},
+		"hb_grip": 0.85},
 	{"mode": "刹车", "speed": 20.0, "steer": 0.0, "brake_force": 45.0},
 	{"mode": "倒车"},
 ]
@@ -223,7 +224,6 @@ func _record() -> void:
 		"steer": float(_cur()["steer"]) if _cur().has("steer") else 0.0,
 		"grip": _car.grip,
 		"steer_max": _car.max_steer_angle,
-		"hb_yaw": _car.handbrake_yaw,
 		"hb_grip": _car.handbrake_grip,
 		"speed": v,
 		"rate": rate,
@@ -248,11 +248,10 @@ func _record() -> void:
 func _begin_case() -> void:
 	_car.reset_to(Vector3(0, -RallyCar.REST_SAG, 0), 0.0)
 	_car.linear_velocity = Vector3.ZERO
-	_car.grip = _opt("grip", 1.0)
+	_car.grip = _opt("grip", DEFAULT_GRIP)
 	_car.max_steer_angle = _opt("steer_max", DEFAULT_STEER_MAX)
-	_car.handbrake_yaw = _opt("hb_yaw", 1800.0)
-	_car.handbrake_grip = _opt("hb_grip", 1.0)
-	_car.handbrake_brake = _opt("hb_brake", 1.4)
+	_car.handbrake_grip = _opt("hb_grip", 0.85)
+	_car.handbrake_brake = _opt("hb_brake", 1.6)
 	_car.max_brake_force = _opt("brake_force", 45.0)
 	_path = 0.0
 	_last_pos = _car.global_position
@@ -316,7 +315,7 @@ func _report() -> void:
 			continue
 		var tag := ""
 		if mode == "手刹":
-			tag = " (yaw%.0f grip%.1f)" % [float(r["hb_yaw"]), float(r["hb_grip"])]
+			tag = " (grip%.2f)" % [float(r["hb_grip"])]
 		print("  %-4s  %6.1f %5.2f   %5.2f  %7.1f   %9.3f rad/s  %8.1f m  %5.2f   %6.1f°%s" % [
 			mode, float(r["target"]), float(r["steer"]), float(r["steer_max"]),
 			float(r["speed"]), float(r["rate"]), float(r["radius"]),

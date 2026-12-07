@@ -64,7 +64,7 @@ func _start_case() -> void:
 	root.add_child(_body)
 
 	_car = CarFactory.build_default(_lib, "T")
-	_car.grip = 1.0
+	_car.grip = RallyCar.DEFAULT_GRIP
 	var idx := _path.start_index
 	var p := _path.points[idx]
 	var tan := _path.tangent_at(idx)

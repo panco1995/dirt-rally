@@ -9,7 +9,6 @@ signal broke_obstacle(strength: float)   ## 撞断了可破坏道具（木栅栏
 const DUST_SPEED_THRESHOLD := 5.0
 const WHEEL_REST := 0.20     ## 悬挂静长：轮心比悬挂挂点低多少
 const REST_SAG := 0.09        ## 静态悬架下沉量：车身原点比轮胎接地点低多少
-const STEER_REF_SPEED := 8.0  ## 低于此速度不衰减转向角（低速大角度便于越野掉头）
 const IMPACT_COOLDOWN := 0.22  ## 两次撞击音效的最小间隔（秒）
 const IMPACT_H_SPEED := 6.0    ## 单帧水平速度突变量超过此值(m/s)才判定为撞上障碍
 const IMPACT_H_FULL := 12.0    ## 单帧水平速度突变量达到此值即为满强度
@@ -22,20 +21,38 @@ const REVERSE_MAX_SPEED := 10.0
 const REVERSE_FORCE_RATIO := 0.5   ## 倒挡驱动力 = 油门的一半
 ## 参赛车的分组名：AI 的前车避让靠它找到场上的所有车。
 const GROUP_RACE_CARS := "race_cars"
-@export var handbrake_brake := 1.4  ## handbrake rear brake force (x max_brake_force)
-@export var handbrake_grip := 1.0   ## handbrake rear friction param (smaller = more slide)
-@export var handbrake_yaw := 1800.0 ## handbrake yaw assist torque
+
+## 轮胎摩擦系数（1.0 ≈ 泥地）。所有参赛车统一用这个值。
+const DEFAULT_GRIP := 1.35
+## 转向齿轮比：满舵时用掉轮胎横向能力的比例。
+## 必须 < 1：等于 1 时前轮刚好饱和，任何一点扰动就推头；留出的余量
+## 让「打到底 = 转出想要的半径」成立，这才是「转向跟手」的来源。
+const STEER_GEAR_FRACTION := 0.86
+## 手刹漂移的目标侧滑角（度）。偏航辅助把车身侧滑角拉到这个值就收力，
+## 而不是一路加力把车甩成自旋。
+const HB_SLIP_TARGET := 26.0
+## 手刹漂移偏航辅助的力矩上限 (N·m)。
+const HB_YAW_TORQUE_MAX := 2600.0
+
+@export var handbrake_brake := 1.6  ## handbrake rear brake force (x max_brake_force)
+@export var handbrake_grip := 0.85  ## handbrake rear friction param (smaller = more slide)
+@export var handbrake_kp := 140.0   ## 手刹滑角 PD 控制器比例项 (N·m per degree)
+@export var handbrake_kd := 140.0   ## 手刹滑角 PD 控制器阻尼项 (N·m per deg/s)
 
 @export var max_engine_force := 1600.0   ## 每轮驱动力（4 轮驱动 → 整车 6400 N）
 @export var max_brake_force := 45.0      ## 每轮制动力，Jolt 下 10~50 N 就接近饱和
-@export var max_steer_angle := 0.42
-@export var grip := 1.0                 ## 轮胎摩擦系数（1.0 ≈ 泥地）
+@export var max_steer_angle := 0.42      ## 低速时的绝对转角上限 (rad)
+@export var grip := DEFAULT_GRIP         ## 轮胎摩擦系数
 @export var is_player := false
 @export var drag := 3.0                 ## 空气阻力系数，给出自然极速
 @export var rolling_damp := 0.004       ## 线性阻尼，模拟泥地滚动阻力
 
 # --- 车辆物理能力（全部由 tools/bench_handling.gd 实测得到，AI 限速要用）---
-@export var max_lateral_accel := 10.0   ## 最大横向加速度 m/s²（实测 1.02 g，含下压力）
+# 注意：grip 从 1.0 提到 1.35 之后，横向能力从 1.02 g 涨到 1.19 g，
+# 这个常量必须跟着涨 —— AI 的弯道限速公式直接用它算目标速度
+# （v = safety × √(a_lat × r)）。不改的话 AI 会按旧能力限速，
+# 在新能力下显得过于保守（弯速偏低），等于白改抓地。
+@export var max_lateral_accel := 11.7   ## 最大横向加速度 m/s²（实测 1.19 g，含下压力）
 @export var max_brake_decel := 11.7     ## 最大制动减速度 m/s²
 @export var max_accel := 7.1            ## 最大加速度 m/s²（0.25 s 窗口的峰值）
 @export var top_speed := 38.5           ## 极速 m/s（实测 139 km/h）
@@ -51,6 +68,8 @@ var speed := 0.0          ## m/s
 var slip_angle := 0.0     ## 车身侧滑角（度）：速度方向与车头方向的夹角，胎噪强度靠它
 var grounded := false     ## 是否有轮胎着地（决定砂砾滚动音是否响）
 var _steer_cur := 0.0
+var _prev_slip_signed := 0.0   ## 上一帧的车身侧滑角（度），用来算滑角变化率
+var _wheelbase := 2.38    ## 轴距（米）：从轮子实际位置量出来的
 var _wheels: Array[VehicleWheel3D] = []
 var _wheel_visual: Array[MeshInstance3D] = []
 var _wheel_attach: Array[Vector3] = []
@@ -69,6 +88,8 @@ func _ready() -> void:
 	# project.godot 已把两个默认阻尼清零，这里给一个非零值就能精确控制。
 	# 0.004 对应泥地滚动阻力：35 m/s 时约 0.004×35×900 ≈ 126 N ≈ 0.014·mg。
 	linear_damp = rolling_damp
+	var front_z := 0.0
+	var rear_z := 0.0
 	for c in get_children():
 		if c is VehicleWheel3D:
 			var w := c as VehicleWheel3D
@@ -76,24 +97,65 @@ func _ready() -> void:
 			_wheels.append(w)
 			# 记录原始悬挂挂点（引擎之后会改写节点自身的 transform）
 			_wheel_attach.append(w.position)
+			if w.use_as_steering:
+				front_z = w.position.z
+			else:
+				rear_z = w.position.z
 			for gc in w.get_children():
 				if gc is MeshInstance3D:
 					_wheel_visual.append(gc as MeshInstance3D)
 					break
 		elif c is GPUParticles3D:
 			_dust.append(c as GPUParticles3D)
+	# 轴距：前后轮挂点的 z 距离。用车模自己的轮位，不用写死的常数 ——
+	# 九台车轴距不同，转向角按 1/v² 反推时轴距是除数，写死会让长车转向不足。
+	_wheelbase = maxf(absf(front_z - rear_z), 1.0)
 
 
 func _physics_process(delta: float) -> void:
 	speed = linear_velocity.length()
 	var sf := clampf(speed / 42.0, 0.0, 1.0)
 
-	# 转向角随速度按 1/v² 衰减。
-	# 物理依据：稳态转弯里 δ = L·a_lat/v²，速度翻倍时角度要缩到 1/4 才能维持同样的横向加速度。
-	# 早期用线性衰减（1-0.55·sf），16 m/s 轻打方向仍要求 2.8g，远超轮胎抓地极限，
-	# 实测必然甩尾（侧滑角 35°、速度从 16 掉到 9.9）。
-	var vr := STEER_REF_SPEED / maxf(speed, 1.5)
-	var steer_max := max_steer_angle * clampf(vr * vr, 0.0, 1.0)
+	# 车身侧滑角：速度方向与车头方向的夹角（**带符号**：正 = 车头偏向速度方向的左侧）。
+	# 胎噪强度、甩尾判定、手刹辅助都靠它 —— 普通过弯只有 0.3~3.8°，手刹甩尾能到 30° 以上。
+	# 提前算：手刹的偏航辅助要用它来决定「还甩不甩得动」。
+	var fwd := -global_transform.basis.z
+	fwd.y = 0.0
+	var vflat := linear_velocity
+	vflat.y = 0.0
+	var slip_signed := 0.0
+	if fwd.length_squared() > 0.01 and vflat.length() > 1.5:
+		var f := fwd.normalized()
+		var v := vflat.normalized()
+		slip_signed = rad_to_deg(atan2(f.cross(v).y, f.dot(v)))
+		slip_angle = absf(slip_signed)
+	else:
+		slip_angle = 0.0
+	# 滑角变化率（度/秒）：手刹 PD 控制器的 D 项要用。
+	#
+	# 不能拿「总横摆角速度」当阻尼信号：普通过弯时车本来就在转（22 m/s 稳态约 28°/s），
+	# 拿它做 D 项会把 P 项直接抵消掉 —— 手刹根本甩不起来（实测 14 m/s 滑角只有 2.6°）。
+	# D 项要盯的是「滑角本身在不在快速变大」，那才是漂移发散的速度。
+	var slip_rate := 0.0
+	if delta > 0.0001:
+		slip_rate = (slip_signed - _prev_slip_signed) / delta
+	_prev_slip_signed = slip_signed
+
+	# 转向角上限：**按轮胎横向能力反推**，而不是「固定角度 + 1/v² 衰减」。
+	#
+	# 稳态转弯里 δ = L·a_lat/v² —— 想让车能拐多急，只取决于这条弯要多少横向加速度。
+	# 老做法是给一个固定的最大转角再按 1/v² 衰减，于是「满舵对应的横向加速度」
+	# 成了跟速度无关的常数（0.42×8²/2.38 ≈ 11.3 m/s²），而轮胎只给 10.3 m/s² ——
+	# 满舵时前轮**永远是饱和的**，实测欠转向比 1.11（想转 43 m 的弯实际跑出 48 m）。
+	# 玩家感受到的就是「推头 / 转向不足」，跟打方向的力度无关。
+	#
+	# 现在反过来做：先算这条车的轮胎能给多少横向加速度（grip × g），再反推满舵需要
+	# 多少转角，留 STEER_GEAR_FRACTION 的余量。满舵时车正好走在几何半径上，不推头。
+	# 轮胎能力提高了，弯心速度自然上去（弯速 ∝ √(a_lat)）。
+	var a_cap := grip * 9.8 * STEER_GEAR_FRACTION
+	var v2 := maxf(speed * speed, 4.0)
+	var angle_needed := atan(_wheelbase * a_cap / v2)
+	var steer_max := minf(max_steer_angle, angle_needed)
 	_steer_cur = lerpf(_steer_cur, clampf(steer, -1.0, 1.0) * steer_max, 1.0 - exp(-9.0 * delta))
 	# 引擎转向角正方向为左；本脚本统一约定 steer > 0 = 右转
 	# 车身级 steering 只是给没有单独设置 steering 的轮子兜底，
@@ -144,20 +206,58 @@ func _physics_process(delta: float) -> void:
 		w.steering = -_steer_cur if w.use_as_steering else 0.0
 		var wb := brake_force
 		if handbrake and not w.use_as_steering:
-			# 手刹：后轮抱死（抓地取 handbrake_grip，默认与 grip 同值；
-			# 要让后轮真的失去侧向支撑，得把它调到 <1）
+			# 手刹：后轮抱死 + **失去侧向支撑**。
+			# 老写法 handbrake_grip 默认 1.0 —— 跟正常抓地一模一样，后轮根本没松，
+			# 所谓的「甩尾」全是靠一个恒定的假偏航力矩硬掰出来的：
+			# 侧滑角冲到 47°、假横向 2.5 g（轮胎根本给不了），车直接横过来转圈。
+			# 真正的手刹漂移 = 后轮抓地掉到远低于前轮 + 制动抱死 + 一点偏航辅助。
 			w.wheel_friction_slip = handbrake_grip
 			wb = maxf(brake_force, max_brake_force * handbrake_brake)
 		else:
 			w.wheel_friction_slip = grip
 		w.brake = wb
 
-	# 手刹甩尾：后轮抱死后侧向支撑消失，给一个与转向同向的偏航力矩，
-	# 让车尾可控地甩出去（实测 wheel_friction_slip 数值越小越滑，后轮调低即可失去侧向支撑）。
-	if handbrake and speed > 5.0:
+	# 手刹甩尾。
+	#
+	# 目标：按手刹 + 打方向 → 车尾滑出去，车停在**可控的漂移角**上，
+	# 而不是一路转到 180° 打转。三件事配合：
+	#   1) 后轮失去侧向支撑（handbrake_grip < 1）：车尾才会真的滑出去。
+	#      老写法 handbrake_grip 默认 1.0 = 跟正常抓地一样，后轮根本没松，
+	#      所谓的甩尾全是恒定假力矩硬掰出来的（实测侧滑 47°、假横向 2.5 g）。
+	#   2) 偏航辅助用 **PD 控制器**盯住目标滑角：不是「一直加力」，
+	#      而是主动把滑角拉到目标值并稳住它（带阻尼项，不会来回摆）。
+	#      只用 P 项的话车会冲过目标再荡回来；只用力矩的话就是老实现的老毛病。
+	#   3) 超过目标角度要反向刹住：不然车已经横过来了还在继续转，玩家救不回来。
+	#
+	# 为什么必须 PD：满舵时前轮产生的偏航力矩约 1 万 N·m，
+	# 单纯「甩过头给反向力矩」是按不住的（实测直接转到 180°）。
+	# 要按住就得持续输出反向力矩，也就是 PD 里的 P 项在稳态时一直在干活。
+	#
+	# 侧滑角符号：车头比速度方向偏右（= 右漂）时 slip_signed 为正，
+	# 所以「沿转向方向的漂移量」= slip_signed × 方向。
+	if handbrake and grounded and speed > 5.0:
 		var k := clampf((speed - 5.0) / 9.0, 0.0, 1.0)
-		# steer > 0 = 右转，右转对应绕 +Y 的负向旋转
-		apply_torque(Vector3.UP * (-steer) * handbrake_yaw * k)
+		# 漂移方向：优先跟转向走；没有转向输入时沿当前漂移方向收敛。
+		var dir := signf(steer)
+		if absf(dir) < 0.01:
+			dir = signf(slip_signed)
+		if absf(dir) > 0.01:
+			# 目标滑角随转向量变化：轻打方向小幅漂移，满舵才甩得开。
+			# 下限 0.35：手刹 + 一点点方向也应该有反应。
+			var tgt := HB_SLIP_TARGET * clampf(absf(steer), 0.35, 1.0)
+			var eff := slip_signed * dir          ## 当前沿 dir 方向的漂移量（度）
+			# 超过 90° 已经是打转而不是漂移了，角度折叠会让符号跳变，
+			# 这里钳住，并让它全力往回刹。
+			if absf(eff) > 90.0:
+				eff = signf(eff) * 90.0
+			var err := tgt - eff
+			# PD：P 项拉向目标，D 项抑制过冲与摆动
+			# D 项用滑角变化率（沿 dir 方向），不是总横摆角速度 —— 见 slip_rate 的说明
+			var slip_rate_dir := slip_rate * dir
+			var tq_dir := handbrake_kp * err - handbrake_kd * slip_rate_dir
+			# tq_dir > 0 = 想往 dir 方向多转；绕 +Y 的符号要乘 -dir（右转是负向）
+			var tq := -dir * tq_dir * k
+			apply_torque(Vector3.UP * clampf(tq, -HB_YAW_TORQUE_MAX, HB_YAW_TORQUE_MAX))
 
 	# 速度越高下压力越大，抓地更稳
 	if speed > 8.0:
@@ -171,18 +271,7 @@ func _physics_process(delta: float) -> void:
 	if linear_velocity.y < -1.5 and speed > 1.0:
 		apply_torque(Vector3.UP * (-steer) * 3.0)
 
-	# 车身侧滑角：速度方向与车头方向的夹角。
-	# 胎噪强度、甩尾判定都靠它——普通过弯只有 0.3~3.8°，手刹甩尾能到 30° 以上。
-	var fwd := -global_transform.basis.z
-	fwd.y = 0.0
-	var vflat := linear_velocity
-	vflat.y = 0.0
-	if fwd.length_squared() > 0.01 and vflat.length() > 1.5:
-		var f := fwd.normalized()
-		var v := vflat.normalized()
-		slip_angle = rad_to_deg(absf(atan2(f.cross(v).y, f.dot(v))))
-	else:
-		slip_angle = 0.0
+	# 车身侧滑角 slip_signed 在函数开头已经算好（手刹辅助要用）
 
 	# 是否着地
 	grounded = false
@@ -342,6 +431,9 @@ func reset_to_basis(pos: Vector3, basis: Basis) -> void:
 	angular_velocity = Vector3.ZERO
 	global_transform = Transform3D(basis, pos)
 	_steer_cur = 0.0
+	# 滑角变化率要重新起算：复位后上一帧的滑角是旧的，
+	# 不清的话手刹 PD 的 D 项会在复位后第一帧吃到巨大的假变化率。
+	_prev_slip_signed = 0.0
 
 
 ## 是否翻车（用于自动救援提示）

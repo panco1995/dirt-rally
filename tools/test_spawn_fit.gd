@@ -151,7 +151,7 @@ func _start_case() -> void:
 		push_error("物理空间里有 %d 个地形体（应为 1）—— 测试结果不可信！" % n_bodies)
 
 	_car = CarFactory.build_default(_lib, "T")
-	_car.grip = 1.0
+	_car.grip = RallyCar.DEFAULT_GRIP
 	var idx := _path.start_index
 	var p := _path.points[idx]
 	var tan := _path.tangent_at(idx)
