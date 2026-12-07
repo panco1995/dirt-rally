@@ -181,6 +181,15 @@ func _load(path: String, convention: int) -> void:
 		if absf(dy) > 0.0001:
 			_shift(Vector3(0, dy, 0))
 
+	# 车身材质：车漆 / 玻璃 / 橡胶 / 轮毂 / 灯罩各一套物理参数
+	var paint_meshes: Array = []
+	if body_mesh != null:
+		paint_meshes.append(body_mesh)
+	for w: WheelSpec in wheels:
+		if w.mesh != null:
+			paint_meshes.append(w.mesh)
+	_apply_car_paint(paint_meshes)
+
 	# 大灯 / 尾灯发光（车模的灯材质只有反照率，没有自发光）
 	if body_mesh != null:
 		_make_lights_glow(body_mesh)
@@ -700,3 +709,84 @@ static func _arr2(arrays: Array, idx: int) -> PackedVector2Array:
 static func _arri(arrays: Array, idx: int) -> PackedInt32Array:
 	var v = arrays[idx]
 	return v if v != null else PackedInt32Array()
+
+
+## 给车模的材质上「车漆」处理。
+##
+## 导进来的车模材质**粗糙度全是 1.0** —— 车漆、玻璃、橡胶、灯罩全都一个样，
+## 整台车像塑料玩具。这一步按材质名分类，各给一套物理参数。
+##
+## ⚠️ 车模**没有 UV**（颜色全靠顶点色，Quaternius 的模型就是纯顶点色的），
+## 所以贴不了法线图 / 粗糙度图，能做的只有「整片同一个物理参数」这一层。
+## 真正让车漆活过来的是 **clearcoat**（清漆层）：它在基础漫反射之上再叠一层
+## 低粗糙度的镜面瓣，SSR 又能把天空和地面反上去 —— 整片车漆立刻从塑料变成漆面。
+##
+## 材质是**导入的资源，7 台车共用同一批**，所以必须复制一份再改。
+## 车身和四个轮子共用同一批材质资源（轮子网格是从车身碎片里切出来的），
+## 所以用一份 cache：同一个原材质在所有网格上换成同一份新实例，
+## 不然车身改了轮子没改，轮毂和车身会一个亮一个哑。
+static func _apply_car_paint(meshes: Array) -> void:
+	var cache: Dictionary = {}
+	for m: ArrayMesh in meshes:
+		if m == null:
+			continue
+		for s in m.get_surface_count():
+			var mat: Material = m.surface_get_material(s)
+			if mat == null or not mat is StandardMaterial3D:
+				continue
+			var sm: StandardMaterial3D
+			if cache.has(mat):
+				sm = cache[mat]
+			else:
+				sm = (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+				_configure_car_material(sm)
+				cache[mat] = sm
+			m.surface_set_material(s, sm)
+
+
+## 按材质名给一套物理参数。
+##
+## 名字分两套（两批车模来源不同）：
+##   Quaternius FBX —— White / Blue / Yellow（车漆）、Windows、Black、Grey、
+##                      Headlights / TailLights / WhiteLights / BlueLights
+##   自制 glb        —— Pickup_Paint / Pickup_Glass / Pickup_Tire /
+##                      Pickup_Rim / Pickup_Metal / Pickup_Trim / Pickup_Headlight …
+static func _configure_car_material(sm: StandardMaterial3D) -> void:
+	var n := sm.resource_name.to_lower()
+	sm.metallic_specular = 0.5
+	if n.contains("light"):
+		# 灯罩：玻璃，很光（一会儿还会加自发光）
+		sm.roughness = 0.12
+		sm.metallic = 0.0
+		sm.metallic_specular = 0.8
+	elif n.contains("glass") or n.contains("window"):
+		# 车窗：深色玻璃。粗糙度压到很低，让它靠环境反射读出「玻璃」，
+		# 而不是靠透明度 —— 透明的车窗会露出车壳内部，反而穿帮。
+		sm.roughness = 0.06
+		sm.metallic = 0.0
+		sm.metallic_specular = 0.85
+	elif n.contains("tire") or n.contains("black"):
+		# 轮胎 + 黑色塑料件：橡胶，全哑光，一点都不反光
+		sm.roughness = 0.85
+		sm.metallic = 0.0
+	elif n.contains("rim"):
+		# 轮毂：金属
+		sm.roughness = 0.32
+		sm.metallic = 0.75
+	elif n.contains("metal"):
+		# 保险杠 / 防滚架之类的金属件
+		sm.roughness = 0.38
+		sm.metallic = 0.65
+	elif n.contains("trim") or n.contains("grey") or n.contains("gray"):
+		# 哑光件：底盘、挡泥板
+		sm.roughness = 0.62
+		sm.metallic = 0.1
+	else:
+		# 车漆：基础层中等粗糙（沙漠里跑的车不会是镜面），
+		# 上面叠一层清漆 —— clearcoat 是这里最关键的一项。
+		sm.roughness = 0.42
+		sm.metallic = 0.0
+		sm.metallic_specular = 0.6
+		sm.clearcoat_enabled = true
+		sm.clearcoat = 0.7
+		sm.clearcoat_roughness = 0.10
