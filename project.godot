@@ -35,9 +35,5 @@ window/stretch/aspect="expand"
 [rendering]
 
 rendering_device/driver.windows="d3d12"
-renderer/rendering_method="forward_plus"
 textures/vram_compression/import_etc2_astc=true
-; TAA 取代 4x MSAA：既把边缘抗锯齿做得更干净，又能把 SSAO 的噪点用时域累积抹平。
-; 用了 TAA 就不能再开 MSAA（两者互斥，MSAA 会让 TAA 的历史帧失效）。
 anti_aliasing/quality/screen_space_aa=2
-anti_aliasing/quality/msaa_3d=0

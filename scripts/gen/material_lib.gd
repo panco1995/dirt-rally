@@ -169,9 +169,13 @@ func _init(seed_v: int = 20260901) -> void:
 	gate_strip_mat.emission_energy_multiplier = 1.6
 	gate_strip_mat.roughness = 0.6
 
+	# 跳板：深色。原来的亮橙（0.93 / 0.58 / 0.12）在沙漠的强日照下整个板面反光，
+	# 看着像地上摆了一块发光的塑料板，而不是一个能开上去的跳台 —— 亮得发慌，
+	# 还把坡面本该有的明暗层次冲掉了。现在压到深棕铁皮的亮度：
+	# 远看是一块沉稳的深色楔形，近看才看得出坡面。
 	ramp_mat = StandardMaterial3D.new()
-	ramp_mat.albedo_color = Color(0.93, 0.58, 0.12)
-	ramp_mat.roughness = 0.72
+	ramp_mat.albedo_color = Color(0.20, 0.145, 0.095)
+	ramp_mat.roughness = 0.82
 	ramp_mat.metallic = 0.05
 
 	# 弯道提示牌：白底，和橙色边线区分开

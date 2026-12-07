@@ -32,7 +32,7 @@ LOG_DIR := build/logs
 # 门禁清单
 # ─────────────────────────────────────────────────────────────
 
-# 快速门禁：CI 的 gate job 每次 push / PR 都跑其中 14 个，
+# 快速门禁：CI 的 gate job 每次 push / PR 都跑其中 17 个，
 # 下面这 6 个（test_maps / test_camera_views / test_previews /
 # test_breakable_fence / test_minimap / test_checkpoints）CI 没跑，只有本地跑。
 GATES := \
@@ -41,6 +41,8 @@ GATES := \
 	test_track \
 	test_maps \
 	test_road_uv \
+	test_mesh_winding \
+	test_jump_ballistic \
 	test_race \
 	test_prop_collision \
 	test_prop_slope \
@@ -129,13 +131,14 @@ help:
 	@echo ""
 	@echo "门禁（失败会返回非零退出码）："
 	@echo "  make check         跑全部门禁（快速 + 完整），相当于本地跑一遍 CI"
-	@echo "  make gate          跑快速门禁（20 个；CI 的 gate job 只跑其中 14 个）"
+	@echo "  make gate          跑快速门禁（23 个；CI 的 gate job 只跑其中 17 个）"
 	@echo "  make gate-full     跑完整门禁（多地图 / 硬赛道 / 安全系数 + AI 长跑；CI 不跑 AI 长跑）"
 	@echo "  make headless      无头全量运行，检查 0 脚本错误"
 	@echo ""
 	@echo "  单个门禁（名字见 make gates-list）："
 	@echo "    make test_spawn_fit / test_countdown_hold / test_track / test_maps / test_road_uv"
-	@echo "    make test_race / test_prop_collision / test_prop_slope / test_audio / test_menu / test_menu_flow"
+	@echo "    make test_mesh_winding / test_jump_ballistic / test_race / test_prop_collision / test_prop_slope / test_audio"
+	@echo "    make test_menu / test_menu_flow"
 	@echo "    make test_pause_menu / test_pause_flow / test_i18n / test_camera_views / test_camera_distance / test_previews"
 	@echo "    make test_breakable_fence / test_minimap / test_checkpoints / test_time_trial"
 	@echo "    make test_ai_long_run / test_ai_seeds / test_ai_hard_track / test_ai_safety"
@@ -211,6 +214,15 @@ test_maps:
 
 test_road_uv:
 	@$(call RUN_GATE,test_road_uv,)
+
+# 网格绕序门禁：MeshBuilder 的绕序必须符合 Godot 的正面剔除约定（顺时针为正面）。
+# 绕序写反不是「看着怪」，是背面剔除把近侧半面整片剔掉 —— 跳板的坡面会消失。
+test_mesh_winding:
+	@$(call RUN_GATE,test_mesh_winding,)
+
+# 跳板弹道门禁：落点必须和解析解一致（数值解算错不会报错，只会默默放错跳板）。
+test_jump_ballistic:
+	@$(call RUN_GATE,test_jump_ballistic,)
 
 test_race:
 	@$(call RUN_GATE,test_race,--fixed-fps 60)

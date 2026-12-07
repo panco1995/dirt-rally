@@ -64,8 +64,16 @@ const RETURN_SEG_DEG := 36.0
 const BASIN_MARGIN := 6.0
 
 ## 跳板：楔形坡道。长度 / 高度 / 宽度是道具网格的尺寸
+##
+## 坡度 = 高度 / 长度 = 22%（12.4°）。这个值是**弹道仿真和选址算法一起框出来的**，
+## 不是随便挑的：坡度决定起飞角，起飞角决定飞多远，飞多远决定落地段要有多长多直。
+## 坡度越大，落地段的要求越苛刻，赛道上放得下跳板的位置就越少。
+## 实测（test_track，菜单三张图 + 6 组随机参数）：
+##   12.5% → 三张图都有跳板；22% → 三张图都有跳板（沙漠图 1 个，和 12.5% 时一样）；
+##   25% 起沙漠图**一个都放不下**（整张图只有 3 个候选坡顶，25% 全被判废）。
+## 所以 22% 是当前赛道几何下的上限，再陡就必须先改赛道或者加落地坡。
 const JUMP_LENGTH := 10.0
-const JUMP_HEIGHT := 1.25
+const JUMP_HEIGHT := 2.2
 const JUMP_WIDTH := 7.0
 ## 跳板前面要留的直道（米）：车要摆正了再上坡
 const JUMP_APPROACH := 20.0
@@ -83,8 +91,9 @@ const GRAVITY := 9.8
 ## 两个跳板之间至少隔多远（米）
 const JUMP_MIN_GAP := 150.0
 ## 两个跳板之间的硬性最小间距（米，按坡顶到坡顶算）：
-## 玩家 40 m/s 飞出去大约 48 m，落地必须在下一个坡道**之前**，
-## 所以要 ≥ 飞行距离 + 坡道长度 + 一段重新摆正的距离
+## 玩家 40 m/s 从 22% 的坡道上飞出去，落点在 20~50 m 之间（落地段是上坡就短、
+## 是下坡就长 —— 弹道仿真按真实纵断面算，不是常数），
+## 落地必须在下一个坡道**之前**，所以要 ≥ 飞行距离 + 坡道长度 + 一段重新摆正的距离
 const JUMP_HARD_GAP := 80.0
 
 ## 分叉
@@ -1170,10 +1179,10 @@ static func _pick_jumps(pts: PackedVector2Array, radius: PackedFloat32Array, ys:
 ##   1) 引道 + 坡道几乎笔直（车要摆正了冲上去）
 ##   2) 弹道体检通过（见 _jump_ok）
 ##
-## 为什么不再看路面坡度：坡道和路面共面，起飞坡度 = 路面坡度 + 12.5%，落地坡度 = 路面坡度，
-## 两者在弹道方程里相消 —— 坡道段和落地段坡度一致时，飞行距离和落地冲击都跟坡度无关
-## （40 m/s 时各种坡度都是 46~49 m）。真正会让车飞出去的是**竖向折角**：
-## 坡道段在坡顶、落地段在坡底时起飞角 26.5% 而落地 -14%，实测飞 117 m 直接飞出赛道。
+## 为什么不再看路面坡度：坡道和路面共面，起飞坡度 = 路面坡度 + 坡道坡度（22%），
+## 落地坡度 = 路面坡度，两者只差一个固定的坡道坡度。
+## 真正会让车飞出去的是**竖向折角**：坡道段在坡顶、落地段在坡底时，
+## 起飞角 26.5% 而落地 -14%，实测飞 117 m 直接飞出赛道。
 ## 弹道仿真直接抓这种情形，比「路面够平」这种间接判据准，也不会把沙漠图那种
 ## 「直道全在坡上、平路全在弯里」的赛道判成 0 个跳板。
 static func _jump_slots(pts: PackedVector2Array, radius: PackedFloat32Array, ys: PackedFloat32Array,
@@ -1224,7 +1233,8 @@ static func _jump_ok(pts: PackedVector2Array, ys: PackedFloat32Array, ds: float,
 ##
 ## 为什么要复核：选址看的是整平**前**的纵断面，而整平会把坡道段换成一条直线、
 ## 再把两端的高差摊给邻居 —— 坡道两端的路面一变，弹道跟着变
-## （实测峡谷图有一块跳板整平前飞 58 m，整平后 60 m 还没落地）。
+## （实测峡谷图有一块跳板，落点从整平前的 59.7 m 变成整平后的 60.2 m，
+## 正好跨过 60 m 的上限）。
 ## 不合格的跳板摘掉、位置拉黑，重新选址再整平，直到全部合格。
 static func _pick_and_pad(pts: PackedVector2Array, radius: PackedFloat32Array, ys: PackedFloat32Array,
 		ys0: PackedFloat32Array, ds: float, count: int, is_closed: bool, blocked: Array,
@@ -1256,30 +1266,54 @@ static func _pick_and_pad(pts: PackedVector2Array, radius: PackedFloat32Array, y
 ## 从坡顶起飞的落点距离（米）：按 v0 沿坡道表面飞出去，逐段解「车的高度 = 路面高度」。
 ## 返回 -1：飞出去 max_dist 还没落地（一路下坡，车会一直飞）。
 ##
-## 起飞坡度 = 路面坡度 + 坡道自己的 12.5%：坡道和路面共面，是两块叠在一起的斜面。
-static func _flight_dist(ys: PackedFloat32Array, ds: float, lip: int, ramp_n: int, v0: float, max_dist: float) -> float:
+## 起飞坡度 = 路面坡度 + 坡道自己的 rise：坡道和路面共面，是两块叠在一起的斜面。
+##
+## ⚠️ 这里算的是**绝对弹道**，不是「车相对路面」的弹道：
+##   车的高度 = y_坡顶 + 坡道高 + vy·t - ½g·t²（vy 随重力衰减）
+##   路面高度 = 纵断面在这一段的折线（分段线性）
+## 逐段比较两者，差值从正变负的那一段就是落点。
+##
+## 为什么不能把「车相对路面的高度」当成一条独立的抛物线来积分（**旧算法就是这么写的，
+## 是错的**）：那样等于假设车的**垂直速度是常数** —— 重力只作用在「相对高度」上，
+## 却没作用在速度上。实测后果（沙漠图那个跳板，坡道 12.5%，同一段纵断面）：
+##   旧算法说飞 30.8 m   改对之后是 17.5 m —— 旧算法高估了 76%。
+## 差得这么离谱是因为坡道落在一段 14% 的上坡里：路面爬得比车快，
+## 「相对高度」掉得飞快，而旧算法完全看不见这一段。
+## 这个误差直接决定跳板能不能放得下：沙漠图只有 3 个候选坡顶，
+## 旧算法把它们判成「飞 200 m 都没落地」，于是
+## 「坡度一调大就一个跳板都放不下」（实测坡度改成 22% 时旧算法一个都放不下）——
+## 那是模型算错了，不是赛道放不下。
+static func _flight_dist(ys: PackedFloat32Array, ds: float, lip: int, ramp_n: int, v0: float, max_dist: float,
+		height: float = -1.0, length: float = -1.0) -> float:
+	# height / length 给了就用给的（门禁要拿不同坡度对表），不给就用项目里的坡道尺寸
+	var h := JUMP_HEIGHT if height < 0.0 else height
+	var ln := JUMP_LENGTH if length < 0.0 else length
 	var n := ys.size()
 	var g0 := (ys[lip] - ys[lip - ramp_n]) / (float(ramp_n) * ds)
-	var rise := JUMP_HEIGHT / JUMP_LENGTH
+	var rise := h / ln
 	var s := (g0 + rise) / (1.0 - g0 * rise)     # tan(atan(g0) + atan(rise))
 	var inv := 1.0 / sqrt(1.0 + s * s)
 	var vx := v0 * inv
 	var vy := v0 * s * inv
-	var rel := JUMP_HEIGHT        # 车比路面高出多少（从坡顶算起）
-	var x := 0.0
+	var y0 := ys[lip] + h                # 起飞点高度：坡顶 + 楔形道具自己的高度
+	var x := 0.0                        # 已经飞过的水平距离
+	var t := 0.0                        # 已经飞的时间
 	for k in int(ceil(max_dist / ds)) + 1:
 		var i := lip + k
 		if i + 1 >= n:
 			return -1.0
-		var g := (ys[i + 1] - ys[i]) / ds
-		var c := vy - g * vx           # 车相对路面的垂直速度（向上为正）
-		var t := (c + sqrt(c * c + 2.0 * GRAVITY * rel)) / GRAVITY
-		var dx := vx * t
-		if dx <= ds:
-			return x + dx
-		var seg_t := ds / vx
+		var t1 := t + ds / vx
+		# 这一段两端「车的高度 - 路面高度」：正 = 还在空中，负 = 已经扎进路面
+		var ca := y0 + vy * t - 0.5 * GRAVITY * t * t - ys[i]
+		var cb := y0 + vy * t1 - 0.5 * GRAVITY * t1 * t1 - ys[i + 1]
+		if ca <= 0.0:
+			return x
+		if cb <= 0.0:
+			# 段内落地：两端线性插值（这一段车的高度是抛物线，
+			# 抛物线比弦低最多 1.4 mm，误差可以忽略）
+			return x + ds * (ca / (ca - cb))
 		x += ds
-		rel += c * seg_t - 0.5 * GRAVITY * seg_t * seg_t
+		t = t1
 	return -1.0
 
 

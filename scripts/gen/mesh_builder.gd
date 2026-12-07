@@ -40,15 +40,33 @@ func _vert(s: Surface, p: Vector3, n: Vector3, uv: Vector2) -> void:
 ## 10 段的圆柱看起来是十边形，球体看起来是折面纸片。
 ## 「低模像 PS1」的观感多半出在这里，不是面数的问题。
 ##
-## outward 只用来纠正绕序（面法线跟它反向就翻一下 b / c）。
-## 绕序翻了的话逐顶点法线也要跟着翻，否则法线会指到背面。
+## outward 是这个面**朝外**的方向：平面着色时它就是逐顶点法线，
+## 同时它还用来纠正绕序（见下面那段关于 Godot 正面剔除的说明）。
+##
+## ⚠️ 绕序：Godot 的正面是**顺时针**。
+## 从正面看过去，绕序是顺时针的三角形才算正面；等价说法是
+## 三角形的几何法线 (b-a)x(c-a) 指向**背面**（背对相机）时才是正面。
+## 地形网格就是按这一条建的（见 world_gen.gd 里「绕序必须是……」那段注释）。
+##
+## 所以这里让几何法线朝**里**（跟 outward 反向），逐顶点法线仍然朝外 ——
+## 光照读的是法线，跟绕序无关。
+##
+## 绕序写反的后果不是「看起来有点怪」，而是**背面剔除把整个面剔掉**：
+## 从外面看，物体只剩里面的那半面。跳板的坡面就是这样整片消失的 ——
+## 从矮处方向看过去，坡面被剔掉，只剩远端立面和两侧三角，
+## 看着像「跳台是透明的」，可车还是能开上去（碰撞体是另外算的凸包）。
+##
+## 翻绕序的时候 uv 必须跟着换位：顶点换了位置，贴图坐标不跟着换，
+## 三角形上的贴图就被拧成镜像（法线贴图也跟着错位）。
 func _tri(s: Surface, a: Vector3, b: Vector3, c: Vector3, outward: Vector3, uvs: Array, norms: Array = []) -> void:
-	# 保证法线朝外
 	var n := (b - a).cross(c - a)
-	if outward != Vector3.ZERO and n.dot(outward) < 0.0:
+	if outward != Vector3.ZERO and n.dot(outward) > 0.0:
+		# 绕序要反过来（Godot 正面是顺时针）—— 顶点、贴图坐标、逐顶点法线一起换
 		var tmp := b
 		b = c
 		c = tmp
+		var tu: Vector2 = uvs[1]
+		uvs = [uvs[0], uvs[2], tu]
 		if norms.size() == 3:
 			norms = [norms[0], norms[2], norms[1]]
 		n = -n
@@ -62,6 +80,11 @@ func _tri(s: Surface, a: Vector3, b: Vector3, c: Vector3, outward: Vector3, uvs:
 		na = norms[0]
 		nb = norms[1]
 		nc = norms[2]
+	elif outward != Vector3.ZERO:
+		# 平面着色：法线取朝外的那一个（几何法线现在朝里，不能直接用）
+		na = outward.normalized()
+		nb = na
+		nc = na
 	var i := s.verts.size()
 	_vert(s, a, na, uvs[0])
 	_vert(s, b, nb, uvs[1])
