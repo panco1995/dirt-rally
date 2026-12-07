@@ -631,34 +631,12 @@ func _show_page(page: int) -> void:
 		# 先摆上当前选中的车
 		_preview_car(_car_id)
 		_refresh_car_page()
-		# 焦点要落在**当前选中的那台车**上，不能是列表第一台：
-		# 焦点事件会触发 on_focus → _preview_car，
-		# 焦点停在第一台的话，预览会被改回第一台车 ——
-		# 表现就是「高亮的是越野皮卡，右边却还是 SUV」。
-		_focus_item(Page.CAR, CARS, "id", _car_id)
 		return
 	elif page == Page.MAP:
 		_preview_map(_map_id)
 		_refresh_map_page()
-		_focus_item(Page.MAP, MAPS, "id", _map_id)
 		return
-	_focus_first(page)
-
-
-## 把焦点落到列表里**当前选中的那一项**（而不是第一项）。
-##
-## 为什么：选项的 on_focus 会刷新右侧预览，焦点在谁身上，预览就显示谁。
-## 页面打开时如果焦点默认落在第一项，预览会被改回第一项 ——
-## 高亮的那台车和预览里的车对不上。
-func _focus_item(page: int, table: Array, key: String, id: String) -> void:
-	var btns: Array = _buttons.get(page, [])
-	for i in mini(btns.size(), table.size()):
-		if str(table[i][key]) == id:
-			var b := btns[i] as Button
-			if b != null and not b.disabled:
-				b.grab_focus()
-				return
-	_focus_first(page)
+	# **不自动聚焦任何一项**（见 _focus_edge 的注释）。
 
 
 ## 某些页面的内容依赖运行时状态（当前绑定、当前难度），切页时刷新
@@ -756,10 +734,37 @@ func _refresh_texts() -> void:
 	_refresh_map_page()
 
 
-func _focus_first(page: int) -> void:
-	for b in (_buttons.get(page, []) as Array):
+## 把焦点落到这一页的第一个（from_end = false）或最后一个可用按钮上。
+##
+## **只在玩家主动按方向键 / Enter 时才调**（见 _unhandled_input）。
+##
+## 为什么页面打开时不自动聚焦：早先每页打开都会 grab_focus 第一项，
+## 于是**每页的第一项**都自带一层 focus 底色，看上去像被特殊对待
+## （第一版是根 4px 橙边，后来改成淡底色，还是嫌第一项跟别人不一样）。
+## 现在打开页面时所有选项长得一模一样，焦点由玩家自己用方向键带进来。
+##
+## 注意 Godot 的方向键导航**只在已经有焦点时**才工作：
+## 焦点为空时按 ↓ 什么都不会发生（实测），所以得手动把焦点放上去。
+func _focus_edge(page: int, from_end: bool) -> void:
+	var btns: Array = _buttons.get(page, [])
+	var n := btns.size()
+	for k in n:
+		var i := (n - 1 - k) if from_end else k
+		var b := btns[i] as Button
+		if b != null and not b.disabled:
+			b.grab_focus()
+			return
+
+
+## 触发这一页第一个可用按钮（相当于「焦点在第一项 + 按下 Enter」）。
+##
+## 页面不再自动聚焦，所以「打开菜单直接按 Enter」这条路得自己接上，
+## 否则键盘玩家连主菜单都出不去。
+func _activate_first(page: int) -> void:
+	var btns: Array = _buttons.get(page, [])
+	for b in btns:
 		if b is Button and not (b as Button).disabled:
-			(b as Button).grab_focus()
+			(b as Button).pressed.emit()
 			return
 
 
@@ -1144,7 +1149,29 @@ func _input(event: InputEvent) -> void:
 
 
 ## Esc：关掉捕获 / 弹出上一层
+##
+## 另外还接管了「没有焦点时」的键盘操作 —— 页面不再自动聚焦
+## （打开菜单时第一项不该比别人特殊），但键盘还得能用：
+## Godot 的方向键导航**只在已经有焦点时**才工作，
+## 焦点为空时按 ↓ 什么都不会发生（实测）。所以这里手动把焦点带进来。
+##
+## Enter 同理：以前焦点默认在第一项，按 Enter 直接就是「第一项」；
+## 现在没焦点了，这里直接触发第一项，动作跟以前一模一样。
 func _unhandled_input(event: InputEvent) -> void:
+	if visible and _capturing.is_empty() and get_viewport().gui_get_focus_owner() == null:
+		if event.is_action_pressed("ui_down"):
+			_focus_edge(current_page(), false)
+			get_viewport().set_input_as_handled()
+			return
+		if event.is_action_pressed("ui_up"):
+			_focus_edge(current_page(), true)
+			get_viewport().set_input_as_handled()
+			return
+		if event.is_action_pressed("ui_accept"):
+			_activate_first(current_page())
+			get_viewport().set_input_as_handled()
+			return
+
 	# 暂停模式：Esc 在「设置 / 控制 / 难度」里是退回上一层，
 	# 到了「暂停」页（根页面）就是继续游戏。
 	if mode == Mode.PAUSE:

@@ -199,6 +199,7 @@ func _run_checks() -> void:
 	_check_rebuild_no_growth()
 	_check_navigation()
 	_check_time_trial_flow()
+	_check_focus_behavior()
 	_check_escape_goes_back()
 	_check_rebind()
 	_check_persistence()
@@ -431,6 +432,70 @@ func _check_time_trial_flow() -> void:
 		_fail("时间赛的 start_game config 里 mode 应该是 time，实际 %s" % str(_start_config))
 		return
 	_ok("流程走通：时间赛 → 选车(确定) → 选地图(确定) → start_game(mode=time)")
+
+
+## 焦点行为：**打开页面时任何一项都不该带焦点样式**，方向键 / Enter 照常能用。
+##
+## 为什么要守住：早先每页打开都会 grab_focus 第一项，于是每页第一项都自带
+## 一层 focus 底色，看上去像被特殊对待（第一版是根 4px 橙边）。
+## 用户明确要求去掉这个 —— 「菜单的第一项都会有特殊样式，不需要」。
+##
+## 但焦点不能就此没了：Godot 的方向键导航**只在已经有焦点时**才工作，
+## 焦点为空时按 ↓ 什么都不会发生（实测）。所以菜单自己接管了方向键和 Enter。
+func _check_focus_behavior() -> void:
+	# 1. 逐页检查：进页面时没有焦点落在任何按钮上
+	for p in [GameMenu.Page.MAIN, GameMenu.Page.MODE, GameMenu.Page.SETTINGS,
+			GameMenu.Page.LANGUAGE, GameMenu.Page.DIFFICULTY, GameMenu.Page.CAR,
+			GameMenu.Page.MAP]:
+		_menu.goto_page(_page_name(p))
+		var f := root.gui_get_focus_owner()
+		if f != null and f is Button and _menu._buttons.has(p) \
+				and (_menu._buttons[p] as Array).has(f):
+			_fail("进页面时第一项「%s」上带着焦点（用户要求：第一项不该有特殊样式）" % f.text)
+			return
+	_ok("每一页打开时都没有焦点落在选项上（第一项不再有特殊样式）")
+
+	# 2. 没有焦点时按 ↓：焦点要落到这一页的第一个按钮上
+	_menu.goto_page("main")
+	var ev_down := InputEventKey.new()
+	ev_down.keycode = KEY_DOWN
+	ev_down.pressed = true
+	_menu._unhandled_input(ev_down)
+	var f2 := root.gui_get_focus_owner()
+	if f2 == null:
+		_fail("没有焦点时按 ↓ 没有把焦点带进菜单（键盘就废了）")
+		return
+	if f2 != _menu._buttons[GameMenu.Page.MAIN][0]:
+		_fail("按 ↓ 之后焦点不在第一项上，而在 %s" % f2.name)
+		return
+	_ok("没有焦点时按 ↓ 能把焦点落到第一项（键盘导航还活着）")
+
+	# 3. 没有焦点时按 Enter：等价于「第一项」，跟以前自动聚焦时的行为一致
+	_menu.goto_page("main")
+	# 上一步 grab_focus 留下的焦点得先放掉 —— 这里要测的正是「没有焦点」这条路
+	root.gui_release_focus()
+	var ev_ok := InputEventKey.new()
+	ev_ok.keycode = KEY_ENTER
+	ev_ok.pressed = true
+	_menu._unhandled_input(ev_ok)
+	if _current_page() != GameMenu.Page.MODE:
+		_fail("没有焦点时按 Enter 应该触发第一项（进模式页），实际在 %d" % _current_page())
+		return
+	_ok("没有焦点时按 Enter 触发第一项（跟以前自动聚焦的行为一致）")
+
+
+## 页码 -> 门禁里用的页面名
+func _page_name(p: int) -> String:
+	match p:
+		GameMenu.Page.MAIN: return "main"
+		GameMenu.Page.MODE: return "mode"
+		GameMenu.Page.CAR: return "car"
+		GameMenu.Page.MAP: return "map"
+		GameMenu.Page.SETTINGS: return "settings"
+		GameMenu.Page.CONTROLS: return "controls"
+		GameMenu.Page.DIFFICULTY: return "difficulty"
+		GameMenu.Page.LANGUAGE: return "language"
+	return "main"
 
 
 func _check_escape_goes_back() -> void:
