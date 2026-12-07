@@ -498,79 +498,9 @@ def build_van():
                    preview_cam_loc=(4.8, 5.6, 2.8))
 
 
-def build_tanker():
-    """油罐卡车：驾驶室 + 罐体 + 后双胎。
-
-    这台是**路障**用的（当玩家车开太大了，AI 的走线和物理都是按小车调的）。
-    7 m 的车身放在 12 m 的可跑走廊里，一眼就能看见，也撞得爽。
-    """
-    reset_scene()
-    paint = make_material("Tanker_CabPaint", (0.58, 0.16, 0.12), roughness=0.6)
-    tank = make_material("Tanker_Tank", (0.76, 0.76, 0.74), roughness=0.55, metallic=0.15)
-    dark = make_material("Tanker_Trim", (0.12, 0.13, 0.14), roughness=0.8)
-    metal = make_material("Tanker_Metal", (0.38, 0.39, 0.42), roughness=0.45, metallic=0.6)
-    glass = make_material("Tanker_Glass", (0.16, 0.24, 0.31), roughness=0.10)
-    tire = make_material("Tanker_Tire", (0.05, 0.05, 0.055), roughness=0.94)
-    rim = make_material("Tanker_Rim", (0.55, 0.57, 0.60), roughness=0.4, metallic=0.7)
-    head = make_material("Tanker_Headlight", (1.0, 0.95, 0.80), roughness=0.2,
-                         emission=(1.0, 0.92, 0.72), emission_strength=2.2)
-    tail = make_material("Tanker_Taillight", (0.72, 0.10, 0.06), roughness=0.25,
-                         emission=(1.0, 0.14, 0.07), emission_strength=1.6)
-
-    # 驾驶室
-    prism("Cab", [
-        (3.45, 0.80), (3.45, 1.06), (3.28, 1.30), (2.42, 1.46),
-        (1.30, 2.50), (1.16, 2.54), (1.14, 0.80),
-    ], 2.30, paint)
-
-    # 大梁 + 罐体（罐体压在驾驶室后面，不要跟驾驶室互相穿插）
-    # 大梁的前后端跟保险杠对齐：早先大梁比后保险杠还长出 0.5 m，
-    # 看着像拖了根钩子，碰撞盒也被撑得比车还长。
-    box("Chassis", (0.0, 0.14, 0.95), (2.20, 6.32, 0.26), dark)
-    cylinder("Tank", (0.0, -0.70, 1.95), 0.95, 3.60, tank, axis="Y", verts=16)
-    cylinder("TankCapFront", (0.0, 1.20, 1.95), 0.78, 0.30, tank, axis="Y", verts=16)
-    cylinder("TankCapRear", (0.0, -2.60, 1.95), 0.78, 0.30, tank, axis="Y", verts=16)
-    for y in (-2.10, -0.70, 0.70):
-        cylinder("TankStrap", (0.0, y, 1.95), 0.98, 0.10, metal, axis="Y", verts=16)
-    box("TankTopRail", (0.0, -0.70, 2.88), (0.10, 3.30, 0.08), metal)
-    box("TankLadder", (0.62, -0.70, 2.60), (0.08, 0.10, 1.00), metal)
-
-    box("BumperFront", (0.0, 3.50, 0.66), (2.34, 0.16, 0.34), metal, bevel=0.03)
-    box("BumperRear", (0.0, -2.95, 0.80), (2.30, 0.14, 0.28), metal, bevel=0.03)
-    box("Grille", (0.0, 3.44, 1.14), (1.60, 0.06, 0.30), dark)
-    box("HeadlightL", (0.86, 3.42, 1.16), (0.34, 0.08, 0.18), head)
-    box("HeadlightR", (-0.86, 3.42, 1.16), (0.34, 0.08, 0.18), head)
-    box("TaillightL", (0.98, -2.92, 1.10), (0.22, 0.06, 0.30), tail)
-    box("TaillightR", (-0.98, -2.92, 1.10), (0.22, 0.06, 0.30), tail)
-    # 排气管在驾驶室**后面**（贴着驾驶室后壁），不是杵在挡风玻璃前面
-    cylinder("ExhaustStack", (1.10, 1.02, 1.80), 0.075, 1.80, metal, axis="Z", verts=10)
-    box("MudflapL", (0.92, -2.85, 0.42), (0.60, 0.04, 0.50), dark)
-    box("MudflapR", (-0.92, -2.85, 0.42), (0.60, 0.04, 0.50), dark)
-
-    quad("Windshield",
-         (-1.00, 2.42, 1.46), (1.00, 2.42, 1.46), (0.96, 1.32, 2.46), (-0.96, 1.32, 2.46),
-         glass, offset=(0.0, 0.016, 0.018))
-    cab_win = [(2.30, 1.52), (1.42, 2.40), (1.20, 2.42), (1.22, 1.52)]
-    side_panel("WindowCabL", cab_win, 1.165, glass)
-    side_panel("WindowCabR", cab_win, -1.165, glass)
-
-    # 六轮：前二 + 后四（双胎）
-    add_wheels("Wheel", [
-        ("FL", (-0.94, 2.55, 0.55)), ("FR", (0.94, 2.55, 0.55)),
-        ("RL1", (-0.78, -1.10, 0.55)), ("RL2", (-1.16, -1.10, 0.55)),
-        ("RR1", (0.78, -1.10, 0.55)), ("RR2", (1.16, -1.10, 0.55)),
-        ("RL3", (-0.78, -2.20, 0.55)), ("RL4", (-1.16, -2.20, 0.55)),
-        ("RR3", (0.78, -2.20, 0.55)), ("RR4", (1.16, -2.20, 0.55)),
-    ], 0.55, 0.32, tire, rim)
-
-    export_vehicle("TankerTruck", preview_cam_target=(0.0, 0.3, 1.40),
-                   preview_cam_loc=(6.6, 7.4, 3.4), preview_res=(1100, 620))
-
-
 def main():
     build_pickup()
     build_van()
-    build_tanker()
     print("[vehicles] 全部完成")
 
 

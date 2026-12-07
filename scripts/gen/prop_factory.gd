@@ -279,20 +279,6 @@ const SHAPE_IRON_RAILING := {"kind": SHAPE_BOX, "size": Vector3(0.18, 1.10, 3.40
 ## 跳板：楔形凸包。size = (宽, 高, 长)，入口边在 z=0 / y=0，沿 +Z 升到 height。
 ## 不能用盒子：盒子会把坡道上方的空间也占掉，车从坡顶飞出去时会被空气墙挡住。
 const SHAPE_RAMP := {"kind": SHAPE_CONVEX, "size": Vector3(TrackPath.JUMP_WIDTH, TrackPath.JUMP_HEIGHT, TrackPath.JUMP_LENGTH), "offset": Vector3.ZERO}
-## 油罐卡车（自制车模当路障）。
-##
-## 尺寸是**实测**出来的，不是估的：
-##   CarModel.load_static_mesh("res://assets/vehicles/TankerTruck.glb",
-##       CarModel.Convention.GAME, PI).get_aabb()
-##   → X[-1.326, 1.326] Y[0.000, 3.100] Z[-3.020, 3.580]
-##   （Y 的 3.10 是罐顶那架梯子，盒只罩到罐顶 2.90 就行）
-##
-## 盒必须罩住整台车：车头车尾差一点，车就会先穿进车身一截才被挡住。
-## 宽度取 2.60（比轮距 2.653 略窄一点 —— 贴着车身擦过去时，
-## 少半米「空气墙」比多一厘米的穿插好）。
-const SHAPE_TANKER := {"kind": SHAPE_BOX, "size": Vector3(2.60, 2.90, 6.60), "offset": Vector3(0.0, 1.45, 0.28)}
-## 油罐车实际车长（米）：摆放时按它量地面坡度，车头车尾同时贴地
-const TANKER_LEN := 6.60
 ## 分叉口留空距离（米）：一条边上的道具离**另一条边**的中心线比这更近就不放。
 ## 路面半宽 4 m、护栏在 6 m —— 7.5 m 保证护栏不会横在岔路上，也不会压在岔路的路面上。
 const FORK_CLEAR := 7.5
@@ -695,27 +681,6 @@ static func prop_types(lib: MaterialLib, seed_v: int, world_size: float, heights
 			"shape": SHAPE_RAMP,
 			"place": func() -> Dictionary:
 				return jump_ramps(pt),
-		},
-		# 油罐卡车：路边的大型路障 / 地标。
-		#
-		# 模型是自己用 Blender 导出的（assets/vehicles/TankerTruck.glb），
-		# 整块网格 + 一个扁盒碰撞体当路障。
-		#
-		# 为什么摆在 13 m：木栅栏在 6.0 m、旗杆在 19 m，
-		# 13 m 正好卡在两者之间 —— 车要主动往沙漠里开才会撞上它。
-		# 转 180°（PI）是让车头顺着赛道方向，摆放基向量把局部 +Z 对齐赛道切线，
-		# 而车头是局部 -Z。
-		{
-			"name": "TankerTrucks",
-			"label": "油罐车",
-			"mesh": func() -> ArrayMesh:
-				return CarModel.load_static_mesh("res://assets/vehicles/TankerTruck.glb",
-					CarModel.Convention.GAME, PI),
-			"shape": SHAPE_TANKER,
-			"place": func() -> Dictionary:
-				# slope_len 传车长（6.6 m）：量的是**这段车自己两端**的地面高度差，
-				# 车头车尾才能同时贴地（跟护栏一个道理）。
-				return along_path(pt, hs, rs, ws, 13.0, 70, true, false, 1.0, 0.0, true, TANKER_LEN),
 		},
 	]
 

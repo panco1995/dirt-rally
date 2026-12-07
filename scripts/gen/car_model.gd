@@ -39,9 +39,13 @@ const FLIP := PI
 ##           FBX 节点自带 -90°X / -180°Y 的旋转，Godot 导入后是 Y-up、车头 +Z，
 ##           所以还要在根空间补一个 180° 的 Y 翻转（见 FLIP）。
 ##
-##   GAME —— 自己用 Blender 导出的 glb（assets/vehicles/）。导出时就把
-##           车头摆在 -Z、地面摆在 y=0，Godot 导入后已经是游戏约定，
-##           一个字都不用改。**翻了就反了**（车头朝 +Z，AI 会倒着开）。
+##   GAME —— 本项目自己用 Blender 导出的 glb（assets/vehicles/：越野皮卡 /
+##           补给厢式车）。导出时就把车头摆在 -Z、地面摆在 y=0，
+##           Godot 导入后已经是游戏约定，一个字都不用改。
+##           **翻了就反了**（车头朝 +Z，AI 会倒着开）。
+##
+##           导出时按游戏约定摆好，轮心也能直接取节点变换
+##           （FBX 的节点位置带着 Z-up 旋转，不可靠）。
 enum Convention {
 	FBX,
 	GAME,
