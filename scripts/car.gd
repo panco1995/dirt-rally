@@ -76,6 +76,7 @@ var _wheel_attach: Array[Vector3] = []
 var _dust: Array[GPUParticles3D] = []
 var _prev_vel := Vector3.ZERO
 var _impact_timer := 0.0
+var tire_marks: TireMarks = null   ## 胎痕收集器（可空 = 不留痕）
 var _lock_pose := false        ## 是否锁死位姿（倒计时期间；比赛结束时只抱死轮子，让车自然减速）
 var _hold_pos := Vector3.ZERO
 var _hold_basis := Basis()
@@ -301,6 +302,7 @@ func _physics_process(delta: float) -> void:
 
 	# 轮胎外观与物理步同帧更新：接触信息与车身 transform 属于同一 tick，不会错位
 	_update_wheel_visuals()
+	_update_tire_marks()
 
 	# 停稳后自动锁住位姿：抱死轮子锁不住坡道，车停下后仍会以 3.4 cm/s 慢慢往后溜
 	# （见 park 的注释）。比赛结束时用这个：车先自然滑行减速，停下就不再动。
@@ -329,6 +331,38 @@ func _emit_impact(strength: float) -> void:
 		return
 	_impact_timer = IMPACT_COOLDOWN
 	impact.emit(strength)
+
+
+## 留胎痕：车轮在**横向**滑出去的时候才留。
+##
+## 判据用「速度在车体右向上的分量」：
+##   车头指向与行进方向一致 → 分量接近 0 → 正常跑，不留痕
+##   车头指向和行进方向差得多 → 分量大 → 正在甩尾，留痕
+##
+## 留痕的位置用**轮子的真实接触点**（不是轮心），
+## 这样上下坡时痕会贴在坡面上而不是浮空。
+func _update_tire_marks() -> void:
+	if tire_marks == null:
+		return
+	var vel := linear_velocity
+	var vh := Vector3(vel.x, 0.0, vel.z)
+	var speed_h := vh.length()
+	if speed_h < 1.2:
+		return
+	var travel := vh / speed_h
+	# 横向滑移速度（车体右向量上的速度分量）
+	var lateral := absf(vel.dot(global_transform.basis.x))
+	var strength := clampf((lateral - 1.2) / 6.0, 0.0, 1.0)
+	if strength <= 0.02:
+		return
+	for i in _wheels.size():
+		var w := _wheels[i]
+		if not w.is_in_contact():
+			continue
+		var n := w.get_contact_normal()
+		if n.length_squared() < 0.0001:
+			n = Vector3.UP
+		tire_marks.emit(w.get_contact_point(), n, travel, strength)
 
 
 ## 轮胎外观跟随真实接触点：接地时按接触法线摆放，离地时按悬挂自然下垂。

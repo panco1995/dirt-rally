@@ -49,6 +49,7 @@ var hud: RaceHUD
 var camera: CameraRig
 var player: RallyCar
 var ai_cars: Array[RallyCar] = []
+var tire_marks: TireMarks = null   ## 胎痕收集器（整个场景一个 draw call）
 var ai_drivers: Array[AIDriver] = []
 var gates: Array[Area3D] = []
 ## 检查点数量。门禁按这个数核对。
@@ -972,8 +973,19 @@ func _build_cars() -> void:
 		push_error("车模载入失败：%s" % _car_path)
 		return
 
+	# 胎痕收集器：所有车共用一个 MultiMesh（整个场景一个 draw call）。
+	# 先清空 —— 换图 / 重开比赛时上一场的痕不能留着。
+	if tire_marks == null:
+		tire_marks = TireMarks.new()
+		tire_marks.name = "TireMarks"
+		add_child(tire_marks)
+	tire_marks.path = path
+	tire_marks.road_half_width = WorldGen.ROAD_HALF_WIDTH
+	tire_marks.clear_marks()
+
 	player = CarFactory.build_car(lib, _car_model, "PlayerCar") as RallyCar
 	player.is_player = true
+	player.tire_marks = tire_marks
 	player.grip = RallyCar.DEFAULT_GRIP
 	var start_idx := path.start_index
 	var sp := path.points[start_idx]
@@ -1007,6 +1019,7 @@ func _build_cars() -> void:
 			CarModel.convention_from_name(str(spec.get("convention", "fbx"))))
 		var car := CarFactory.build_car(lib, model, "AICar%d" % i) as RallyCar
 		car.is_player = false
+		car.tire_marks = tire_marks
 		car.grip = RallyCar.DEFAULT_GRIP
 		car.place_on_ground(Vector3(ap.x, 0, ap.z), _place_y(ap.x, ap.z), atan2(-atan.x, -atan.z),
 			path.surface_normal(idx))
