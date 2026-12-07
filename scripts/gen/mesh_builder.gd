@@ -80,9 +80,12 @@ func _tri(s: Surface, a: Vector3, b: Vector3, c: Vector3, outward: Vector3, uvs:
 ##
 ##   0.5 = 一张贴图铺 2 m。木纹的年轮是沿着面内的 u 方向走的，
 ##   横杆的长边正好是 u → 木纹顺着杆子长，跟真木头一样。
-func add_box(center: Vector3, size: Vector3, mat: Material, basis: Basis = Basis.IDENTITY, uv_scale: float = 0.5) -> void:
+func add_box(center: Vector3, size: Vector3, mat: Material, basis: Basis = Basis.IDENTITY, uv_scale: float = 0.5, bevel: float = 0.0) -> void:
 	var s := _surf_for(mat)
 	var h := size * 0.5
+	if bevel > 0.0001:
+		_add_beveled_box(s, center, size, mat, basis, uv_scale, bevel)
+		return
 	# 每项: 法线, 切向u, 切向v, 法线半长, u半长, v半长
 	var faces := [
 		[Vector3(0, 0, 1), Vector3(1, 0, 0), Vector3(0, 1, 0), h.z, h.x, h.y],
@@ -110,6 +113,124 @@ func add_box(center: Vector3, size: Vector3, mat: Material, basis: Basis = Basis
 		]
 		_tri(s, corners[0], corners[1], corners[2], n, [uvc[0], uvc[1], uvc[2]])
 		_tri(s, corners[0], corners[2], corners[3], n, [uvc[0], uvc[2], uvc[3]])
+
+
+## 带倒角的盒体。
+##
+## 倒角把 90° 的硬棱切成一条窄的斜面。为什么要花这个代价：
+##   硬棱在低模上是「高光断裂」的元凶 —— 一个锐利的亮线把面切成两半，
+##   棱两边一亮一暗，整块东西看着像折纸而不是实体。
+##   加了法线贴图之后更明显：贴图给了细节，但棱还是断的。
+##
+## 几何：6 个缩进的面 + 12 条棱的四边形 + 8 个角的三角形，
+## 三角面数 12 → 44。棱和角的法线是相邻面的法线之和（归一化）。
+##
+## 只给**看得见的**大盒体开（废车壳、提示牌、铁栅栏）——
+## 栅栏横杆只有 5 cm 厚，倒角在那儿根本看不出来，纯属白加面数。
+func _add_beveled_box(s: Surface, center: Vector3, size: Vector3, mat: Material, basis: Basis, uv_scale: float, bevel: float) -> void:
+	var h := size * 0.5
+	# 倒角不能吃掉半个盒子，否则核心盒会翻面
+	var c := minf(bevel, minf(h.x, minf(h.y, h.z)) * 0.49)
+	var cx := maxf(h.x - c, 0.001)
+	var cy := maxf(h.y - c, 0.001)
+	var cz := maxf(h.z - c, 0.001)
+
+	# --- 6 个面：每个面在两个方向上缩进 c ---
+	# 每项: 法线, 切向u, 切向v, 法线半长, u半长, v半长
+	var faces := [
+		[Vector3(0, 0, 1), Vector3(1, 0, 0), Vector3(0, 1, 0), h.z, cx, cy],
+		[Vector3(0, 0, -1), Vector3(-1, 0, 0), Vector3(0, 1, 0), h.z, cx, cy],
+		[Vector3(1, 0, 0), Vector3(0, 0, -1), Vector3(0, 1, 0), h.x, cz, cy],
+		[Vector3(-1, 0, 0), Vector3(0, 0, 1), Vector3(0, 1, 0), h.x, cz, cy],
+		[Vector3(0, 1, 0), Vector3(1, 0, 0), Vector3(0, 0, -1), h.y, cx, cz],
+		[Vector3(0, -1, 0), Vector3(1, 0, 0), Vector3(0, 0, 1), h.y, cx, cz],
+	]
+	for f in faces:
+		var n: Vector3 = f[0]
+		var u: Vector3 = f[1]
+		var v: Vector3 = f[2]
+		var hn: float = f[3]
+		var hu: float = f[4]
+		var hv: float = f[5]
+		var su := 2.0 * hu * uv_scale
+		var sv := 2.0 * hv * uv_scale
+		var uvc := [Vector2(0, 0), Vector2(su, 0), Vector2(su, sv), Vector2(0, sv)]
+		var corners: Array[Vector3] = [
+			center + basis * (n * hn - u * hu - v * hv),
+			center + basis * (n * hn + u * hu - v * hv),
+			center + basis * (n * hn + u * hu + v * hv),
+			center + basis * (n * hn - u * hu + v * hv),
+		]
+		_tri(s, corners[0], corners[1], corners[2], n, [uvc[0], uvc[1], uvc[2]])
+		_tri(s, corners[0], corners[2], corners[3], n, [uvc[0], uvc[2], uvc[3]])
+
+	# --- 12 条棱 ---
+	# 每条棱由两个轴的符号定，第三个轴是棱的方向。
+	# 棱的四边形：一侧贴 X/Y 面，另一侧贴 Y/Z 面，法线是两个面法线之和。
+	var half := h
+	var cv := Vector3(cx, cy, cz)
+	var ch := Vector3(half.x, half.y, half.z)
+	for ax in 3:
+		for s1 in [-1.0, 1.0]:
+			for s2 in [-1.0, 1.0]:
+				# ax = 棱的延伸方向，s1 / s2 = 另外两个轴的符号
+				var others: Array = []
+				for k in 3:
+					if k != ax:
+						others.append(k)
+				# 棱的法线 = 两个相邻面法线之和（归一化）
+				var nrm := Vector3.ZERO
+				nrm[others[0]] = s1
+				nrm[others[1]] = s2
+				nrm = nrm.normalized()
+				var q := _bevel_edge_quads(ch, cv, others, s1, s2, ax)
+				var e1: Vector3 = q[0]
+				var e2: Vector3 = q[1]
+				var e3: Vector3 = q[2]
+				var e4: Vector3 = q[3]
+				var lu := 2.0 * cv[ax] * uv_scale
+				var lv := c * uv_scale
+				var euv := [Vector2(0, 0), Vector2(lu, 0), Vector2(lu, lv), Vector2(0, lv)]
+				var w0 := center + basis * e1
+				var w1 := center + basis * e2
+				var w2 := center + basis * e3
+				var w3 := center + basis * e4
+				_tri(s, w0, w1, w2, nrm, [euv[0], euv[1], euv[2]])
+				_tri(s, w0, w2, w3, nrm, [euv[0], euv[2], euv[3]])
+
+	# --- 8 个角 ---
+	for sx in [-1.0, 1.0]:
+		for sy in [-1.0, 1.0]:
+			for sz in [-1.0, 1.0]:
+				var p1 := Vector3(sx * half.x, sy * cy, sz * cz)
+				var p2 := Vector3(sx * cx, sy * half.y, sz * cz)
+				var p3 := Vector3(sx * cx, sy * cy, sz * half.z)
+				var nrm := Vector3(sx, sy, sz).normalized()
+				var cuv := [Vector2(0, 0), Vector2(c * uv_scale, 0), Vector2(c * uv_scale, c * uv_scale)]
+				_tri(s, center + basis * p1, center + basis * p2, center + basis * p3, nrm, cuv)
+
+
+## 一条棱的四边形（4 个点，按绕序）：
+## 前两个点贴在 s1 那根轴的外面上，后两个贴在 s2 那根轴的外面上。
+func _bevel_edge_quads(ch: Vector3, cv: Vector3, others: Array, s1: float, s2: float, ax: int) -> Array:
+	var ia: int = others[0]
+	var ib: int = others[1]
+	var p: Array[Vector3] = []
+	# 沿 ax 的两个端点
+	for t in [-1.0, 1.0]:
+		var q1 := Vector3.ZERO
+		var q2 := Vector3.ZERO
+		q1[ia] = s1 * ch[ia]
+		q1[ib] = s2 * cv[ib]
+		q2[ia] = s1 * cv[ia]
+		q2[ib] = s2 * ch[ib]
+		q1[ax] = t * cv[ax]
+		q2[ax] = t * cv[ax]
+		p.append(q1)
+		p.append(q2)
+	# p = [q1(-t), q2(-t), q1(+t), q2(+t)] → 绕序是 (-,-), (-,+), (+,-), (+,+)
+	# 重新排成能组成两个三角形的绕序
+	return [p[0], p[1], p[3], p[2]]
 
 
 ## 圆柱（radius_top = -1 表示与 radius 相同，0 表示锥体尖端）

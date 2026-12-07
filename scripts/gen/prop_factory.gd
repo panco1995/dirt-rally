@@ -63,10 +63,11 @@ static func build_wreck_mesh(lib: MaterialLib, seed_v: int) -> ArrayMesh:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_v
 	var tilt := Basis(Vector3.RIGHT, rng.randf_range(0.12, 0.35)) * Basis(Vector3.UP, rng.randf_range(0.0, TAU))
-	# 主车厢：一侧埋进地里，所以整体下沉
-	b.add_box(Vector3(0, 0.52, 0), Vector3(1.72, 0.78, 3.30), lib.rust_mat, tilt)
+	# 主车厢：一侧埋进地里，所以整体下沉。
+	# 倒角 6 cm：这是场景里最大的盒子，90° 的硬棱会让它看着像折纸。
+	b.add_box(Vector3(0, 0.52, 0), Vector3(1.72, 0.78, 3.30), lib.rust_mat, tilt, 0.5, 0.06)
 	# 只剩一半的车顶
-	b.add_box(Vector3(0, 0.95, 0.45), Vector3(1.52, 0.30, 1.40), lib.rust_mat, tilt)
+	b.add_box(Vector3(0, 0.95, 0.45), Vector3(1.52, 0.30, 1.40), lib.rust_mat, tilt, 0.5, 0.05)
 	# 一个还立着的轮子
 	b.add_cylinder(Vector3(-0.92, 0.34, -1.10), Vector3(-0.62, 0.34, -1.10), 0.34, lib.tire_mat, 12, true)
 	# 折断的防滚架残段
@@ -91,9 +92,10 @@ static func build_arrow_board_mesh(lib: MaterialLib) -> ArrayMesh:
 	for sx: float in [-0.42, 0.42]:
 		b.add_cylinder(Vector3(sx, 0, 0), Vector3(sx, 1.55, 0), 0.055, lib.wood_mat, 6)
 	# 牌面：白底 + 顶部一条橙色横条（代替箭头，几何简单且远看够醒目）
-	b.add_box(Vector3(0, 1.30, 0), Vector3(1.20, 0.62, 0.06), lib.board_mat)
-	b.add_box(Vector3(0, 1.52, 0), Vector3(1.20, 0.18, 0.07), lib.marker_mat)
-	b.add_box(Vector3(0, 1.08, 0), Vector3(1.20, 0.10, 0.07), lib.marker_mat)
+	# 倒角很小（板只有 6 cm 厚），但棱上的高光断裂一眼就能看出来。
+	b.add_box(Vector3(0, 1.30, 0), Vector3(1.20, 0.62, 0.06), lib.board_mat, Basis.IDENTITY, 0.5, 0.018)
+	b.add_box(Vector3(0, 1.52, 0), Vector3(1.20, 0.18, 0.07), lib.marker_mat, Basis.IDENTITY, 0.5, 0.015)
+	b.add_box(Vector3(0, 1.08, 0), Vector3(1.20, 0.10, 0.07), lib.marker_mat, Basis.IDENTITY, 0.5, 0.015)
 	return b.build()
 
 
@@ -129,6 +131,9 @@ static func build_fence_mesh(lib: MaterialLib) -> ArrayMesh:
 ## 局部 Z 是长轴（跟赛道切线同向），理由同 build_fence_mesh。
 static func build_iron_railing_mesh(lib: MaterialLib) -> ArrayMesh:
 	var b := MeshBuilder.new()
+	# 不倒角：铁栅栏在峡谷图里有 1300 多段，倒角会让它的三角面翻三倍
+	# （12 → 44 面/盒），而它离镜头远、横截面只有 10 cm，看不出那点高光差别。
+	# 倒角只给**实例少、又看得清**的道具用。
 	b.add_box(Vector3(0, 0.90, 0), Vector3(0.10, 0.22, RAILING_SEG_LEN), lib.metal_mat)
 	b.add_box(Vector3(0, 0.46, 0), Vector3(0.10, 0.18, RAILING_SEG_LEN), lib.metal_mat)
 	b.add_box(Vector3(0, 0.54, 0), Vector3(0.16, 1.08, 0.16), lib.metal_mat)
