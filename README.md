@@ -69,7 +69,7 @@ $GODOT --path .
 ```
 主菜单
 ├─ 开始游戏 → 游戏模式 → 选车 → 选地图 → 开赛
-│               （时间赛：未实现，禁用）
+│               （竞速赛：3 台 AI 同场 / 时间赛：只有你自己，只记用时）
 ├─ 设置 ──┬─ 控制 ── 逐项改键 / 恢复默认按键
 │         ├─ 难度 ── 简单 / 中等 / 困难（目前只有「中等」可用）
 │         ├─ 语言 ── 英文 / 中文 / 日语
@@ -121,8 +121,9 @@ $GODOT --path .
 |---|---|
 | 八个页面都在 + 各页按钮数量对 | 页面结构和「点第几个按钮」的假设没有错位 |
 | 各页选项只显示名字（没有括号 / 破折号说明） | 界面做减法的约定不被破坏 |
-| 时间赛 / 图形 / 简单 / 困难是 `disabled` | 未实现的项不能点进去、卡在半路 |
+| 图形 / 简单 / 困难是 `disabled` | 未实现的项不能点进去、卡在半路 |
 | 开始游戏 → 竞速赛 → 越野赛车 → 沙漠环形赛道 | 流程走得通，`start_game` 的三个 id 都对 |
+| 开始游戏 → 时间赛 → … → `start_game(mode=time)` | 时间赛也走得通，而且进的是时间赛 |
 | `Esc` 退回上一层 | 导航栈正确 |
 | 改键落到 `InputMap`，菜单显示跟着变 | 菜单改了、游戏里没改是最坑的错 |
 | 捕获的键写进**被点的那个格子**，另一个格子不动；再按同一个键能清空 | 绑定1 / 绑定2 两个槽位要各自独立 |
@@ -371,6 +372,9 @@ meta 里，换语言时照着 key 把整块界面重刷一遍（`GameMenu._refre
 - HUD：**圆形仪表盘**（速度 / 挡位 / 红区刻度）、圈数面板（大号圈数 + 分隔线 + 三行用时）、名次面板（大号名次）+ **小地图**（车头朝上的跟随窗口，显示车周围 150 m，路线随车自动平移旋转）
 - 翻车后按 `R` 复位；AI 车翻车或卡死 4 秒会自动回正
 - **程序化音效**：引擎声随车速变调，外加胎噪（打滑）、砂砾滚动、撞击音与撞击镜头震动
+- **两种模式**（主菜单 → 游戏模式）：
+  - **竞速赛**：3 台 AI 同场，3 圈计时，按赛道进度排名次
+  - **时间赛**：**只有你自己一辆车，没有对手**，不排名次，只记用时。环形赛道跑满 3 圈并记录最快圈，点到点赛道跑单圈记录总用时。用时逻辑跟竞速赛**完全一样**（同一套 `RaceManager`），这样两个模式的成绩才可比
 
 ---
 
@@ -1257,6 +1261,53 @@ var steer_max := minf(max_steer_angle, angle_needed)
 
 ---
 
+## 时间赛：只有自己一辆车，只记时间
+
+主菜单 → 游戏模式 → 时间赛。**没有对手，不排名次，只记录用时。**
+
+### 为什么要做成「模式」而不是「另一张图」
+
+时间赛和竞速赛共用同一套计时逻辑（同一个 `RaceManager`），
+区别只在三件事：**放不放 AI、算不算名次、HUD 怎么显示**。
+用时逻辑共用很关键 —— 两个模式的成绩必须可比，否则「换个模式刷圈」没有意义。
+
+### 三个模式差异点
+
+| | 竞速赛 | 时间赛 |
+|---|---|---|
+| AI 对手 | 3 台 | **没有**（`main.gd` 里直接不生成 AI 车和 AI 驱动） |
+| 名次 | 按赛道进度实时排 | **不排**（`RaceManager.time_trial` 时恒为 P1 / 1） |
+| 结算页 | 总用时 / 最快圈 / 名次 | 总用时 / 最快圈（**没有名次行**） |
+| HUD 右上角 | 大号名次 | **「时间赛」标题 + 当前用时** |
+| HUD 左上角 | 「第 N / M 圈」 | **「时间赛」标题**（圈数补在「最快圈」行右边） |
+
+圈数**没有**取消：环形赛道仍然跑满 3 圈（要刷最快圈），点到点赛道跑单圈。
+计时、检查点、复位全部跟竞速赛一样。
+
+### 实现上要注意的几点
+
+- **AI 循环要 break，不能只是不显示**。少建 3 台 AI 车省的不只是性能 ——
+  它们还在 `race.racers` 里参与排名，不清掉的话名次面板会显示一个不存在的对手。
+- **`update_rankings()` 要单独处理**。竞速赛的逻辑是「按 `racers` 排序」，
+  时间赛 `racers` 里只有玩家一根，排序逻辑虽然不会出错，但显式短路更清楚。
+- **小地图上不能有 AI 白点**。HUD 的 AI 循环遍历 `hud.ai_cars`，
+  时间赛这个数组是空的，循环自然跳过 —— 但前提是**真的没建 AI 车**，
+  只隐藏不删除的话小地图上会有三个不会动的白点。
+
+### 门禁
+
+`tools/test_time_trial.gd` 守住三条核心承诺：
+
+1. 参赛名单里只有玩家一辆车
+2. 不排名次（`player_rank` / `racer_total` 恒为 1）
+3. 计时正常：三张图都能过完检查点完赛，总用时 > 0，最快圈有值
+
+另外 `tools/test_menu.gd` 断言「时间赛按钮可点」且「选它之后 `start_game(mode=time)`」。
+
+命令行也能直接进：`--mode time`（配合 `--nomenu` 做无头验证）。
+
+---
+
 ## 音效层次
 
 三类车辆音效 + 撞击镜头震动，**全部程序化合成，零外部音频素材**。
@@ -2132,7 +2183,8 @@ CarModel.load_static_mesh("res://assets/vehicles/TankerTruck.glb",
 
 ### 待办
 
-- [x] **驾驶手感**：转向响应曲线（1/v² 衰减）、轮胎摩擦系数、手刹甩尾 —— 已完成，见上节
+- [x] **驾驶手感**：转向响应曲线（按轮胎能力反推）、轮胎摩擦系数、手刹甩尾（滑角 PD 控制器）—— 已完成，见上节
+- [x] **时间赛模式**：只有玩家一辆车、无对手、不排名次、只记用时 —— 已完成，见「时间赛」一节
 - [x] **音效层次**：胎噪（按侧滑角）、砂砾滚动、撞击音 + 镜头震动 —— 已完成，见上节
 - [x] **赛道纵坡控制**：生成器保证最大纵坡 ≤ 14%，竖曲线把折角摊圆，并新增路基挖填校验器 —— 已完成，见上节
 - [x] **车辆放置**：车身对齐路面坡度、路面改折线插值、放置高度取真实碰撞面 ——
@@ -2149,6 +2201,7 @@ CarModel.load_static_mesh("res://assets/vehicles/TankerTruck.glb",
 ### 已知问题
 
 - **退出时有几个 `ObjectDB instances were leaked` 警告**：来源是引擎的 `AudioStreamPlayer` / `AudioStreamWAV` 播放对象，属引擎层退出问题，对游戏运行无影响。**泄漏数与播放器节点数成正比**，在 `_exit_tree` / `PREDELETE` 里 `stop()` + `stream = null` 都消不掉 —— 只能靠减少播放器数量来压。音效层因此把撞击音池压到 2 个（并共用同一个流对象）。
+  **跟游戏模式无关**：竞速赛和时间赛都会出现（时间赛少 3 台 AI 车，泄漏数相应少一些，但不为零）。退出时的这条警告不是新引入的缺陷。
 - **`Jolt Physics job system exceeded the maximum number of jobs` 警告**：只在 `tools/test_ai_safety.gd` 切换用例时出现 —— 该测试会在同一个场景里快速销毁上一辆车并立刻新建下一辆，物理体还没结算完就又排新任务。不影响结果，属测试脚手架产物。
 - **编辑器缓存**：改动 `project.godot` / `scenes/main.tscn` 后需重新打开场景；纯脚本改动即时生效。
 - **菜单类门禁会读写真实的 `user://settings.cfg`**（`test_menu` / `test_pause_menu` / `test_pause_flow`）。
@@ -2180,6 +2233,7 @@ CarModel.load_static_mesh("res://assets/vehicles/TankerTruck.glb",
 | `--menu` | 强制显示主菜单（配合 `--shot` 截菜单图） |
 | `--nomenu` | 跳过主菜单直接进游戏（无头全量门禁用） |
 | `--map <id>` | 指定地图（`desert` / `canyon` / `sprint`），配合 `--nomenu` 单独验证某张图 |
+| `--mode <id>` | 指定游戏模式（`race` / `time`），配合 `--nomenu` 单独验证时间赛 |
 | `--menupage <页名>` | 菜单直接打开某一页（`main` / `settings` / `controls` / `difficulty` / …） |
 | `--menucapture <动作> [槽位]` | 进控制页并直接开始捕获该动作的按键（槽位 0 = 绑定1，1 = 绑定2） |
 | `--pause` | 世界建好就把暂停菜单弹出来（配合 `--shot` 截暂停菜单图） |
@@ -2262,6 +2316,7 @@ Godot 可执行文件按 `GODOT` 环境变量 → `~/Applications/Godot.app` →
 | 道具碰撞 | `tools/test_prop_collision.gd` |
 | 小地图投影（车头朝上 / 比例 / 视点偏移）+ 路口绘制顺序（先路肩后路面） | `tools/test_minimap.gd` |
 | 检查点门位布局 + 分叉区间及前后 20 m 内一个门都没有（分叉上也不设门） | `tools/test_checkpoints.gd` |
+| 时间赛：只有玩家一辆车 / 不排名次 / 计时正常 | `tools/test_time_trial.gd` |
 
 **判据阈值**写在各个门禁脚本的常量里（`MAX_*` / `MIN_*`），
 那是真正会拦住回归的地方；文档里的公式和量级只用于说明**为什么**这么设计。
@@ -2346,6 +2401,9 @@ $GODOT --headless --path . -s res://tools/test_minimap.gd
 
 # 检查点门禁：门位布局 + 分叉区间及前后 20 m 内一个门都没有
 $GODOT --headless --path . -s res://tools/test_checkpoints.gd
+
+# 时间赛门禁：只有玩家一辆车 / 不排名次 / 计时正常（三张图都跑一遍）
+$GODOT --headless --fixed-fps 60 --path . -s res://tools/test_time_trial.gd
 
 # AI 多地图门禁：6 张图（3 种几何各 2 张），每张图的跑测时长按速度剖面动态算
 #          （跑完 1 圈的理论用时 × 1.35 + 5 s），判「跑完整圈 + 零卡死救援」（约 7 分钟）
@@ -2439,21 +2497,29 @@ MAP_LOOK_AHEAD := 25.0      # 视点前移 (m)，车标因此落在圆心偏下
 WHEEL_REST := 0.20     REST_SAG := 0.09
 # 轮半径 / 轮距 / 轴距不再写死：每台车从车模几何里算（scripts/gen/car_model.gd）
 # 车长统一归一到 3.90 m，跟世界（围栏 6.0 m、开放赛道轮胎墙 16 m、AI 走线）的调校对齐
-STEER_REF_SPEED := 8.0    # 转向角按 1/v² 衰减的参考速度
 # place_on_ground(xz, ground_y, yaw, ground_normal)：车身姿态对齐路面坡度
 # park() / unpark()：倒计时与结束时把车锁在原地（物理锁死，不靠轮胎摩擦）
 
 max_engine_force := 1600.0   # 每轮驱动力（4 轮驱动 → 整车 6400 N）
 max_brake_force  := 45.0     # 每轮制动力（Jolt 下这个量级 ≈ 1.2 g，再大就饱和）
-max_steer_angle  := 0.42     # 低速最大转角，行驶中按 (8/v)² 缩放
-grip             := 1.0      # 轮胎摩擦系数（= wheel_friction_slip）
+max_steer_angle  := 0.42     # 低速绝对转角上限（行驶中按轮胎能力反推，通常用不到）
+grip             := 1.35     # 轮胎摩擦系数（= wheel_friction_slip）
+DEFAULT_GRIP     := 1.35     # 所有参赛车统一用这个（main.gd 和门禁都引用它，别写死数值）
 drag             := 3.0      # 空气阻力系数
 rolling_damp     := 0.004    # 线性阻尼（泥地滚动阻力）
+# 转向：按轮胎能力反推转角，而不是固定角度 + 1/v² 衰减
+#   δ = atan(L · a_cap / v²)，a_cap = grip × 9.8 × STEER_GEAR_FRACTION
+# STEER_GEAR_FRACTION 必须 < 1（等于 1 时前轮刚好饱和，一点扰动就推头）
+STEER_GEAR_FRACTION := 0.86
 # 倒车：前进速度 ≤ REVERSE_ENGAGE_SPEED 才挂倒挡；驱动力随倒车速度线性收到 0
 REVERSE_ENGAGE_SPEED := 1.5   REVERSE_MAX_SPEED := 10.0   REVERSE_FORCE_RATIO := 0.5
-handbrake_yaw    := 1800.0   # 手刹偏航力矩
-handbrake_brake  := 1.4      # 手刹后轮制动力倍率
-handbrake_grip   := 1.0      # 手刹后轮摩擦参数
+# 手刹漂移：后轮失去侧向支撑 + 滑角 PD 控制器（把漂移角稳在目标值）
+HB_SLIP_TARGET    := 26.0     # 目标车身侧滑角（度）
+HB_YAW_TORQUE_MAX := 2600.0   # 偏航力矩上限 (N·m)
+handbrake_kp      := 140.0    # P 项 (N·m per degree)
+handbrake_kd      := 140.0    # D 项 (N·m per deg/s)，信号是**滑角变化率**
+handbrake_brake   := 1.6      # 手刹后轮制动力倍率
+handbrake_grip    := 0.85     # 手刹后轮摩擦参数（< 1 才会真的滑出去）
 
 # scripts/audio_fx.gd
 slip_db_for(侧滑角)   0~2° → -60dB   8° → -20dB   30° → -13dB（饱和）
@@ -2482,6 +2548,8 @@ physics/3d/default_angular_damp = 0.0
 
 # scripts/main.gd
 GATE_COUNT := 10    AI_COUNT := 3    STAGE_TOTAL := 8
+# 游戏模式：race = 竞速赛（3 台 AI），time = 时间赛（只有玩家一辆车，不排名次）
+# 命令行 --mode time 可以直接进（配合 --nomenu 做无头验证）
 # 地图参数（seed / world_size / basin / rim / length / layout / laps / jumps / forks / barrier）
 # 全在 scripts/ui/game_menu.gd 的 MAPS 表里 —— 一张图一行，菜单和门禁共用同一份
 # （tools/gate_cases.gd 是门禁侧的入口）

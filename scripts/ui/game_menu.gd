@@ -64,11 +64,13 @@ const TEXT := MenuTheme.TEXT
 const TEXT_DIM := MenuTheme.TEXT_DIM
 const PANEL_BG := Color(0.05, 0.06, 0.08, 0.72)
 
-## 游戏模式。时间赛未实现，菜单里禁用（灰字、不可点，不加文字标注）。
+## 游戏模式。
+## race = 竞速赛：3 圈计时，跟 3 台 AI 同场竞技。
+## time = 时间赛：只有玩家一辆车，没有对手，只记录用时（环形赛道刷最快圈）。
 ## desc 只是元数据（以后做副标题 / tooltip 用），菜单里只显示名字。
 const MODES := [
 	{"id": "race", "name": "mode.race", "desc": "mode.race.desc", "enabled": true},
-	{"id": "time", "name": "mode.time", "desc": "mode.time.desc", "enabled": false},
+	{"id": "time", "name": "mode.time", "desc": "mode.time.desc", "enabled": true},
 ]
 
 ## 可选车辆。

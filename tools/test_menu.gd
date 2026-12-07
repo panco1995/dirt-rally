@@ -6,8 +6,9 @@ extends SceneTree
 ## 这里把流程当成状态机来跑：模拟点击 → 检查当前页 → 再点下一步。
 ##
 ## 特别要守住的两条：
-##   1. 未实现的项（时间赛 / 图形 / 简单 / 困难）必须真的 disabled ——
+##   1. 未实现的项（图形 / 简单 / 困难）必须真的 disabled ——
 ##      否则玩家能点进去，卡在半路。
+##      （时间赛曾经也在这条里，实现之后改成断言它**可点**了。）
 ##   2. 按键重绑定必须真的落到 InputMap 上 —— 菜单上显示改了、游戏里没改是最坑的错。
 ##
 ## 写这个门禁时踩到的两个坑：
@@ -197,6 +198,7 @@ func _run_checks() -> void:
 	_check_option_labels()
 	_check_rebuild_no_growth()
 	_check_navigation()
+	_check_time_trial_flow()
 	_check_escape_goes_back()
 	_check_rebind()
 	_check_persistence()
@@ -300,14 +302,14 @@ func _check_button_layout() -> void:
 
 
 func _check_disabled_items() -> void:
-	# 时间赛：未实现，必须不可点
+	# 模式页：竞速赛和时间赛都已实现，两个都必须可点
 	var mode_btns := _btns(GameMenu.Page.MODE)
 	if (mode_btns[0] as Button).disabled:
 		_fail("竞速赛不该是禁用的")
-	elif not (mode_btns[1] as Button).disabled:
-		_fail("时间赛（未实现）必须禁用")
+	elif (mode_btns[1] as Button).disabled:
+		_fail("时间赛已经实现了，不该是禁用的")
 	else:
-		_ok("时间赛是禁用的，竞速赛可选")
+		_ok("竞速赛和时间赛都可选")
 
 	# 图形：未实现（设置项顺序：控制 / 难度 / 语言 / 图形）
 	var set_btns := _btns(GameMenu.Page.SETTINGS)
@@ -400,6 +402,35 @@ func _check_navigation() -> void:
 		_fail("start_game 的 config 不对: %s" % str(_start_config))
 		return
 	_ok("流程走通：开始游戏 → 竞速赛 → 选车(确定) → 选地图(确定) → start_game(%s)" % str(_start_config))
+
+
+## 时间赛的流程：选「时间赛」后 start_game 的 mode 必须是 "time"。
+## 少了这条，门禁只能保证「时间赛按钮能点」，保证不了「点了之后进的真是时间赛」。
+func _check_time_trial_flow() -> void:
+	_menu.goto_page("main")
+	_click(GameMenu.Page.MAIN, 0)        # 开始游戏
+	if _current_page() != GameMenu.Page.MODE:
+		_fail("点「开始游戏」应该进选模式页，实际在 %d" % _current_page())
+		return
+	_click(GameMenu.Page.MODE, 1)        # 时间赛
+	if _current_page() != GameMenu.Page.CAR:
+		_fail("选时间赛应该进选车页，实际在 %d" % _current_page())
+		return
+	if _menu._car_preview == null or _menu._car_preview.confirm_button == null:
+		_fail("预览面板上没有「确定」按钮")
+		return
+	_menu._car_preview.confirm_button.pressed.emit()
+	if _menu._map_preview == null or _menu._map_preview.confirm_button == null:
+		_fail("地图预览面板上没有「确定」按钮")
+		return
+	_menu._map_preview.confirm_button.pressed.emit()
+	if _start_config.is_empty():
+		_fail("时间赛流程应该发出 start_game 信号")
+		return
+	if _start_config.get("mode") != "time":
+		_fail("时间赛的 start_game config 里 mode 应该是 time，实际 %s" % str(_start_config))
+		return
+	_ok("流程走通：时间赛 → 选车(确定) → 选地图(确定) → start_game(mode=time)")
 
 
 func _check_escape_goes_back() -> void:

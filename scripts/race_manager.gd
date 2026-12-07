@@ -14,6 +14,11 @@ var gate_count := 0
 ## 单圈（点到点）赛道：检查点沿赛道从起点排到终点，按顺序过完最后一个就完赛。
 ## sprint = true 时按点到点跑，忽略 total_laps。
 var sprint := false
+## 时间赛：只有玩家一辆车，没有对手，也不排名次。
+## 只记录用时 —— 环形赛道跑 total_laps 圈并记最快圈，点到点跑单圈记总用时。
+## 只影响「名次」相关的东西（排名、结算页的名次行、HUD 的名次面板），
+## 计时逻辑跟竞速赛完全一样 —— 计时赛和竞速赛的用时必须可比才有意义。
+var time_trial := false
 var state: State = State.COUNTDOWN
 
 var race_time := 0.0
@@ -113,6 +118,11 @@ func _finish() -> void:
 
 ## 每帧更新名次：按各车赛道进度排序
 func update_rankings() -> int:
+	if time_trial:
+		# 时间赛只有玩家一辆车，没有名次可言
+		player_rank = 1
+		racer_total = 1
+		return 1
 	if racers.size() <= 1:
 		player_rank = 1
 		racer_total = maxi(racers.size(), 1)

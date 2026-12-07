@@ -162,6 +162,15 @@ func _on_menu_start(config: Dictionary) -> void:
 	_enable_pause()
 
 
+## 当前是不是时间赛模式。
+##
+## 时间赛 = 只有玩家一辆车，没有 AI 对手，不排名次，只记用时。
+## 菜单里选「时间赛」会写进 _selection["mode"]；
+## 命令行 --mode time 也能直接指定（配合 --nomenu 做无头验证）。
+func _is_time_trial() -> bool:
+	return str(_selection.get("mode", "race")) == "time"
+
+
 ## 按菜单选的地图 id 套用几何参数。
 ##
 ## 为什么要有这个函数而不是直接在 _build_world 里查表：
@@ -488,6 +497,11 @@ func _parse_cmdline() -> void:
 			# 直接指定车型 id（跳过菜单）。配合 --nomenu 用来单独验证某台车。
 			# 未知 id 会在 _apply_car 里回落到第一台。
 			_selection["car"] = args[i + 1]
+			i += 1
+		elif args[i] == "--mode" and i + 1 < args.size():
+			# 直接指定游戏模式（跳过菜单）：race = 竞速赛，time = 时间赛。
+			# 配合 --nomenu 用来无头验证时间赛（只有玩家一辆车、无 AI、无名次）。
+			_selection["mode"] = args[i + 1]
 			i += 1
 		elif args[i] == "--menupage" and i + 1 < args.size():
 			_menu_page = args[i + 1]
@@ -981,6 +995,9 @@ func _build_cars() -> void:
 		_demo_driver = demo
 
 	for i in AI_COUNT:
+		# 时间赛只有玩家一辆车：不生成 AI 车，也不建 AI 驱动
+		if _is_time_trial():
+			break
 		var idx := _grid_index(i)
 		var ap := path.points[idx]
 		var atan := path.tangent_at(idx)
@@ -1096,6 +1113,8 @@ func _make_race() -> void:
 	race.gate_count = GATE_COUNT
 	# 单圈（点到点）赛道：过完最后一个检查点就完赛
 	race.sprint = not path.closed
+	# 时间赛：只有玩家一辆车，不排名次
+	race.time_trial = _is_time_trial()
 	add_child(race)
 
 	race.lap_completed.connect(_on_lap_completed)
@@ -1318,7 +1337,9 @@ func _on_race_finished(summary: Dictionary) -> void:
 	# 单圈没有「最快圈」这回事（一圈就是全程），不摆这一行
 	if not race.sprint:
 		rows.append([I18n.t("result.best_lap"), RaceManager.format_time(float(summary["best_lap"]))])
-	rows.append([I18n.t("result.rank"), "P%d / %d" % [int(summary["rank"]), race.racer_total]])
+	# 时间赛没有对手，名次这行没有意义 —— 摆「P1 / 1」只会让人以为还有别人
+	if not race.time_trial:
+		rows.append([I18n.t("result.rank"), "P%d / %d" % [int(summary["rank"]), race.racer_total]])
 	_pause_menu.show_result(rows)
 
 

@@ -202,6 +202,12 @@ func _draw_lap_panel() -> void:
 		# 单圈（点到点）没有「第几圈」：只写标题
 		draw_string(_font_italic_bold, Vector2(x, base_y), I18n.t("hud.sprint"),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, 30, TEXT_COL)
+	elif race.time_trial:
+		# 时间赛写标题，圈数写在下面那行「最快圈」旁边 ——
+		# 环形赛道时间赛仍然跑满 total_laps 圈（要刷最快圈），
+		# 但「第 1 / 3 圈」这种竞速赛的说法在单人计时里是干扰。
+		draw_string(_font_italic_bold, Vector2(x, base_y), I18n.t("hud.time_trial"),
+			HORIZONTAL_ALIGNMENT_LEFT, -1, 30, TEXT_COL)
 	else:
 		var pre := I18n.t("hud.lap_prefix")
 		if pre != "":
@@ -235,6 +241,15 @@ func _draw_lap_panel() -> void:
 	y += 26.0
 	_draw_stat(r.position.x + 18.0, y, I18n.t("hud.total"),
 		RaceManager.format_time(race.race_time), 17, Color(0.72, 0.78, 0.86))
+
+	# 时间赛：环形赛道仍然跑满 total_laps 圈（要刷最快圈），
+	# 标题那行不写「第几圈」了，圈数补在「最快圈」这行右边。
+	if race.time_trial and not race.sprint:
+		var lap_txt := "%d / %d" % [mini(race.completed_laps + 1, race.total_laps), race.total_laps]
+		# 右对齐要靠「起点 + 宽度」定位：文字右边缘落在 r.end.x - 18。
+		# 不能先把 x 挪到右对齐后的位置再配宽度 100 —— 那样文字会画到面板外面去。
+		draw_string(_font_num, Vector2(r.end.x - 118.0, y - 26.0), lap_txt,
+			HORIZONTAL_ALIGNMENT_RIGHT, 100.0, 22, Color(0.72, 0.78, 0.86))
 
 
 ## 一行「标签 + 值」：标签在左边一列，值从列右边接着画。
@@ -271,7 +286,13 @@ func _draw_checkpoint_panel(vp: Vector2) -> void:
 
 
 ## 名次面板：右上角。参考图那种「大数字 + /总数 + 名次」。
+##
+## 时间赛没有对手（只有玩家一辆车），名次没有意义 —— 不画这个面板，
+## 右上角改显示「时间赛」标题，避免留一块空白。
 func _draw_rank_panel(vp: Vector2) -> void:
+	if race.time_trial:
+		_draw_time_trial_panel(vp)
+		return
 	var w := 200.0
 	var r := Rect2(Vector2(vp.x - w - 16.0, 14.0), Vector2(w, 78.0))
 	_panel(r)
@@ -286,6 +307,20 @@ func _draw_rank_panel(vp: Vector2) -> void:
 	x += _font_num.get_string_size(tot, HORIZONTAL_ALIGNMENT_LEFT, -1, 30).x + 12.0
 	draw_string(_font_italic, Vector2(x, base_y), I18n.t("hud.rank"),
 		HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.82, 0.87, 0.93))
+
+
+## 时间赛的面板：右上角写「时间赛」+ 累计用时。
+## 用时跟左侧圈数面板里的「总用时」重复是有意的 ——
+## 右侧这一块在竞速赛里是名次，时间赛里用它摆当前用时，视线不用来回扫。
+func _draw_time_trial_panel(vp: Vector2) -> void:
+	var w := 200.0
+	var r := Rect2(Vector2(vp.x - w - 16.0, 14.0), Vector2(w, 78.0))
+	_panel(r)
+	var x := r.position.x + 18.0
+	draw_string(_font_italic_bold, Vector2(x, r.position.y + 34.0), I18n.t("hud.time_trial"),
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(0.84, 0.88, 0.92))
+	var t := RaceManager.format_time(race.race_time if race.state == RaceManager.State.RACING else 0.0)
+	draw_string(_font_num, Vector2(x, r.position.y + 64.0), t, HORIZONTAL_ALIGNMENT_LEFT, -1, 30, ACCENT)
 
 
 ## 速度表：右下角的圆形仪表盘（参考图那种）。
