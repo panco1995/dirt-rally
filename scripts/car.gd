@@ -17,6 +17,11 @@ const IMPACT_V_SPEED := 6.0    ## 落地前垂直速度超过此值(m/s)才判�
 ## （还在往前滑就先当刹车用）。驱动力随倒车速度线性收到 0，
 ## 稳态极速由 REVERSE_MAX_SPEED 和空气阻力一起决定，会略低于上限。
 const REVERSE_ENGAGE_SPEED := 1.5
+## 挂倒挡前的驻留时间（秒）：车必须**真的停住**这么久才开始倒车。
+## 刹车转弯减速到 0 的那一瞬间直接挂倒挡，车会被 3200 N 的倒车推力顶回去、
+## 在弯里原地打转（见 _physics_process 里那段注释）。停稳 0.25 s 之后才倒车，
+## 「按住 S 倒车」的手感不变，但刹车转弯不会自己翻过去。
+const REVERSE_ENGAGE_DELAY := 0.25
 const REVERSE_MAX_SPEED := 10.0
 const REVERSE_FORCE_RATIO := 0.5   ## 倒挡驱动力 = 油门的一半
 ## 参赛车的分组名：AI 的前车避让靠它找到场上的所有车。
@@ -33,11 +38,44 @@ const STEER_GEAR_FRACTION := 0.86
 const HB_SLIP_TARGET := 26.0
 ## 手刹漂移偏航辅助的力矩上限 (N·m)。
 const HB_YAW_TORQUE_MAX := 2600.0
+## 手刹漂移**往回收**时的力矩上限 (N·m)。
+##
+## 为什么要有两个上限：满舵时前轮持续产生的偏航力矩有 7~10 kN·m
+## （横向力 × 前轴到质心的力臂），2600 N·m 根本按不住它 ——
+## 实测滑角会一路冲到 37~47°，车直接打转（设计目标是稳在 26°）。
+## 往目标方向甩还是用小上限（甩过头是玩家自己打方向打早了），
+## 往回收才给足权限（不然玩家救不回来）。
+const HB_YAW_TORQUE_MAX_RECOVER := 9000.0
+## 手刹往回收时的比例增益 (N·m/度)：超出的角度越大，按回来的力矩越大。
+## 比 kp 大一个量级 —— 前轮那 7~10 kN·m 是持续存在的干扰力矩，
+## 用 140 N·m/度 的增益要 50° 的超量才顶得住（早就打转了）。
+const HB_KP_RECOVER := 900.0
+
+## ── 防侧翻辅助 ──
+##
+## 现象（沙漠图实测，弯前满舵 + 手刹）：
+## 车被甩出路面 → 冲上 10° 的坡 → 后轮被手刹锁死抓不住坡 → 一侧车轮离地
+## → 侧滚角速度没人拦 → 一路转到 78.8°，游戏判定翻车，玩家只能按 R 复位。
+##
+## 注意平地上物理上是翻不了的：轮胎横向极限 1.19 g < 侧翻阈值 1.76 g
+## （半轮距 0.741 m / 质心高 0.42 m），实测平地最大侧倾只有 5~13°。
+## 真正的原因是**姿态失控** —— 车一旦被顶到侧面，角度越转越大，没有任何东西拦它。
+##
+## 做法：侧倾角（相对地面，已经减掉路面横坡）超过阈值、或者侧滚角速度过快时，
+## 绕车身纵轴给一个反向力矩把车扶回来。上限 12 kN·m，够顶住前轮那 7~10 kN·m。
+const ROLL_LIMIT_DEG := 20.0        ## 侧倾超过这个角度（度）开始扶
+const ROLL_RATE_LIMIT := 30.0       ## 侧滚角速度超过这个值（度/秒）也开始扶
+const ROLL_TORQUE_PER_DEG := 1200.0 ## 每超 1° 的扶正力矩 (N·m)
+const ROLL_TORQUE_PER_RATE := 45.0  ## 每超 1°/s 的扶正力矩 (N·m)
+const ROLL_TORQUE_MAX := 12000.0    ## 扶正力矩上限 (N·m)
 
 @export var handbrake_brake := 1.6  ## handbrake rear brake force (x max_brake_force)
 @export var handbrake_grip := 0.85  ## handbrake rear friction param (smaller = more slide)
 @export var handbrake_kp := 140.0   ## 手刹滑角 PD 控制器比例项 (N·m per degree)
 @export var handbrake_kd := 140.0   ## 手刹滑角 PD 控制器阻尼项 (N·m per deg/s)
+## 防侧翻辅助的强度（0 = 关闭，1 = 标准）。留这个开关是为了能做 A/B 对照：
+## 关掉它就能复现缺陷态（弯前满舵手刹的侧倾会从 50° 涨回 73°+）。
+@export var roll_assist := 1.0
 
 @export var max_engine_force := 1600.0   ## 每轮驱动力（4 轮驱动 → 整车 6400 N）
 @export var max_brake_force := 45.0      ## 每轮制动力，Jolt 下 10~50 N 就接近饱和
@@ -80,6 +118,7 @@ var tire_marks: TireMarks = null   ## 胎痕收集器（可空 = 不留痕）
 var _lock_pose := false        ## 是否锁死位姿（倒计时期间；比赛结束时只抱死轮子，让车自然减速）
 var _hold_pos := Vector3.ZERO
 var _hold_basis := Basis()
+var _stop_timer := 0.0         ## 车连续停住的时长（秒）：挂倒挡前要等它真的停稳
 
 
 func _ready() -> void:
@@ -171,6 +210,16 @@ func _physics_process(delta: float) -> void:
 	# 表现就是「倒车不能加速」。而且倒车时刹车（45 N/轮）还在同时施加，跟自己较劲。
 	var fwd_axis := -global_transform.basis.z
 	var fwd_speed := linear_velocity.dot(fwd_axis)   ## 前进为正、倒车为负
+	# 停稳计时：车连续「没有在往前开」的时长。挂倒挡前要等它真的停稳
+	# （见 REVERSE_ENGAGE_DELAY）。
+	#
+	# 判据**只看前向速度**，不能掺进总速率 `speed`：
+	# 车倒起来之后总速率会超过 1.5 m/s，一旦用它清零计时，
+	# 倒挡就会反复挂上又掉（实测倒车极速被压到 1.6 m/s，只能在 1.5 附近来回荡）。
+	if fwd_speed < REVERSE_ENGAGE_SPEED:
+		_stop_timer += delta
+	else:
+		_stop_timer = 0.0
 	var force := 0.0
 	var brake_force := brake_input * max_brake_force
 	if hold_brake:
@@ -189,11 +238,20 @@ func _physics_process(delta: float) -> void:
 		if fwd_speed > REVERSE_ENGAGE_SPEED:
 			# 还在往前滑：刹车键先当刹车用，刹到快停再挂倒挡
 			brake_force = brake_input * max_brake_force
-		else:
+		elif _stop_timer >= REVERSE_ENGAGE_DELAY and not handbrake:
 			# 倒挡：给驱动力，并且**不能同时踩刹车**（否则 45 N/轮 跟自己较劲）
 			var rev := clampf(-fwd_speed / REVERSE_MAX_SPEED, 0.0, 1.0)
 			force = brake_input * max_engine_force * REVERSE_FORCE_RATIO * (1.0 - rev)
 			brake_force = 0.0
+		else:
+			# 车刚停下来（还没停稳 REVERSE_ENGAGE_DELAY 秒）或者正踩着手刹：
+			# 继续当刹车用，**不要**突然变成倒车推力。
+			#
+			# 为什么：原来只要前向速度掉到 1.5 m/s 以下就立刻挂倒挡，
+			# 于是「刹车转弯」减速到接近 0 的那一瞬间，刹车键会变成 3200 N 的倒车推力 ——
+			# 车在弯里被顶回去、原地打转（实测停下后 20 帧内前向速度从 +0.14 变成 -1.80 m/s）。
+			# 玩家看到的就是「刹车转弯时车自己翻过去了」。
+			brake_force = brake_input * max_brake_force
 
 	# 注意：engine_force / brake 只能设一处。
 	# Godot 4 里 VehicleBody3D 的这两个属性会作用到每个轮子，
@@ -255,10 +313,21 @@ func _physics_process(delta: float) -> void:
 			# PD：P 项拉向目标，D 项抑制过冲与摆动
 			# D 项用滑角变化率（沿 dir 方向），不是总横摆角速度 —— 见 slip_rate 的说明
 			var slip_rate_dir := slip_rate * dir
-			var tq_dir := handbrake_kp * err - handbrake_kd * slip_rate_dir
+			# 力矩上限**分方向**：
+			#   往目标甩（err ≥ 0）用小上限 —— 甩过头是玩家自己打方向打早了；
+			#   往回收（err < 0）用大上限 + 更大的增益 —— 前轮持续产生 7~10 kN·m 的
+			#   偏航力矩，2600 N·m 按不住它，实测滑角会一路冲到 37~47°（车直接打转）。
+			#   设计目标是稳在 26°，回收权限不够就等于没有目标。
+			var tq_dir: float
+			var cap := HB_YAW_TORQUE_MAX
+			if err >= 0.0:
+				tq_dir = handbrake_kp * err - handbrake_kd * slip_rate_dir
+			else:
+				tq_dir = HB_KP_RECOVER * err - handbrake_kd * slip_rate_dir
+				cap = HB_YAW_TORQUE_MAX_RECOVER
 			# tq_dir > 0 = 想往 dir 方向多转；绕 +Y 的符号要乘 -dir（右转是负向）
 			var tq := -dir * tq_dir * k
-			apply_torque(Vector3.UP * clampf(tq, -HB_YAW_TORQUE_MAX, HB_YAW_TORQUE_MAX))
+			apply_torque(Vector3.UP * clampf(tq, -cap, cap))
 
 	# 速度越高下压力越大，抓地更稳
 	if speed > 8.0:
@@ -280,6 +349,10 @@ func _physics_process(delta: float) -> void:
 		if w.is_in_contact():
 			grounded = true
 			break
+
+	# 防侧翻辅助：车被顶到侧面之后，角度越转越大，没有任何东西拦它。
+	# 必须在着地信息之后算 —— 地面法线要用轮子的接触法线。
+	_apply_roll_assist()
 
 	# 撞击检测。
 	# 水平方向的突然减速 = 真的撞上了东西（岩石 / 油桶 / 别的车）；
@@ -318,6 +391,60 @@ func _physics_process(delta: float) -> void:
 		# 速度读数也归零：驻车时物理服务器每步仍会算出约 0.16 m/s 的残余速度，
 		# 不清零的话速度表会在倒计时期间显示 1 km/h。
 		speed = 0.0
+
+
+## 防侧翻辅助：把正在倒下去的车扶回来。
+##
+## 平地上翻不了（轮胎横向极限 1.19 g < 侧翻阈值 1.76 g），
+## 但车一旦被顶到侧面（冲出路面冲上坡、一侧轮子陷进坑里），
+## 侧滚角速度会一路涨到 70~235°/s 没人拦，最后侧翻 —— 玩家只能按 R 复位。
+## 这里给一个绕车身纵轴的反向力矩，把「越转越狠」按住。
+func _apply_roll_assist() -> void:
+	if roll_assist <= 0.0:
+		return
+	var b := global_transform.basis
+	var up := b.y
+	var right := b.x
+	# 地面法线：用着地轮子的接触法线求平均。
+	# 不能拿世界方向当地面 —— 路面本身有横坡，赛道边的野地横坡能到 20%。
+	var n := Vector3.UP
+	var cnt := 0
+	for w in _wheels:
+		if not w.is_in_contact():
+			continue
+		var cn := w.get_contact_normal()
+		if cn.length_squared() > 0.0001:
+			n += cn
+			cnt += 1
+	if cnt > 0:
+		n = (n / float(cnt)).normalized()
+	# 侧倾角 = 车身相对**地面**的侧倾：车身倾角减去路面横坡。
+	# 用车身右轴上的投影来量，纯俯仰不影响这个值（上下坡的车不会被误判）。
+	var roll := asin(clampf(up.dot(right), -1.0, 1.0)) - asin(clampf(n.dot(right), -1.0, 1.0))
+	# 侧滚角速度：绕车身纵轴的分量。正 = 往右倒（右边先离地）。
+	var roll_rate := rad_to_deg(angular_velocity.dot(-b.z))
+	# 两个阈值都过了才介入：正常行驶的侧倾只有 5~14°，
+	# 辅助在正常驾驶里必须是完全不存在的（它只在「要翻了」的时候出手）。
+	var over := absf(roll) - ROLL_LIMIT_DEG
+	var over_rate := absf(roll_rate) - ROLL_RATE_LIMIT
+	if over <= 0.0 and over_rate <= 0.0:
+		return
+	# 扶正力矩 = 角度项（把车扶平）+ 阻尼项（别让它冲过头）。
+	#
+	# 两项必须**分别按自己的符号**给：角度项是弹簧，速率项是阻尼。
+	# 只按角度给一个力矩会来回荡（实测侧滚角速度从 +99°/s 荡到 -189°/s）。
+	#
+	# 符号约定（绕 +basis.z = 指向车尾 = 把右侧抬起 = 往左倒）：
+	#   roll > 0（往右倒）→ 往左扶 → 绕 +basis.z 的正向力矩 → 取 +signf(roll)
+	#   roll_rate > 0（正在往右倒）→ 阻尼它 → 同样往左扶 → 取 +signf(roll_rate)
+	var tq := 0.0
+	if over > 0.0:
+		tq += signf(roll) * over * ROLL_TORQUE_PER_DEG
+	if over_rate > 0.0:
+		tq += signf(roll_rate) * over_rate * ROLL_TORQUE_PER_RATE
+	tq = clampf(tq, -ROLL_TORQUE_MAX, ROLL_TORQUE_MAX) * roll_assist
+	# 绕 +basis.z 的正向旋转把右侧抬起，正是把车扶回来需要的方向。
+	apply_torque(b.z * tq)
 
 
 ## 撞断了可破坏道具（由 PropFactory 的撞断处理调用）：转发 broke_obstacle 信号
@@ -457,6 +584,9 @@ func park() -> void:
 func unpark() -> void:
 	hold_brake = false
 	_lock_pose = false
+	# 停稳计时也要清：倒计时期间车一直是被锁住的（停着），
+	# 不清的话 GO! 之后一脚刹车就立刻挂上倒挡。
+	_stop_timer = 0.0
 
 
 ## 复位到指定位置与完整姿态
@@ -468,6 +598,8 @@ func reset_to_basis(pos: Vector3, basis: Basis) -> void:
 	# 滑角变化率要重新起算：复位后上一帧的滑角是旧的，
 	# 不清的话手刹 PD 的 D 项会在复位后第一帧吃到巨大的假变化率。
 	_prev_slip_signed = 0.0
+	# 停稳计时也要清：复位后车是停着的，不清的话复位后的第一帧就挂上倒挡。
+	_stop_timer = 0.0
 
 
 ## 是否翻车（用于自动救援提示）
