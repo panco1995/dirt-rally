@@ -12,13 +12,28 @@ const GATE_LIGHT_IDLE_EMIT := Color(0.22, 0.50, 0.85)
 const GATE_LIGHT_NEXT_COLOR := Color(1.0, 0.78, 0.22, 0.85)
 const GATE_LIGHT_NEXT_EMIT := Color(1.0, 0.58, 0.10)
 
-var sand_tex: ImageTexture
-var dirt_tex: ImageTexture
-var rock_tex: ImageTexture
-var tire_tex: ImageTexture
-var cactus_tex: ImageTexture
-var wood_tex: ImageTexture
-var dot_tex: ImageTexture
+## 一套 PBR 贴图：颜色 + 切线空间法线 + ORM。
+##
+## ORM 把三张逻辑图打包成一张（R=AO / G=粗糙度 / B=金属度），
+## Godot 的 StandardMaterial3D 正好分别取这三个通道，
+## 一次采样绑定顶三张。
+class PbrSet extends RefCounted:
+	var albedo: ImageTexture
+	var normal: ImageTexture
+	var orm: ImageTexture
+
+	func _init(a: ImageTexture, n: ImageTexture, o: ImageTexture) -> void:
+		albedo = a
+		normal = n
+		orm = o
+
+
+var sand: PbrSet
+var dirt: PbrSet
+var rock: PbrSet
+var tire: PbrSet
+var cactus: PbrSet
+var wood: PbrSet
 var dust_tex: ImageTexture
 
 var terrain_mat: ShaderMaterial
@@ -42,37 +57,36 @@ var ramp_mat: StandardMaterial3D    ## 跳板：醒目的橙黄色，老远就�
 
 
 func _init(seed_v: int = 20260901) -> void:
-	sand_tex = TextureGen.sand(128, seed_v)
-	dirt_tex = TextureGen.dirt_road(256, seed_v + 5)
-	rock_tex = TextureGen.rock(64, seed_v + 11)
-	tire_tex = TextureGen.tire(64, seed_v + 17)
-	cactus_tex = TextureGen.cactus_skin(64, seed_v + 23)
-	wood_tex = TextureGen.wood(64, seed_v + 29)
-	dot_tex = TextureGen.soft_dot(64)
+	sand = _pbr(TextureGen.sand_set(256, seed_v))
+	dirt = _pbr(TextureGen.dirt_road_set(256, seed_v + 5))
+	rock = _pbr(TextureGen.rock_set(128, seed_v + 11))
+	tire = _pbr(TextureGen.tire_set(128, seed_v + 17))
+	cactus = _pbr(TextureGen.cactus_skin_set(128, seed_v + 23))
+	wood = _pbr(TextureGen.wood_set(128, seed_v + 29))
 	dust_tex = TextureGen.dust_puff(64, seed_v + 31)
 
 	terrain_mat = ShaderMaterial.new()
 	terrain_mat.shader = preload("res://scripts/gen/terrain.gdshader")
-	terrain_mat.set_shader_parameter("sand_tex", sand_tex)
-	terrain_mat.set_shader_parameter("dirt_tex", dirt_tex)
+	terrain_mat.set_shader_parameter("sand_tex", sand.albedo)
+	terrain_mat.set_shader_parameter("dirt_tex", dirt.albedo)
+	terrain_mat.set_shader_parameter("sand_nrm", sand.normal)
+	terrain_mat.set_shader_parameter("dirt_nrm", dirt.normal)
 
 	rock_mat = StandardMaterial3D.new()
-	rock_mat.albedo_texture = rock_tex
-	rock_mat.roughness = 0.95
-	rock_mat.metallic = 0.0
+	rock_mat.albedo_texture = rock.albedo
+	_apply_pbr(rock_mat, rock, 1.0)
 
 	cactus_mat = StandardMaterial3D.new()
-	cactus_mat.albedo_texture = cactus_tex
-	cactus_mat.roughness = 0.85
+	cactus_mat.albedo_texture = cactus.albedo
+	_apply_pbr(cactus_mat, cactus, 1.0)
 
 	wood_mat = StandardMaterial3D.new()
-	wood_mat.albedo_texture = wood_tex
-	wood_mat.roughness = 0.95
+	wood_mat.albedo_texture = wood.albedo
+	_apply_pbr(wood_mat, wood, 1.0)
 
 	tire_mat = StandardMaterial3D.new()
-	tire_mat.albedo_texture = tire_tex
-	tire_mat.roughness = 0.92
-	tire_mat.metallic = 0.0
+	tire_mat.albedo_texture = tire.albedo
+	_apply_pbr(tire_mat, tire, 1.0)
 
 	rim_mat = StandardMaterial3D.new()
 	rim_mat.albedo_color = Color(0.72, 0.74, 0.78)
@@ -132,13 +146,20 @@ func _init(seed_v: int = 20260901) -> void:
 	drum_mat.albedo_color = Color(0.55, 0.24, 0.13)
 	drum_mat.roughness = 0.78
 	drum_mat.metallic = 0.35
+	# 借用岩石的法线当「被砸过的铁皮」的凹凸（没有单独的贴图）
+	drum_mat.normal_enabled = true
+	drum_mat.normal_texture = rock.normal
+	drum_mat.normal_scale = 0.55
 
 	# 废车壳：暗铁灰，金属度压低 —— 锈蚀的钢板不该反光
 	rust_mat = StandardMaterial3D.new()
-	rust_mat.albedo_texture = rock_tex
+	rust_mat.albedo_texture = rock.albedo
 	rust_mat.albedo_color = Color(0.62, 0.44, 0.34)
 	rust_mat.roughness = 0.92
 	rust_mat.metallic = 0.15
+	rust_mat.normal_enabled = true
+	rust_mat.normal_texture = rock.normal
+	rust_mat.normal_scale = 0.9
 
 	# 地面发光条：不透明的自发光橙条，贴在下一个门脚下
 	gate_strip_mat = StandardMaterial3D.new()
@@ -192,3 +213,35 @@ func make_gate_light_mat(base: Color, emit: Color, energy: float) -> StandardMat
 	m.emission = emit
 	m.emission_energy_multiplier = energy
 	return m
+
+
+## 把 TextureGen 产出的一套贴图打包成 PbrSet。
+static func _pbr(set_dict: Dictionary) -> PbrSet:
+	return PbrSet.new(set_dict["albedo"], set_dict["normal"], set_dict["orm"])
+
+
+## 把一套 PBR 贴图接到 StandardMaterial3D 上。
+##
+## Godot 里 albedo / roughness / metallic / ao 各自是独立的贴图槽，
+## 但 roughness 取贴图的**绿**通道、metallic 取**蓝**通道、ao 取**红**通道，
+## 所以一张 ORM 就能顶三张（省两次采样绑定）。
+##
+## roughness / metallic 的标量是**乘数**：贴图里的数值会被标量再乘一遍。
+## 这里标量一律给 1.0，实际数值全在贴图里 ——
+## 粗糙度有变化是「塑料感」最大的杀手，一整片同一个粗糙度不管贴什么纹理都像塑料。
+##
+## normal_scale 控制凹凸的夸张程度。1.0 是「如实」，程序化贴图的
+## 高度场数值往往偏保守，1.2~1.4 才看得出颗粒。
+static func _apply_pbr(mat: StandardMaterial3D, set: PbrSet, normal_scale: float) -> void:
+	mat.normal_enabled = true
+	mat.normal_texture = set.normal
+	mat.normal_scale = normal_scale
+	mat.ao_enabled = true
+	mat.ao_texture = set.orm
+	mat.ao_light_affect = 0.6
+	mat.roughness_texture = set.orm
+	mat.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
+	mat.metallic_texture = set.orm
+	mat.metallic_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_BLUE
+	mat.roughness = 1.0
+	mat.metallic = 1.0

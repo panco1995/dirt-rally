@@ -18,6 +18,21 @@ render_mode diffuse_burley, specular_schlick_ggx;
 uniform sampler2D sand_tex : source_color, filter_linear_mipmap, repeat_enable;
 uniform sampler2D dirt_tex : source_color, filter_linear_mipmap, repeat_enable;
 
+// 细节法线：世界空间 XZ 采样，给地面加亚米级的高频起伏。
+//
+// 为什么单独一层、而且是世界空间：
+//   1) 赛道空间 UV 是「跟着赛道弯」的，用它采细节法线，
+//      弯道上颗粒的方向会跟着拧动 —— 又是「材质随位置变化」的老毛病。
+//   2) 地面本来就是一片连续的沙，颗粒方向本来就该跟着世界坐标走，
+//      不该跟着赛道走。
+//   3) 地形网格是 1 m 一格，几何上做不出亚米起伏，只能靠法线贴图补。
+//
+// 注意：法线贴图**不能**声明 source_color —— 那是 sRGB→线性转换，
+// 转换会把法线向量搅乱（绿通道尤其明显）。这里要的是原始字节值。
+uniform sampler2D sand_nrm : filter_linear_mipmap, repeat_enable;
+uniform sampler2D dirt_nrm : filter_linear_mipmap, repeat_enable;
+
+
 uniform float sand_scale = 0.08;
 uniform float dirt_scale = 0.12;
 // 赛道总长（米），用于把单位圆角度还原成里程。
@@ -32,6 +47,11 @@ uniform vec3 edge_color : source_color = vec3(0.96, 0.42, 0.07);       // 赛道
 uniform float edge_width = 1.0;        // 边线宽度（米）
 uniform float edge_strength = 0.88;    // 边线不透明度
 
+// 细节法线参数
+uniform float detail_scale = 0.28;     // 世界坐标 -> 贴图 uv（1/0.28 ≈ 3.6 m 一块）
+uniform float detail_strength = 0.42;  // 细节法线与几何法线的混合权重
+uniform float detail_fade = 45.0;      // 超过这个距离细节淡出（远处会闪）
+
 // 赛道空间采样：沿赛道里程（纵向）+ 横向偏移（横向）。
 //
 // 顶点里存的是里程的单位圆编码 (cos, sin)：
@@ -41,7 +61,7 @@ uniform float edge_strength = 0.88;    // 边线不透明度
 //
 // 注意：Godot 的 shader 用户函数里读不到 varying（UV/UV2），
 // 所以 UV / UV2 必须由 fragment() 传进来。
-vec3 track_sample(sampler2D tex, vec2 uv, vec2 uv2, float scale) {
+vec4 track_sample(sampler2D tex, vec2 uv, vec2 uv2, float scale) {
 	// 一圈正好整数块贴图：这样赛道首尾的贴图能严丝合缝对上
 	float tiles = track_length * scale;
 	float ang = atan(uv2.y, uv.y);                  // (-PI, PI]
@@ -56,25 +76,30 @@ vec3 track_sample(sampler2D tex, vec2 uv, vec2 uv2, float scale) {
 	vec2 dcs_y = dFdy(cs);
 	float inv = 1.0 / max(dot(cs, cs), 1e-6);
 	float dang_x = (cs.x * dcs_x.y - cs.y * dcs_x.x) * inv;
-	float dang_y = (cs.x * dcs_y.y - cs.y * dcs_y.x) * inv;
+	float dang_y = (cs.x * dcs_y.y - cs.y * dcs_x.x) * inv;
 	float dv_x = dang_x * (tiles / TAU);
 	float dv_y = dang_y * (tiles / TAU);
 	float du_x = dFdx(u);
 	float du_y = dFdy(u);
-	return textureGrad(tex, vec2(u, v), vec2(du_x, dv_x), vec2(du_y, dv_y)).rgb;
+	return textureGrad(tex, vec2(u, v), vec2(du_x, dv_x), vec2(du_y, dv_y));
 }
 
 void fragment() {
 	vec3 wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	float view_dist = length((VIEW_MATRIX * vec4(wpos, 1.0)).xyz);
 
-	vec3 sand = track_sample(sand_tex, UV, UV2, sand_scale);
-	vec3 dirt = track_sample(dirt_tex, UV, UV2, dirt_scale);
+	vec4 sand_c = track_sample(sand_tex, UV, UV2, sand_scale);
+	vec4 dirt_c = track_sample(dirt_tex, UV, UV2, dirt_scale);
 
 	float d = UV2.x;
 
 	// --- 1) 泥土 -> 沙地 的基础过渡 ---
 	float m = smoothstep(road_half_width, road_half_width + road_fade, d);
-	vec3 base = mix(dirt, sand, m);
+	vec3 base = mix(dirt_c.rgb, sand_c.rgb, m);
+	// 粗糙度也跟着过渡：泥土路面被碾得实一点（更光），沙地更糙。
+	// 这里是常量而不是贴图 —— 地形上一次 track_sample 要算 atan + 手动 mipmap 梯度，
+	// 为了「粗糙度有一点变化」付两次采样不值。ORM 留给道具用（那里才看得出差别）。
+	float rough = mix(0.86, 0.97, m);
 
 	// --- 2) 路肩碎石带：泥土与沙地之间压出一圈浅色带 ---
 	float sh_center = road_half_width + 2.3;
@@ -85,11 +110,33 @@ void fragment() {
 	float e_center = road_half_width + edge_width * 0.5;
 	float e = 1.0 - smoothstep(edge_width * 0.34, edge_width * 0.60, abs(d - e_center));
 	// 远处边线过窄会闪烁，随距离淡出（远处靠旗帜 / 围栏提供方位）
-	float fade = 1.0 - smoothstep(70.0, 150.0, length((VIEW_MATRIX * vec4(wpos, 1.0)).xyz));
+	float fade = 1.0 - smoothstep(70.0, 150.0, view_dist);
 	base = mix(base, edge_color, e * edge_strength * fade);
 
 	ALBEDO = base * COLOR.rgb;
-	ROUGHNESS = 1.0;
+
+	// --- 4) 细节法线 ---
+	//
+	// 世界空间采样，uv = 世界 XZ * detail_scale。
+	// 切线方向 = 世界 +X（uv.x 的方向），副切线 = 世界 +Z（uv.y 的方向），
+	// 再把它们投影到实际表面法线的切平面上，这样斜坡上也不会错位。
+	vec3 n = normalize(NORMAL);
+	vec3 t = vec3(1.0, 0.0, 0.0) - n * n.x;   // +X 投影到切平面
+	t = normalize(t + vec3(0.0, 1e-4, 0.0)); // 退化保护（法线正好朝 +X 时）
+	vec3 b = cross(n, t);                    // 副切线 = N × T（和 Godot 的 TBN 一致）
+
+	vec2 duv = wpos.xz * detail_scale;
+	vec3 dn = mix(
+		texture(dirt_nrm, duv).xyz * 2.0 - 1.0,
+		texture(sand_nrm, duv).xyz * 2.0 - 1.0,
+		m);
+	vec3 detail_world = normalize(t * dn.x + b * dn.y + n * dn.z);
+
+	// 远处细节法线会闪（一个像素覆盖很多块贴图），随距离淡出。
+	float dfade = 1.0 - smoothstep(detail_fade * 0.35, detail_fade, view_dist);
+	NORMAL = normalize(mix(n, detail_world, detail_strength * dfade));
+
+	ROUGHNESS = clamp(rough, 0.05, 1.0);
 	METALLIC = 0.0;
 	SPECULAR = specular_amount;
 }

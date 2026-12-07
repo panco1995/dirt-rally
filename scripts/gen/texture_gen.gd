@@ -127,22 +127,44 @@ static func _b(v: float) -> float:
 
 
 ## 并行算一段行的像素，返回 RGBA8 字节。
-## shade(x, y) 给出该像素颜色。
-static func _fill_rows(shade: Callable, size: int, r0: int, r1: int) -> PackedByteArray:
+## 一个像素的采样结果：颜色四个分量 + 高度。
+##
+## 用「输出参数」而不是返回值，是因为回调每像素都要调一次 ——
+## 返回数组会在热循环里制造几十万个临时对象。
+## 颜色和高度**必须在同一次采样里算**：albedo 的斑驳要和 normal 的凹凸
+## 对得上，颜色里有裂纹而法线上没有，看起来就像给平面贴了张花纹纸。
+class Sample extends RefCounted:
+	var r := 0.0
+	var g := 0.0
+	var b := 0.0
+	var a := 1.0
+	var h := 0.0
+
+
+## 并行算一段行的像素，返回 {"rgb": RGBA8 字节, "h": 高度场}。
+##
+## shade(x, y, out) 往 out 里写这个像素的颜色和高度。
+static func _fill_rows(shade: Callable, size: int, r0: int, r1: int) -> Dictionary:
 	var buf := PackedByteArray()
 	buf.resize((r1 - r0) * size * 4)
+	var hbuf := PackedFloat32Array()
+	hbuf.resize((r1 - r0) * size)
+	var out := Sample.new()
 	var k := 0
+	var kk := 0
 	for y in range(r0, r1):
 		for x in size:
-			var c: Color = shade.call(x, y)
+			shade.call(x, y, out)
 			# 用截断而不是四舍五入：Image.set_pixel 也是截断的，
 			# 这样字节路径算出来的颜色和直接 set_pixel 的版本逐像素完全一致
-			buf[k] = clampi(int(c.r * 255.0), 0, 255)
-			buf[k + 1] = clampi(int(c.g * 255.0), 0, 255)
-			buf[k + 2] = clampi(int(c.b * 255.0), 0, 255)
-			buf[k + 3] = clampi(int(c.a * 255.0), 0, 255)
+			buf[k] = clampi(int(out.r * 255.0), 0, 255)
+			buf[k + 1] = clampi(int(out.g * 255.0), 0, 255)
+			buf[k + 2] = clampi(int(out.b * 255.0), 0, 255)
+			buf[k + 3] = clampi(int(out.a * 255.0), 0, 255)
 			k += 4
-	return buf
+			hbuf[kk] = out.h
+			kk += 1
+	return {"rgb": buf, "h": hbuf}
 
 
 ## 强制单线程生成（测试用）。
@@ -151,11 +173,11 @@ static func _fill_rows(shade: Callable, size: int, r0: int, r1: int) -> PackedBy
 static var force_serial := false
 
 
-## 并行算整张贴图，返回 RGBA8 字节缓冲。
+## 并行算整张贴图，返回 {"rgb": RGBA8 字节, "h": 高度场}。
 ##
 ## 像素之间没有任何依赖（每个像素只用自己的坐标去查噪声），
 ## 所以按行区间切给多个线程，结果与单线程逐像素算完全相同。
-static func _fill(size: int, shade: Callable) -> PackedByteArray:
+static func _fill(size: int, shade: Callable) -> Dictionary:
 	# 线程数留两个核给主线程；贴图太小就别开线程了
 	var n := 1 if force_serial else clampi(mini(OS.get_processor_count() - 2, size / 16), 1, 12)
 	if n <= 1:
@@ -180,9 +202,11 @@ static func _fill(size: int, shade: Callable) -> PackedByteArray:
 	# 线程回来的顺序不保证，先按起始行号排好再拼
 	chunks.sort_custom(func(a: Array, b: Array) -> bool: return int(a[0]) < int(b[0]))
 	var buf := PackedByteArray()
+	var hbuf := PackedFloat32Array()
 	for item in chunks:
-		buf.append_array(item[1])
-	return buf
+		buf.append_array(item[1]["rgb"])
+		hbuf.append_array(item[1]["h"])
+	return {"rgb": buf, "h": hbuf}
 
 
 ## 字节缓冲 -> 带 mipmap 链的纹理。
@@ -199,15 +223,103 @@ static func _tex_from_bytes(size: int, buf: PackedByteArray) -> ImageTexture:
 	return ImageTexture.create_from_image(img)
 
 
+## 高度场 -> 切线空间法线贴图。
+##
+## 差分**环绕取模**（左右/上下都取模）：贴图必须无缝，
+## 边界直接 clamp 会在每张贴图的边缘留下一圈假的高原，
+## 拼起来就是一条接缝。
+##
+## 绿通道的符号 —— 这是最容易搞反的一步，错了法线整体是「凹陷」的：
+##
+## Godot 的副切线是 BINORMAL = cross(N, T) * w。
+## 本项目所有基本体（盒 / 圆柱 / 球 / 楔形）算出来的 BINORMAL
+## 都指向 **-V**（几何 +V 的反方向）—— 已用数值方式逐三角面验证过。
+## 于是绿通道表示的是「沿 -V 方向的分量」，也就是沿贴图行号**减小**的方向。
+##
+## 高度往 +V 增大 → 坡面朝 -V 倾斜 → 沿 -V 的分量为**正** → 绿通道取 +dh/drow。
+##
+## strength 是「高度 → 坡度」的放大倍数。高度场是 0..1 的，
+## 相邻像素的差通常只有 0.01~0.05，不放大的话法线几乎是平的（等于没有）。
+static func height_to_normal(size: int, h: PackedFloat32Array, strength: float) -> ImageTexture:
+	var buf := PackedByteArray()
+	buf.resize(size * size * 4)
+	var k := 0
+	for y in size:
+		var ym := posmod(y - 1, size) * size
+		var yp := posmod(y + 1, size) * size
+		var yc := y * size
+		for x in size:
+			var xl := posmod(x - 1, size)
+			var xr := posmod(x + 1, size)
+			var dx := (h[yc + xr] - h[yc + xl]) * 0.5
+			var dy := (h[yp + x] - h[ym + x]) * 0.5
+			var n := Vector3(-dx * strength, dy * strength, 1.0).normalized()
+			buf[k] = clampi(int((n.x * 0.5 + 0.5) * 255.0), 0, 255)
+			buf[k + 1] = clampi(int((n.y * 0.5 + 0.5) * 255.0), 0, 255)
+			buf[k + 2] = clampi(int((n.z * 0.5 + 0.5) * 255.0), 0, 255)
+			buf[k + 3] = 255
+			k += 4
+	return _tex_from_bytes(size, buf)
+
+
+## 高度场 -> ORM 贴图（R = AO，G = 粗糙度，B = 金属度）。
+##
+## Godot 的 StandardMaterial3D 里 roughness 取这张图的绿通道、
+## metallic 取蓝通道、ao 取红通道 —— 所以三张逻辑图打包成一张，
+## 少两次采样绑定。
+##
+## AO 用「高度场和邻域均值的差」近似：凹的地方比周围低，
+## 天空被挡住的面积大，就更暗。差值只取正半边（凸出来的地方不额外加亮）。
+## 这不是真的 AO，但对贴图级的凹陷阴影足够用，而且不需要光线追踪。
+##
+## 粗糙度跟着高度走：凹处（积灰、积沙）更粗糙，凸处（被磨过）更光。
+## **粗糙度有变化**是「塑料感」最大的杀手 —— 一整片同一个粗糙度的表面，
+## 不管贴什么纹理都像塑料。
+static func height_to_orm(size: int, h: PackedFloat32Array, ao_strength: float, rough_base: float, rough_var: float, metallic: float) -> ImageTexture:
+	var buf := PackedByteArray()
+	buf.resize(size * size * 4)
+	var k := 0
+	for y in size:
+		var ym := posmod(y - 1, size) * size
+		var yp := posmod(y + 1, size) * size
+		var yc := y * size
+		for x in size:
+			var xl := posmod(x - 1, size)
+			var xr := posmod(x + 1, size)
+			var avg := (h[yc + xl] + h[yc + xr] + h[ym + x] + h[yp + x]) * 0.25
+			var ao := clampf(1.0 - maxf(avg - h[yc + x], 0.0) * ao_strength, 0.0, 1.0)
+			var rough := clampf(rough_base + (h[yc + x] - 0.5) * rough_var * 2.0, 0.04, 1.0)
+			buf[k] = clampi(int(ao * 255.0), 0, 255)
+			buf[k + 1] = clampi(int(rough * 255.0), 0, 255)
+			buf[k + 2] = clampi(int(clampf(metallic, 0.0, 1.0) * 255.0), 0, 255)
+			buf[k + 3] = 255
+			k += 4
+	return _tex_from_bytes(size, buf)
+
+
+## 把一次采样产出的字节 + 高度，打包成一套 PBR 贴图。
+##
+## 返回 {"albedo": ImageTexture, "normal": ImageTexture, "orm": ImageTexture}。
+static func _pack_set(size: int, out: Dictionary, normal_strength: float, ao_strength: float, rough_base: float, rough_var: float, metallic: float) -> Dictionary:
+	return {
+		"albedo": _tex_from_bytes(size, out["rgb"]),
+		"normal": height_to_normal(size, out["h"], normal_strength),
+		"orm": height_to_orm(size, out["h"], ao_strength, rough_base, rough_var, metallic),
+	}
+
+
+
 ## 沙地：暖色基底 + 大块色斑 + 细颗粒
-## 尺寸用 128 而不是 256：沙地铺在整片沙漠上，远处基本被 mip 模糊掉了，
-## 256 只会让世界生成多花一倍时间，看不出差别。
-static func sand(size: int = 128, seed_v: int = 11) -> ImageTexture:
+##
+## 高度 = 细颗粒（t3）+ 中频起伏（t2）。沙粒的高频起伏是
+## 「看起来有颗粒」的主要来源 —— 只有颜色没有凹凸的话，
+## 远看还是一片糊的塑料纸。
+static func sand_set(size: int = 128, seed_v: int = 11) -> Dictionary:
 	var t1 := _tables(8, 4, seed_v)
 	var t2 := _tables(32, 2, seed_v + 7)
 	var t3 := _tables(64, 1, seed_v + 23)
 	var inv := 1.0 / float(size)
-	var buf := _fill(size, func(x: int, y: int) -> Color:
+	var out := _fill(size, func(x: int, y: int, o: Sample) -> void:
 		var u := (float(x) + 0.5) * inv
 		var v := (float(y) + 0.5) * inv
 		var a := _b(_pfbm(u, v, t1, 8))
@@ -216,17 +328,28 @@ static func sand(size: int = 128, seed_v: int = 11) -> ImageTexture:
 		var col := Color(0.90, 0.78, 0.54).lerp(Color(0.78, 0.62, 0.40), a * 0.9)
 		col = col.lerp(Color(0.62, 0.48, 0.30), smoothstep(0.56, 0.96, b) * 0.55)
 		col = col.lerp(Color(0.97, 0.92, 0.78), c * 0.10)
-		return col)
-	return _tex_from_bytes(size, buf)
+		o.r = col.r
+		o.g = col.g
+		o.b = col.b
+		o.a = 1.0
+		o.h = c * 0.62 + b * 0.38)
+	return _pack_set(size, out, 2.2, 2.4, 0.95, 0.10, 0.0)
 
 
-## 赛道泥土：更深、带车辙纹理
-static func dirt_road(size: int = 256, seed_v: int = 77) -> ImageTexture:
+static func sand(size: int = 128, seed_v: int = 11) -> ImageTexture:
+	return sand_set(size, seed_v)["albedo"]
+
+
+## 赛道泥土：更深、带碎石颗粒
+##
+## 高度 = 碎石颗粒（t3）+ 中频起伏（t2）。路面是被车反复碾过的，
+## 高频要碎、要硬，不能像沙地那样软塌塌的。
+static func dirt_road_set(size: int = 256, seed_v: int = 77) -> Dictionary:
 	var t1 := _tables(16, 3, seed_v)
 	var t2 := _tables(64, 2, seed_v + 13)
 	var t3 := _tables(128, 1, seed_v + 41)
 	var inv := 1.0 / float(size)
-	var buf := _fill(size, func(x: int, y: int) -> Color:
+	var out := _fill(size, func(x: int, y: int, o: Sample) -> void:
 		var u := (float(x) + 0.5) * inv
 		var v := (float(y) + 0.5) * inv
 		var a := _b(_pfbm(u, v, t1, 16))
@@ -235,60 +358,96 @@ static func dirt_road(size: int = 256, seed_v: int = 77) -> ImageTexture:
 		var col := Color(0.56, 0.40, 0.26).lerp(Color(0.45, 0.31, 0.19), a)
 		col = col.lerp(Color(0.33, 0.22, 0.14), smoothstep(0.62, 1.0, b) * 0.7)
 		col = col.lerp(Color(0.70, 0.56, 0.38), c * 0.12)
-		return col)
-	return _tex_from_bytes(size, buf)
+		o.r = col.r
+		o.g = col.g
+		o.b = col.b
+		o.a = 1.0
+		o.h = c * 0.55 + b * 0.45)
+	return _pack_set(size, out, 1.9, 2.6, 0.88, 0.14, 0.0)
+
+
+static func dirt_road(size: int = 256, seed_v: int = 77) -> ImageTexture:
+	return dirt_road_set(size, seed_v)["albedo"]
 
 
 ## 岩石：灰褐底 + 裂纹
-static func rock(size: int = 64, seed_v: int = 305) -> ImageTexture:
+##
+## 高度 = 大块起伏（a）+ 裂纹（b 取反）。
+## 颜色里 b 越大越暗（那是裂纹），高度里同一处要**更低** ——
+## 颜色和高度必须指向同一个特征，否则看着像贴了张裂纹花纹纸。
+static func rock_set(size: int = 128, seed_v: int = 305) -> Dictionary:
 	var t1 := _tables(8, 3, seed_v)
 	var t2 := _tables(16, 2, seed_v + 5)
 	var inv := 1.0 / float(size)
-	var buf := _fill(size, func(x: int, y: int) -> Color:
+	var out := _fill(size, func(x: int, y: int, o: Sample) -> void:
 		var u := (float(x) + 0.5) * inv
 		var v := (float(y) + 0.5) * inv
 		var a := _b(_pfbm(u, v, t1, 8))
 		var b := _b(_pfbm(u, v, t2, 16))
 		var col := Color(0.52, 0.48, 0.44).lerp(Color(0.36, 0.33, 0.31), a * 0.9)
 		col = col.lerp(Color(0.25, 0.23, 0.22), smoothstep(0.72, 1.0, b) * 0.8)
-		return col)
-	return _tex_from_bytes(size, buf)
+		o.r = col.r
+		o.g = col.g
+		o.b = col.b
+		o.a = 1.0
+		o.h = a * 0.38 + (1.0 - b) * 0.62)
+	return _pack_set(size, out, 3.4, 3.0, 0.92, 0.12, 0.0)
+
+
+static func rock(size: int = 128, seed_v: int = 305) -> ImageTexture:
+	return rock_set(size, seed_v)["albedo"]
 
 
 ## 轮胎：深灰橡胶 + 花纹块
-static func tire(size: int = 64, seed_v: int = 512) -> ImageTexture:
+##
+## 高度跟着花纹沟走：沟是凹的，沟底是积泥的地方（更粗糙）。
+static func tire_set(size: int = 128, seed_v: int = 512) -> Dictionary:
 	var t1 := _tables(16, 2, seed_v)
 	var inv := 1.0 / float(size)
-	var buf := _fill(size, func(x: int, y: int) -> Color:
+	var out := _fill(size, func(x: int, y: int, o: Sample) -> void:
 		var u := (float(x) + 0.5) * inv
 		var v := (float(y) + 0.5) * inv
 		var n := _b(_pfbm(u, v, t1, 16))
 		var col := Color(0.11, 0.11, 0.12).lerp(Color(0.19, 0.19, 0.20), n)
 		# 横向花纹沟（v 方向条带）。条带数必须整除边长，否则首尾对不上会留一道缝。
 		var band := fposmod(float(x) / float(size) * 16.0, 1.0)
+		var groove := 0.0
 		if band < 0.32:
 			col = col.darkened(0.45)
-		return col)
-	return _tex_from_bytes(size, buf)
+			groove = 1.0
+		o.r = col.r
+		o.g = col.g
+		o.b = col.b
+		o.a = 1.0
+		o.h = (1.0 - groove) * 0.7 + n * 0.3)
+	return _pack_set(size, out, 2.4, 2.0, 0.90, 0.10, 0.0)
 
 
-## 柔和圆点：粒子用
+static func tire(size: int = 128, seed_v: int = 512) -> ImageTexture:
+	return tire_set(size, seed_v)["albedo"]
+
+
+## 柔和圆点：粒子用（只有颜色，没有高度 —— 粒子不吃 PBR）
 static func soft_dot(size: int = 64) -> ImageTexture:
 	var c := float(size) * 0.5
-	var buf := _fill(size, func(x: int, y: int) -> Color:
+	var out := _fill(size, func(x: int, y: int, o: Sample) -> void:
 		var d := Vector2(float(x) - c + 0.5, float(y) - c + 0.5).length() / c
 		var a := clampf(1.0 - d, 0.0, 1.0)
 		a = a * a * (3.0 - 2.0 * a)
-		return Color(1.0, 1.0, 1.0, a))
-	return _tex_from_bytes(size, buf)
+		o.r = 1.0
+		o.g = 1.0
+		o.b = 1.0
+		o.a = a
+		o.h = 0.0)
+	return _tex_from_bytes(size, out["rgb"])
 
 
-## 尘土粒子：蓬松的团状
+## 尘土粒子：蓬松的团状（只有颜色）
 static func dust_puff(size: int = 64, seed_v: int = 909) -> ImageTexture:
 	var t1 := _tables(8, 3, seed_v)
 	var c := float(size) * 0.5
 	var inv := 1.0 / float(size)
-	var buf := _fill(size, func(x: int, y: int) -> Color:
+	var out := _fill(size, func(x: int, y: int, o: Sample) -> void:
 		var u := (float(x) + 0.5) * inv
 		var v := (float(y) + 0.5) * inv
 		var d := Vector2(float(x) - c + 0.5, float(y) - c + 0.5).length() / c
@@ -296,29 +455,66 @@ static func dust_puff(size: int = 64, seed_v: int = 909) -> ImageTexture:
 		a = pow(a, 1.4)
 		var n := _b(_pfbm(u, v, t1, 8))
 		a *= 0.45 + n * 0.75
-		return Color(0.82, 0.70, 0.52, clampf(a, 0.0, 1.0)))
-	return _tex_from_bytes(size, buf)
+		o.r = 0.82
+		o.g = 0.70
+		o.b = 0.52
+		o.a = clampf(a, 0.0, 1.0)
+		o.h = 0.0)
+	return _tex_from_bytes(size, out["rgb"])
 
 
 ## 仙人掌表皮
-static func cactus_skin(size: int = 64, seed_v: int = 313) -> ImageTexture:
+##
+## 高度 = 竖棱（沿周向重复的肋条）+ 表皮颗粒。
+## 仙人掌的网格是圆柱拼的，u 是周向、v 是轴向，
+## 所以肋条是「u 方向重复、v 方向恒定」的条纹。
+static func cactus_skin_set(size: int = 128, seed_v: int = 313) -> Dictionary:
 	var t1 := _tables(16, 2, seed_v)
 	var inv := 1.0 / float(size)
-	var buf := _fill(size, func(x: int, y: int) -> Color:
+	var out := _fill(size, func(x: int, y: int, o: Sample) -> void:
 		var u := (float(x) + 0.5) * inv
 		var v := (float(y) + 0.5) * inv
 		var n := _b(_pfbm(u, v, t1, 16))
-		return Color(0.24, 0.42, 0.22).lerp(Color(0.32, 0.52, 0.26), n))
-	return _tex_from_bytes(size, buf)
+		var col := Color(0.24, 0.42, 0.22).lerp(Color(0.32, 0.52, 0.26), n)
+		# 8 条竖棱（周期必须整除边长，否则接缝处会有一条假棱）
+		var rib := 0.5 + 0.5 * sin(u * TAU * 8.0)
+		o.r = col.r
+		o.g = col.g
+		o.b = col.b
+		o.a = 1.0
+		o.h = rib * 0.55 + n * 0.45)
+	return _pack_set(size, out, 2.2, 2.2, 0.86, 0.10, 0.0)
+
+
+static func cactus_skin(size: int = 128, seed_v: int = 313) -> ImageTexture:
+	return cactus_skin_set(size, seed_v)["albedo"]
 
 
 ## 枯木
-static func wood(size: int = 64, seed_v: int = 606) -> ImageTexture:
+##
+## 高度 = 年轮条纹（沿周向重复）+ 木质纤维。
+## 木头是最值得做 PBR 的道具：木栅栏 760 段满屏都是，
+## 木纹的凹凸一下去，整条赛道的质感就变了。
+static func wood_set(size: int = 128, seed_v: int = 606) -> Dictionary:
 	var t1 := _tables(16, 2, seed_v)
 	var inv := 1.0 / float(size)
-	var buf := _fill(size, func(x: int, y: int) -> Color:
+	var out := _fill(size, func(x: int, y: int, o: Sample) -> void:
 		var u := (float(x) + 0.5) * inv
 		var v := (float(y) + 0.5) * inv
 		var n := _b(_pfbm(u, v, t1, 16))
-		return Color(0.36, 0.26, 0.18).lerp(Color(0.50, 0.38, 0.26), n))
-	return _tex_from_bytes(size, buf)
+		var col := Color(0.36, 0.26, 0.18).lerp(Color(0.50, 0.38, 0.26), n)
+		# 年轮：6 圈绕一圈（周期整除边长，接缝才对得上）
+		var ring := 0.5 + 0.5 * sin(u * TAU * 6.0 + n * 2.4)
+		# 顺纤维方向再拉一道细纹
+		var fibre := 0.5 + 0.5 * sin(v * TAU * 24.0 + n * 5.0)
+		o.r = col.r
+		o.g = col.g
+		o.b = col.b
+		o.a = 1.0
+		o.h = ring * 0.6 + fibre * 0.2 + n * 0.2)
+	return _pack_set(size, out, 2.0, 2.2, 0.94, 0.10, 0.0)
+
+
+static func wood(size: int = 128, seed_v: int = 606) -> ImageTexture:
+	return wood_set(size, seed_v)["albedo"]
+

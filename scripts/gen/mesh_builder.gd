@@ -49,7 +49,15 @@ func _tri(s: Surface, a: Vector3, b: Vector3, c: Vector3, outward: Vector3, uvs:
 
 
 ## 长方体
-func add_box(center: Vector3, size: Vector3, mat: Material, basis: Basis = Basis.IDENTITY) -> void:
+##
+## uv_scale 是「每米几个贴图周期」。UV 按**实际尺寸**算，不是每个面都 0~1：
+##   每个面都 0~1 的话，一张 2.3 m 长的木栅栏横杆和一块 3.3 m 的废车壳
+##   拿到的是同样的像素密度 —— 短边上的贴图被拉成几百倍的噪点，
+##   长边上的贴图又稀得看不清木纹。贴图密度必须跟世界尺寸挂钩。
+##
+##   0.5 = 一张贴图铺 2 m。木纹的年轮是沿着面内的 u 方向走的，
+##   横杆的长边正好是 u → 木纹顺着杆子长，跟真木头一样。
+func add_box(center: Vector3, size: Vector3, mat: Material, basis: Basis = Basis.IDENTITY, uv_scale: float = 0.5) -> void:
 	var s := _surf_for(mat)
 	var h := size * 0.5
 	# 每项: 法线, 切向u, 切向v, 法线半长, u半长, v半长
@@ -61,7 +69,6 @@ func add_box(center: Vector3, size: Vector3, mat: Material, basis: Basis = Basis
 		[Vector3(0, 1, 0), Vector3(1, 0, 0), Vector3(0, 0, -1), h.y, h.x, h.z],
 		[Vector3(0, -1, 0), Vector3(1, 0, 0), Vector3(0, 0, 1), h.y, h.x, h.z],
 	]
-	var uvc := [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)]
 	for f in faces:
 		var n: Vector3 = f[0]
 		var u: Vector3 = f[1]
@@ -69,6 +76,9 @@ func add_box(center: Vector3, size: Vector3, mat: Material, basis: Basis = Basis
 		var hn: float = f[3]
 		var hu: float = f[4]
 		var hv: float = f[5]
+		var su := 2.0 * hu * uv_scale
+		var sv := 2.0 * hv * uv_scale
+		var uvc := [Vector2(0, 0), Vector2(su, 0), Vector2(su, sv), Vector2(0, sv)]
 		var corners: Array[Vector3] = [
 			center + basis * (n * hn - u * hu - v * hv),
 			center + basis * (n * hn + u * hu - v * hv),
@@ -179,6 +189,21 @@ func add_wedge(width: float, height: float, length: float, mat: Material) -> voi
 
 
 ## 收尾：生成 ArrayMesh
+##
+## 每个 surface 都会**生成切线**（tangent）。
+##
+## 为什么必须要有切线：法线贴图里的法线是在「切线空间」里写的
+## （沿着表面的一条切线 + 一条副切线），
+## GPU 要靠切线才能把它转到世界空间。
+## 网格没有切线时 Godot 会退化成**逐像素用屏幕空间导数现算切线** ——
+## 既贵（每个像素都要做一遍差分）又容易在远处出错。
+##
+## ArrayMesh 自己没有 generate_tangents()，但 SurfaceTool 有，
+## 所以这里把每个 surface 过一遍 SurfaceTool 生成切线再拼回去。
+##
+## 交给 SurfaceTool 按 UV 和法线算，而不是自己手写切线：
+## 盒面是面的 u 向、圆柱是圆周向、球是经线向 —— 每个基本体都不一样，
+## 一套通用代码覆盖所有形状比在每个 add_* 里手写靠谱。
 func build() -> ArrayMesh:
 	var mesh := ArrayMesh.new()
 	for s in _surfaces:
@@ -192,4 +217,21 @@ func build() -> ArrayMesh:
 		arrays[Mesh.ARRAY_INDEX] = s.inds
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 		mesh.surface_set_material(mesh.get_surface_count() - 1, s.mat)
-	return mesh
+	return _with_tangents(mesh)
+
+
+## 给网格的每个 surface 补上切线。
+##
+## SurfaceTool 没有 set_from_arrays（只能从别的 Mesh 里 append），
+## 所以这里用 append_from 把原 surface 整个搬进去，
+## 再让 SurfaceTool 按 UV 和法线算切线。
+static func _with_tangents(mesh: ArrayMesh) -> ArrayMesh:
+	var out := ArrayMesh.new()
+	for i in mesh.get_surface_count():
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		st.append_from(mesh, i, Transform3D.IDENTITY)
+		st.generate_tangents()
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, st.commit_to_arrays())
+		out.surface_set_material(out.get_surface_count() - 1, mesh.surface_get_material(i))
+	return out
