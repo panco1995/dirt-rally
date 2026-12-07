@@ -300,7 +300,7 @@ static func dust_puff(size: int = 64, seed_v: int = 909) -> ImageTexture:
 	return _tex_from_bytes(size, buf)
 
 
-## 灌木/仙人掌表皮
+## 仙人掌表皮
 static func cactus_skin(size: int = 64, seed_v: int = 313) -> ImageTexture:
 	var t1 := _tables(16, 2, seed_v)
 	var inv := 1.0 / float(size)

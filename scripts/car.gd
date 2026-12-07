@@ -281,7 +281,7 @@ func _physics_process(delta: float) -> void:
 			break
 
 	# 撞击检测。
-	# 水平方向的突然减速 = 真的撞上了东西（岩石 / 轮胎墙 / 别的车）；
+	# 水平方向的突然减速 = 真的撞上了东西（岩石 / 油桶 / 别的车）；
 	# 垂直方向的大幅突变 = 硬着陆：同样按撞击算（放撞击音 + 抖镜头）。
 	var dv := linear_velocity - _prev_vel
 	var dh := Vector3(dv.x, 0.0, dv.z).length()

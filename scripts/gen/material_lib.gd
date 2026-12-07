@@ -25,7 +25,6 @@ var terrain_mat: ShaderMaterial
 var rock_mat: StandardMaterial3D
 var cactus_mat: StandardMaterial3D
 var wood_mat: StandardMaterial3D
-var foliage_mat: StandardMaterial3D
 var tire_mat: StandardMaterial3D
 var rim_mat: StandardMaterial3D
 var metal_mat: StandardMaterial3D
@@ -69,10 +68,6 @@ func _init(seed_v: int = 20260901) -> void:
 	wood_mat = StandardMaterial3D.new()
 	wood_mat.albedo_texture = wood_tex
 	wood_mat.roughness = 0.95
-
-	foliage_mat = StandardMaterial3D.new()
-	foliage_mat.albedo_color = Color(0.36, 0.42, 0.24)
-	foliage_mat.roughness = 0.95
 
 	tire_mat = StandardMaterial3D.new()
 	tire_mat.albedo_texture = tire_tex

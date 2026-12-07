@@ -75,7 +75,6 @@ func _check_all() -> void:
 
 	# 判据 3：竖着的道具不能跟着坡度歪
 	_check_vertical("旗帜", path, heights, res, world_size, 8.2, 10)
-	_check_vertical("轮胎墙", path, heights, res, world_size, 9.8, 14)
 
 	print("")
 	if _bad == 0:
