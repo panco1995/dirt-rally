@@ -46,7 +46,7 @@ const THEMES := {
 		"shoulder": Color(0.80, 0.75, 0.60), "edge": Color(0.96, 0.42, 0.07),
 		"road_rough": 0.86, "ground_rough": 0.97, "specular": 0.08, "detail": 0.50,
 		"dust": Color(0.86, 0.74, 0.54, 0.26), "tire": Color(0.115, 0.075, 0.048),
-		"props": ["rocks", "cacti", "deadtree", "drums", "wrecks"],
+		"props": ["rocks", "cacti"],
 		"terrain": {"large": 15.0, "medium": 3.4, "detail": 0.55, "ridge": 26.0},
 		"env": {
 			"sky_top": Color(0.22, 0.40, 0.72), "sky_horizon": Color(0.88, 0.78, 0.60),
@@ -65,7 +65,7 @@ const THEMES := {
 		"shoulder": Color(0.72, 0.46, 0.34), "edge": Color(0.96, 0.42, 0.07),
 		"road_rough": 0.88, "ground_rough": 0.95, "specular": 0.07, "detail": 0.55,
 		"dust": Color(0.80, 0.52, 0.36, 0.26), "tire": Color(0.14, 0.07, 0.05),
-		"props": ["redrocks", "boulders", "deadtree", "drums", "wrecks"],
+		"props": ["redrocks", "boulders"],
 		"terrain": {"large": 10.0, "medium": 2.6, "detail": 0.50, "ridge": 32.0},
 		"env": {
 			"sky_top": Color(0.20, 0.36, 0.68), "sky_horizon": Color(0.92, 0.72, 0.52),
@@ -85,7 +85,7 @@ const THEMES := {
 		"shoulder": Color(0.88, 0.92, 0.98), "edge": Color(0.98, 0.48, 0.08),
 		"road_rough": 0.72, "ground_rough": 0.90, "specular": 0.12, "detail": 0.40,
 		"dust": Color(0.95, 0.97, 1.00, 0.30), "tire": Color(0.30, 0.36, 0.46),
-		"props": ["pines", "snowrocks", "drums", "wrecks"],
+		"props": ["pines", "snowrocks"],
 		"terrain": {"large": 16.0, "medium": 4.2, "detail": 0.70, "ridge": 28.0},
 		"env": {
 			"sky_top": Color(0.28, 0.45, 0.75), "sky_horizon": Color(0.88, 0.92, 0.98),
@@ -104,7 +104,7 @@ const THEMES := {
 		"shoulder": Color(0.66, 0.62, 0.42), "edge": Color(0.96, 0.42, 0.07),
 		"road_rough": 0.84, "ground_rough": 0.96, "specular": 0.09, "detail": 0.50,
 		"dust": Color(0.66, 0.56, 0.38, 0.24), "tire": Color(0.10, 0.08, 0.05),
-		"props": ["pines", "bushes", "rocks", "deadtree", "drums", "wrecks"],
+		"props": ["pines", "bushes", "rocks"],
 		"terrain": {"large": 12.0, "medium": 3.2, "detail": 0.60, "ridge": 26.0},
 		"env": {
 			"sky_top": Color(0.24, 0.46, 0.78), "sky_horizon": Color(0.84, 0.88, 0.80),

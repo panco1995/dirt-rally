@@ -4,7 +4,6 @@ class_name RallyCar
 ## 车轮外观按引擎的真实接触点摆放，避免轮胎陷入地形。
 
 signal impact(strength: float)   ## 碰撞强度 0~1（撞障碍物 / 硬着陆），用于音效与镜头震动
-signal broke_obstacle(strength: float)   ## 撞断了可破坏道具（木栅栏），强度 0~1
 
 const DUST_SPEED_THRESHOLD := 5.0
 const WHEEL_REST := 0.20     ## 悬挂静长：轮心比悬挂挂点低多少
@@ -445,11 +444,6 @@ func _apply_roll_assist() -> void:
 	tq = clampf(tq, -ROLL_TORQUE_MAX, ROLL_TORQUE_MAX) * roll_assist
 	# 绕 +basis.z 的正向旋转把右侧抬起，正是把车扶回来需要的方向。
 	apply_torque(b.z * tq)
-
-
-## 撞断了可破坏道具（由 PropFactory 的撞断处理调用）：转发 broke_obstacle 信号
-func emit_break(strength: float) -> void:
-	broke_obstacle.emit(strength)
 
 
 ## 触发一次撞击（供音效与镜头震动使用），带冷却，避免连续帧重复触发

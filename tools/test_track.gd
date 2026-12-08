@@ -50,8 +50,8 @@ const MIN_FORK_RADIUS := 18.5    ## 分叉最紧弯下限（= TrackPath.FORK_MIN
 const MIN_FORK_SAVING := 12.0    ## 分叉至少比主线那一段短这么多
 const JUMP_PLANAR_TOL := 0.002   ## 坡道底下路面偏离平面的容差（m）
 
-## 菜单里的三张图（必须每张都合格，而且都要有分叉和跳板）
-const MENU_CASES := ["desert", "canyon", "sprint"]
+## 菜单里的四张图（必须每张都合格，而且都要有分叉和跳板）
+const MENU_CASES := ["desert", "canyon", "snow", "forest"]
 ## 额外的随机组合：生成器换种子 / 换盆地 / 换长度都不能退化
 const EXTRA_CASES := [
 	{"seed": 11111, "layout": "loop", "basin": 175.0, "length": 1050.0, "jumps": 2, "forks": 2},

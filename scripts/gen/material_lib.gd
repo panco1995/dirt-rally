@@ -33,7 +33,6 @@ var ground: PbrSet
 ## 路面贴图（泥土 / 红土 / 压实雪）
 var road: PbrSet
 var rock: PbrSet
-var tire: PbrSet
 var cactus: PbrSet
 var wood: PbrSet
 ## 针叶 / 树叶（松树、灌木）
@@ -59,18 +58,12 @@ var snow_mat: StandardMaterial3D     ## 雪原里盖着雪的石头
 var foliage_mat: StandardMaterial3D  ## 松针 / 树叶
 var cactus_mat: StandardMaterial3D
 var wood_mat: StandardMaterial3D
-var tire_mat: StandardMaterial3D
 var rim_mat: StandardMaterial3D
 var metal_mat: StandardMaterial3D
 var glass_mat: StandardMaterial3D
 var light_mat: StandardMaterial3D
 var tail_mat: StandardMaterial3D
-var banner_mat: StandardMaterial3D
-var marker_mat: StandardMaterial3D
 var dust_mat: StandardMaterial3D
-var drum_mat: StandardMaterial3D     ## 油桶：锈红铁皮
-var rust_mat: StandardMaterial3D    ## 废车壳：发暗的锈蚀钢板
-var board_mat: StandardMaterial3D   ## 弯道提示牌的白底
 var gate_strip_mat: StandardMaterial3D      ## 下一个门脚下的发光地面条
 var ramp_mat: StandardMaterial3D    ## 跳板：醒目的橙黄色，老远就能看到
 
@@ -85,7 +78,6 @@ func _init(seed_v: int = 20260901, p_theme_id: String = Biome.DESERT) -> void:
 	ground = _pbr(_ground_set(seed_v))
 	road = _pbr(_road_set(seed_v))
 	rock = _pbr(TextureGen.rock_set(128, seed_v + 11))
-	tire = _pbr(TextureGen.tire_set(128, seed_v + 17))
 	cactus = _pbr(TextureGen.cactus_skin_set(128, seed_v + 23))
 	wood = _pbr(TextureGen.wood_set(128, seed_v + 29))
 	dust_tex = TextureGen.dust_puff(64, seed_v + 31)
@@ -135,10 +127,6 @@ func _init(seed_v: int = 20260901, p_theme_id: String = Biome.DESERT) -> void:
 	wood_mat.albedo_texture = wood.albedo
 	_apply_pbr(wood_mat, wood, 1.0)
 
-	tire_mat = StandardMaterial3D.new()
-	tire_mat.albedo_texture = tire.albedo
-	_apply_pbr(tire_mat, tire, 1.0)
-
 	rim_mat = StandardMaterial3D.new()
 	rim_mat.albedo_color = Color(0.72, 0.74, 0.78)
 	rim_mat.metallic = 0.55
@@ -169,20 +157,6 @@ func _init(seed_v: int = 20260901, p_theme_id: String = Biome.DESERT) -> void:
 	tail_mat.emission = Color(1.0, 0.12, 0.06)
 	tail_mat.emission_energy_multiplier = 1.6
 
-	banner_mat = StandardMaterial3D.new()
-	banner_mat.albedo_color = Color(0.9, 0.85, 0.2)
-	banner_mat.emission_enabled = true
-	banner_mat.emission = Color(0.7, 0.6, 0.1)
-	banner_mat.emission_energy_multiplier = 0.25
-	banner_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-
-	marker_mat = StandardMaterial3D.new()
-	marker_mat.albedo_color = Color(0.99, 0.45, 0.05)
-	marker_mat.emission_enabled = true
-	marker_mat.emission = Color(1.0, 0.5, 0.06)
-	marker_mat.emission_energy_multiplier = 0.85
-	marker_mat.roughness = 0.55
-
 	dust_mat = StandardMaterial3D.new()
 	dust_mat.albedo_texture = dust_tex
 	dust_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -191,26 +165,6 @@ func _init(seed_v: int = 20260901, p_theme_id: String = Biome.DESERT) -> void:
 	dust_mat.vertex_color_use_as_albedo = true
 	dust_mat.disable_receive_shadows = true
 	dust_mat.no_depth_test = false
-
-	# 油桶：锈红铁皮 + 一点粗糙度差异，远看是一团深色圆柱
-	drum_mat = StandardMaterial3D.new()
-	drum_mat.albedo_color = Color(0.55, 0.24, 0.13)
-	drum_mat.roughness = 0.78
-	drum_mat.metallic = 0.35
-	# 借用岩石的法线当「被砸过的铁皮」的凹凸（没有单独的贴图）
-	drum_mat.normal_enabled = true
-	drum_mat.normal_texture = rock.normal
-	drum_mat.normal_scale = 0.55
-
-	# 废车壳：暗铁灰，金属度压低 —— 锈蚀的钢板不该反光
-	rust_mat = StandardMaterial3D.new()
-	rust_mat.albedo_texture = rock.albedo
-	rust_mat.albedo_color = Color(0.62, 0.44, 0.34)
-	rust_mat.roughness = 0.92
-	rust_mat.metallic = 0.15
-	rust_mat.normal_enabled = true
-	rust_mat.normal_texture = rock.normal
-	rust_mat.normal_scale = 0.9
 
 	# 地面发光条：不透明的自发光橙条，贴在下一个门脚下
 	gate_strip_mat = StandardMaterial3D.new()
@@ -228,13 +182,6 @@ func _init(seed_v: int = 20260901, p_theme_id: String = Biome.DESERT) -> void:
 	ramp_mat.albedo_color = Color(0.20, 0.145, 0.095)
 	ramp_mat.roughness = 0.82
 	ramp_mat.metallic = 0.05
-
-	# 弯道提示牌：白底，和橙色边线区分开
-	board_mat = StandardMaterial3D.new()
-	board_mat.albedo_color = Color(0.93, 0.92, 0.88)
-	board_mat.roughness = 0.6
-	board_mat.metallic = 0.0
-	board_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 
 
 # 光幕：不打光（unshaded）+ 半透明 —— 它是「光」不是实体，

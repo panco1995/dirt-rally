@@ -33,8 +33,8 @@ LOG_DIR := build/logs
 # ─────────────────────────────────────────────────────────────
 
 # 快速门禁：CI 的 gate job 每次 push / PR 都跑其中 18 个，
-# 下面这 6 个（test_maps / test_camera_views / test_previews /
-# test_breakable_fence / test_minimap / test_checkpoints）CI 没跑，只有本地跑。
+# 下面这 5 个（test_maps / test_camera_views / test_previews /
+# test_minimap / test_checkpoints）CI 没跑，只有本地跑。
 GATES := \
 	test_spawn_fit \
 	test_countdown_hold \
@@ -56,7 +56,6 @@ GATES := \
 	test_camera_views \
 	test_camera_distance \
 	test_previews \
-	test_breakable_fence \
 	test_minimap \
 	test_checkpoints \
 	test_time_trial
@@ -141,7 +140,7 @@ help:
 	@echo "    make test_mesh_winding / test_jump_ballistic / test_stability / test_race / test_prop_collision / test_prop_slope / test_audio"
 	@echo "    make test_menu / test_menu_flow"
 	@echo "    make test_pause_menu / test_pause_flow / test_i18n / test_camera_views / test_camera_distance / test_previews"
-	@echo "    make test_breakable_fence / test_minimap / test_checkpoints / test_time_trial"
+	@echo "    make test_minimap / test_checkpoints / test_time_trial"
 	@echo "    make test_ai_long_run / test_ai_seeds / test_ai_hard_track / test_ai_safety"
 	@echo ""
 	@echo "诊断（只出数据，不判红）："
@@ -269,10 +268,6 @@ test_camera_distance:
 # 选车预览门禁：预览面板跟着焦点换车。
 test_previews:
 	@$(call RUN_GATE,test_previews,--fixed-fps 60)
-
-# 可撞断栅栏门禁：开放赛道的木栅栏，撞得够狠能撞断，车冲出去但速度打折。
-test_breakable_fence:
-	@$(call RUN_GATE,test_breakable_fence,--fixed-fps 60)
 
 # 小地图投影门禁：车头朝上 + 跟随窗口的方向 / 比例 / 视点偏移。
 # 纯数学，不跑物理 —— 投影错了不会报错，只是「看着别扭」，所以必须断言。

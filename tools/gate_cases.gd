@@ -23,7 +23,8 @@ extends RefCounted
 const EXTRA_SEEDS := {
 	"desert": [11111, 22222, 33333],
 	"canyon": [44444, 55555],
-	"sprint": [66666, 77777],
+	"snow": [66666, 77777],
+	"forest": [88888],
 }
 
 
@@ -40,7 +41,6 @@ static func _expand(m: Dictionary, tag: String, is_menu: bool) -> Dictionary:
 		"world_size": float(m["world_size"]),
 		"closed": str(m.get("layout", "loop")) == "loop",
 		"laps": int(m.get("laps", 3)),
-		"barrier": str(m.get("barrier", "fence")),
 		"theme": str(m.get("theme", Biome.DESERT)),
 	}
 

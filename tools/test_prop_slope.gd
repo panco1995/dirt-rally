@@ -13,17 +13,16 @@ extends SceneTree
 ##   这样量跟「埋进地里的深度」无关，只看坡度对不对齐。
 ##
 ## 判据：
-##   1. 护栏（木栅栏 / 铁栅栏）两端的高低差必须够小（≤ 3 cm）
+##   1. 护栏（铁栅栏）两端的高低差必须够小（≤ 3 cm）
 ##   2. 护栏的朝向必须跟路面坡度一致（夹角 ≤ 1°）
 ##   3. 竖着的道具（旗帜 / 轮胎墙）必须保持竖直 —— 别把坡度带到它们身上
 ##   4. 赛道剖面必须已经建好（有 grade_profile），否则护栏会静默退回水平
 ##
 ## 跑法: godot --headless --fixed-fps 60 --path . -s res://tools/test_prop_slope.gd
 
-const FENCE_OFFSET := 6.0     ## 护栏离中线的距离（跟 PropFactory 里一致）
-const FENCE_SPACING := 2      ## 每隔几个采样点放一段
+const RAIL_OFFSET := 6.0     ## 护栏离中线的距离（跟 PropFactory 里一致）
+const RAIL_SPACING := 2      ## 每隔几个采样点放一段
 ## 段长直接用 PropFactory 的常量 —— 网格、摆放时的坡度基线、这里的基线必须是同一份
-const FENCE_LEN := PropFactory.FENCE_SEG_LEN
 const RAIL_LEN := PropFactory.RAILING_SEG_LEN
 
 const MAX_END_STEP := 0.03    ## 两端高低差上限（米）
@@ -69,9 +68,8 @@ func _check_all() -> void:
 		return
 	print("✓ 坡度剖面已就绪（%d 个采样点）" % path.grade_profile.size())
 
-	# 判据 1~2：护栏（木栅栏 + 铁栅栏）
-	_check_barrier("木栅栏", path, heights, res, world_size, FENCE_OFFSET, FENCE_LEN)
-	_check_barrier("铁栅栏", path, heights, res, world_size, FENCE_OFFSET, RAIL_LEN)
+	# 判据 1~2：护栏（现在只有铁栅栏一种了）
+	_check_barrier("铁栅栏", path, heights, res, world_size, RAIL_OFFSET, RAIL_LEN)
 
 	# 判据 3：竖着的道具不能跟着坡度歪
 	_check_vertical("旗帜", path, heights, res, world_size, 8.2, 10)
@@ -86,7 +84,7 @@ func _check_all() -> void:
 
 ## 护栏：两端高低差 + 朝向跟坡度的夹角
 func _check_barrier(label: String, path: TrackPath, heights: PackedFloat32Array, res: int, world_size: float, offset: float, seg_len: float) -> void:
-	var spots := PropFactory.along_path(path, heights, res, world_size, offset, FENCE_SPACING, true, true, 1.0, 0.10, true, seg_len)
+	var spots := PropFactory.along_path(path, heights, res, world_size, offset, RAIL_SPACING, true, true, 1.0, 0.10, true, seg_len)
 	var xforms: Array = spots["xforms"]
 	if xforms.is_empty():
 		_bad += 1
@@ -99,7 +97,7 @@ func _check_barrier(label: String, path: TrackPath, heights: PackedFloat32Array,
 	for k in xforms.size():
 		var xf: Transform3D = xforms[k]
 		# xforms 的顺序：每 2 个采样点一段，每段左右各一个
-		var idx := (k / 2) * FENCE_SPACING
+		var idx := (k / 2) * RAIL_SPACING
 		var p0 := xf.origin - xf.basis.z * half
 		var p1 := xf.origin + xf.basis.z * half
 		var g0 := WorldGen.sample_height(heights, res, world_size, p0.x, p0.z)

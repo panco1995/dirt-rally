@@ -60,13 +60,7 @@ func _initialize() -> void:
 	# --- 场景里真正用的道具网格 ---
 	_check("rock", PropFactory.build_rock_mesh(lib, 7))
 	_check("cactus", PropFactory.build_cactus_mesh(lib))
-	_check("dead_tree", PropFactory.build_dead_tree_mesh(lib, 11))
-	_check("flag", PropFactory.build_flag_mesh(lib))
-	_check("oil_drum", PropFactory.build_oil_drum_mesh(lib, 13))
-	_check("wreck", PropFactory.build_wreck_mesh(lib, 17))
 	_check("jump_ramp", PropFactory.build_jump_ramp_mesh(lib))
-	_check("arrow_board", PropFactory.build_arrow_board_mesh(lib))
-	_check("fence", PropFactory.build_fence_mesh(lib))
 	_check("iron_railing", PropFactory.build_iron_railing_mesh(lib))
 
 	# --- 法线朝外：拿盒子这种凸体量，判据精确 ---

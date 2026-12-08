@@ -403,35 +403,6 @@ static func rock(size: int = 128, seed_v: int = 305) -> ImageTexture:
 	return rock_set(size, seed_v)["albedo"]
 
 
-## 轮胎：深灰橡胶 + 花纹块
-##
-## 高度跟着花纹沟走：沟是凹的，沟底是积泥的地方（更粗糙）。
-static func tire_set(size: int = 128, seed_v: int = 512) -> Dictionary:
-	var t1 := _tables(16, 2, seed_v)
-	var inv := 1.0 / float(size)
-	var out := _fill(size, func(x: int, y: int, o: Sample) -> void:
-		var u := (float(x) + 0.5) * inv
-		var v := (float(y) + 0.5) * inv
-		var n := _b(_pfbm(u, v, t1, 16))
-		var col := Color(0.11, 0.11, 0.12).lerp(Color(0.19, 0.19, 0.20), n)
-		# 横向花纹沟（v 方向条带）。条带数必须整除边长，否则首尾对不上会留一道缝。
-		var band := fposmod(float(x) / float(size) * 16.0, 1.0)
-		var groove := 0.0
-		if band < 0.32:
-			col = col.darkened(0.45)
-			groove = 1.0
-		o.r = col.r
-		o.g = col.g
-		o.b = col.b
-		o.a = 1.0
-		o.h = (1.0 - groove) * 0.7 + n * 0.3)
-	return _pack_set(size, out, 2.4, 2.0, 0.90, 0.10, 0.0)
-
-
-static func tire(size: int = 128, seed_v: int = 512) -> ImageTexture:
-	return tire_set(size, seed_v)["albedo"]
-
-
 ## 柔和圆点：粒子用（只有颜色，没有高度 —— 粒子不吃 PBR）
 static func soft_dot(size: int = 64) -> ImageTexture:
 	var c := float(size) * 0.5

@@ -118,13 +118,16 @@ const CARS := [
 ##   length      目标赛道长度（米）。生成器挑最接近的（腿数, 腿间距）组合。
 ##   layout      "loop"   闭合环：跑 laps 圈
 ##               "sprint" 单圈：起点到终点不闭合，过完最后一个检查点即完赛
+##               （生成器仍支持 sprint 布局，只是菜单里暂时没有用它 —— 门禁
+##                test_track 的 EXTRA_CASES 里有三组 sprint 用例在守着它）
 ##   laps        跑几圈（sprint 固定 1）
 ##   jumps       放几个飞车跳板（只放在按玩家极速飞出去还能落在路面上的位置，放不下就少放）
 ##   forks       放几条分叉路线（切发卡弯的近道：更短但更急）
 ##   theme       这片地的「皮肤」：地面/路面贴图、天空、道具、扬尘颜色（见 scripts/gen/biome.gd）
 ##
 ## 约束：basin < rim_start < world_size * 0.5，且山脊至少有一半落在世界里面。
-## 山脊被地图边界裁掉的话盆地外面就是一片平地，开放赛道的车撞断栅栏能直接开出世界。
+## 山脊被地图边界裁掉的话盆地外面就是一片平地，车（现在全是铁栅栏，只能靠跳板飞出去）
+## 有可能落到世界外面。
 const MAPS := [
 	{
 		# 沙漠：蛇形折返 + 归航道，1050 m（比旧版 564 m 长 86%）。
@@ -135,8 +138,6 @@ const MAPS := [
 		"basin": 175.0, "rim_start": 193.0, "rim_width": 45.0,
 		"length": 1050.0, "layout": "loop", "laps": 3,
 		"jumps": 2, "forks": 2,
-		# 开放赛道：两侧是木栅栏，间隔排布，撞得够狠能撞断冲出去
-		"barrier": "fence",
 	},
 	{
 		# 峡谷：大盆地，1800 m 的长环线 —— 腿更多、归航道更长，偏高速。
@@ -147,8 +148,6 @@ const MAPS := [
 		"basin": 215.0, "rim_start": 233.0, "rim_width": 50.0,
 		"length": 1800.0, "layout": "loop", "laps": 3,
 		"jumps": 3, "forks": 3,
-		# 封闭赛道：两侧是铁栅栏，连续、撞不烂，车只能在墙里跑
-		"barrier": "railing",
 	},
 	{
 		# 雪原：白雪 + 冷杉，弯道比沙漠更缓（雪地抓地差，不敢给太急的弯）。
@@ -158,7 +157,6 @@ const MAPS := [
 		"basin": 200.0, "rim_start": 218.0, "rim_width": 45.0,
 		"length": 1450.0, "layout": "loop", "laps": 3,
 		"jumps": 3, "forks": 2,
-		"barrier": "fence",
 	},
 	{
 		# 草原：草地上的林间土路，灌木和松树把路夹得更窄。
@@ -168,18 +166,6 @@ const MAPS := [
 		"basin": 186.0, "rim_start": 204.0, "rim_width": 45.0,
 		"length": 1300.0, "layout": "loop", "laps": 3,
 		"jumps": 2, "forks": 3,
-		# 封闭赛道：铁栅栏
-		"barrier": "railing",
-	},
-	{
-		# 荒野冲刺：**单圈**（点到点）。起点和终点在盆地两端，只跑一遍。
-		"id": "sprint", "name": "map.sprint", "desc": "map.sprint.desc", "enabled": true,
-		"theme": Biome.DESERT,
-		"seed": 424242, "world_size": 460.0,
-		"basin": 176.0, "rim_start": 194.0, "rim_width": 45.0,
-		"length": 1700.0, "layout": "sprint", "laps": 1,
-		"jumps": 3, "forks": 2,
-		"barrier": "fence",
 	},
 ]
 
