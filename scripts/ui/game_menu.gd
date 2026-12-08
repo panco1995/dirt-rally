@@ -24,6 +24,8 @@ signal pause_action(action: PauseAction)
 signal opened()
 ## 玩家换了语言（main.gd 靠它改窗口标题）
 signal language_changed(code: String)
+## 玩家改了图形设置（main.gd 靠它把新值套到渲染管线上）
+signal graphics_changed()
 
 
 ## 这个实例扮演什么角色。
@@ -47,7 +49,7 @@ var mode: Mode = Mode.MAIN
 ## Esc 能不能打开暂停菜单。主菜单还开着 / 世界还在加载的时候不行。
 var can_open := false
 
-enum Page { MAIN, MODE, CAR, MAP, SETTINGS, CONTROLS, DIFFICULTY, LANGUAGE, PAUSE, RESULT }
+enum Page { MAIN, MODE, CAR, MAP, SETTINGS, CONTROLS, DIFFICULTY, GRAPHICS, LANGUAGE, PAUSE, RESULT }
 
 ## 一个动作有几个绑定槽位（= 控制页表格里的「绑定1 / 绑定2」两列）
 const BIND_SLOTS := 2
@@ -196,6 +198,10 @@ var _capturing := ""
 var _capture_slot := 0
 ## 控制页的 action -> Array[Button]，每个动作两个绑定格子
 var _control_buttons: Dictionary = {}
+## 图形页：右边那列「当前值」按钮（按下标对应 GraphicsSettings.OPTIONS）
+var _graphics_value_buttons: Array[Button] = []
+## 图形页：左边那列设置项名字
+var _graphics_name_labels: Array[Label] = []
 
 ## 当前选择结果
 var _mode_id := "race"
@@ -319,10 +325,11 @@ func _build_ui() -> void:
 		{"key": "menu.controls", "enabled": true, "cb": func(): _push(Page.CONTROLS)},
 		{"key": "menu.difficulty", "enabled": true, "cb": func(): _push(Page.DIFFICULTY)},
 		{"key": "menu.language", "enabled": true, "cb": func(): _push(Page.LANGUAGE)},
-		{"key": "menu.graphics", "enabled": false, "cb": func(): pass},
+		{"key": "menu.graphics", "enabled": true, "cb": func(): _push(Page.GRAPHICS)},
 	])
 	_build_page(Page.CONTROLS, "menu.controls", [], false, true)
 	_build_page(Page.DIFFICULTY, "menu.difficulty", [])
+	_build_page(Page.GRAPHICS, "menu.graphics", [])
 	_build_page(Page.LANGUAGE, "menu.language", [])
 
 	# 暂停页只有暂停菜单用得上，主菜单里不建（省一份没人会看的控件）
@@ -459,6 +466,16 @@ func _build_page(page: int, page_title: String, options: Array, big: bool = fals
 		host.add_child(rows)
 		_rows_items[page] = rows
 		items_host = rows
+	elif page == Page.GRAPHICS:
+		# 图形页：两列网格 —— 左边是设置项名字，右边是「当前值」按钮。
+		# 这一页**不整块重建**（难度页那种）：
+		# 重建会把按钮全换掉，焦点跟着丢，玩家连点两下就发现方向键失灵了。
+		var rows := VBoxContainer.new()
+		rows.add_theme_constant_override("separation", 6)
+		host.add_child(rows)
+		_rows_items[page] = rows
+		items_host = rows
+		_build_graphics_rows(rows, list)
 
 	for o in options:
 		var b := _make_option_button(o)
@@ -502,7 +519,8 @@ func _make_option_button(o: Dictionary) -> Button:
 		label,
 		float(o.get("width", CONTENT_WIDTH)),
 		int(o.get("font_size", 26)),
-		float(o.get("row_height", 52)))
+		float(o.get("row_height", 52)),
+		int(o.get("pad", 12)))
 	b.disabled = not o.get("enabled", true)
 	b.set_meta("orig_disabled", b.disabled)
 	# 「选中」用按钮自己的按下样式来表示（强调色底 + 橙边），
@@ -657,6 +675,8 @@ func _refresh_dynamic(page: int) -> void:
 		_rebuild_controls()
 	elif page == Page.DIFFICULTY:
 		_rebuild_difficulty()
+	elif page == Page.GRAPHICS:
+		_refresh_graphics_values()
 	elif page == Page.LANGUAGE:
 		_rebuild_language()
 
@@ -968,6 +988,90 @@ func _rebuild_controls() -> void:
 	_buttons[Page.CONTROLS] = list
 
 
+## 图形页的行：两列网格（左边名字 / 右边当前值）+ 一个「恢复默认」。
+##
+## 做成两列而不是一项一行堆下来，是为了「名字 ↔ 值」一眼对得上：
+## 单列的话八行下来要靠眼睛横着扫，才找得到哪个值属于哪一项。
+##
+## 值那一列是普通按钮，点一下切到下一个值 —— 不用 radio，
+## 因为八项之间本来就互相独立（阴影的档位不影响抗锯齿）。
+func _build_graphics_rows(rows: VBoxContainer, list: Array[Button]) -> void:
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 12)
+	grid.add_theme_constant_override("v_separation", 4)
+	grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	rows.add_child(grid)
+
+	for i in GraphicsSettings.count():
+		var key := GraphicsSettings.label_key(i)
+		var name_label := Label.new()
+		name_label.set_meta("i18n_key", key)
+		name_label.text = I18n.t(key)
+		name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		name_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		name_label.add_theme_font_size_override("font_size", 20)
+		name_label.add_theme_color_override("font_color", MenuTheme.TEXT_DIM)
+		name_label.custom_minimum_size = Vector2(250, 0)
+		grid.add_child(name_label)
+		_graphics_name_labels.append(name_label)
+
+		# 值按钮**不带 i18n_key**：它的文字是「当前值」（跟着设置走），
+		# 不是固定文案 —— 挂上 key 的话 _refresh_texts() 会按 key 把它刷错。
+		# pad = 4：紧凑档，行才压得住（八项 + 恢复默认 + 返回要一屏放下）。
+		var value_btn := MenuTheme.make_option_button("", 170, 20, 32, 4)
+		value_btn.pressed.connect(_on_graphics_value.bind(i))
+		grid.add_child(value_btn)
+		_graphics_value_buttons.append(value_btn)
+		list.append(value_btn)
+
+	# 「恢复默认」：八项一次清回出厂值，不用一项项点回去。
+	var reset := _make_option_button({
+		"key": "graphics.reset", "enabled": true,
+		"width": CONTENT_WIDTH, "font_size": 20, "row_height": 36, "pad": 4,
+		"cb": _reset_graphics,
+	})
+	rows.add_child(reset)
+	list.append(reset)
+
+
+## 点「当前值」按钮：切到下一个值，立刻生效并写盘。
+##
+## 这里用**成员方法 + bind**而不是 lambda：GDScript 的 lambda 是按值捕获局部变量的，
+## 在 lambda 里想改它自己那个按钮是做不到的（拿不到引用）。
+## 换成方法之后，按钮引用从 _graphics_value_buttons 里按下标取。
+func _on_graphics_value(idx: int) -> void:
+	GraphicsSettings.cycle(idx)
+	_refresh_graphics_values()
+	graphics_changed.emit()
+
+
+## 「恢复默认」：八项全回出厂值，立刻生效并写盘。
+func _reset_graphics() -> void:
+	GraphicsSettings.reset_all()
+	_refresh_graphics_values()
+	graphics_changed.emit()
+
+
+## 把每一项的当前值刷到对应的按钮上，左边的名字也按当前语言刷一遍。
+##
+## 不整块重建 —— 重建会把按钮全换掉，焦点跟着丢，
+## 玩家连点两下就发现键盘方向键失灵了。
+func _refresh_graphics_values() -> void:
+	var vals := GraphicsSettings.values()
+	# 全屏时窗口尺寸由屏幕决定，「窗口分辨率」这一项按不生效 ——
+	# 置灰比让它看着能点却没反应诚实。
+	var fullscreen := int(vals[GraphicsSettings.Opt.DISPLAY_MODE]) == 1
+	for i in _graphics_value_buttons.size():
+		var b := _graphics_value_buttons[i]
+		if b != null and is_instance_valid(b):
+			b.text = GraphicsSettings.label_of(i, int(vals[i]))
+			b.disabled = fullscreen and i == GraphicsSettings.Opt.WINDOW_SIZE
+	for lbl in _graphics_name_labels:
+		if lbl != null and is_instance_valid(lbl):
+			lbl.text = I18n.t(str(lbl.get_meta("i18n_key", "")))
+
+
 func _rebuild_difficulty() -> void:
 	var rows := _rows_items[Page.DIFFICULTY] as VBoxContainer
 	# 整块清空重建。先 remove_child 把它从树上摘掉（这样这一帧就不会
@@ -1242,6 +1346,7 @@ func goto_page(page_name: String) -> void:
 		"settings": target = Page.SETTINGS
 		"controls": target = Page.CONTROLS
 		"difficulty": target = Page.DIFFICULTY
+		"graphics": target = Page.GRAPHICS
 		"language": target = Page.LANGUAGE
 		"pause": target = Page.PAUSE
 	if target < 0:

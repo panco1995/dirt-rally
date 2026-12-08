@@ -71,6 +71,29 @@ static func build_theme() -> Theme:
 	t.set_font_size("font_size", "Button", 26)
 	t.set_font_size("font_size", "Label", 20)
 
+	_ensure_boxes()
+	t.set_stylebox("normal", "Button", _boxes["normal"])
+	t.set_stylebox("hover", "Button", _boxes["hover"])
+	t.set_stylebox("pressed", "Button", _boxes["pressed"])
+	t.set_stylebox("disabled", "Button", _boxes["disabled"])
+	t.set_stylebox("focus", "Button", _boxes["focus"])
+	t.set_color("font_color", "Button", TEXT)
+	t.set_color("font_hover_color", "Button", Color(1, 1, 1))
+	t.set_color("font_focus_color", "Button", Color(1, 1, 1))
+	t.set_color("font_disabled_color", "Button", TEXT_DIM)
+	return t
+
+
+## 按钮的五套样式盒（正常 / 悬停 / 按下 / 禁用 / 焦点）。
+##
+## 抽成静态的：紧凑档按钮（图形页的值列）直接从这里复制一份改边距，
+## 颜色不用抄两遍 —— 抄两遍的话以后改颜色就只改得到一半。
+static var _boxes: Dictionary = {}
+
+
+static func _ensure_boxes() -> void:
+	if not _boxes.is_empty():
+		return
 	var normal := StyleBoxFlat.new()
 	normal.bg_color = Color(1, 1, 1, 0.05)
 	normal.set_content_margin_all(12)
@@ -99,23 +122,22 @@ static func build_theme() -> Theme:
 	focus.set_content_margin_all(12)
 	focus.set_corner_radius_all(4)
 
-	t.set_stylebox("normal", "Button", normal)
-	t.set_stylebox("hover", "Button", hover)
-	t.set_stylebox("pressed", "Button", pressed)
-	t.set_stylebox("disabled", "Button", disabled)
-	t.set_stylebox("focus", "Button", focus)
-	t.set_color("font_color", "Button", TEXT)
-	t.set_color("font_hover_color", "Button", Color(1, 1, 1))
-	t.set_color("font_focus_color", "Button", Color(1, 1, 1))
-	t.set_color("font_disabled_color", "Button", TEXT_DIM)
-	return t
+	_boxes = {"normal": normal, "hover": hover, "pressed": pressed,
+		"disabled": disabled, "focus": focus}
 
 
 ## 选项按钮的统一样式：固定宽度、整行居中、文字居中。
 ##
 ## 「按钮占满整行 + 文字靠左」看着空旷又别扭，所以这里固定宽度并居中。
 ## 两个菜单都走这一套，外观才不会走样。
-static func make_option_button(text: String, width: float, font_size: int = 26, height: float = 52.0) -> Button:
+##
+## pad 是内容边距：主菜单的按钮用 12（宽松，像菜单）；
+## 图形页的值列用 4（紧凑）——
+## Button 的最小高度 = 内容边距 × 2 + 字体行高，
+## 12px 的边距让一个 20px 字号的按钮至少 50 多 px 高，
+## 八项摆下来图形页就顶出屏幕、「返回」被挤出可视区了。
+static func make_option_button(text: String, width: float, font_size: int = 26,
+		height: float = 52.0, pad: int = 12) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -123,4 +145,10 @@ static func make_option_button(text: String, width: float, font_size: int = 26, 
 	b.custom_minimum_size = Vector2(width, height)
 	b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	b.focus_mode = Control.FOCUS_ALL
+	if pad != 12:
+		_ensure_boxes()
+		for sname in _boxes.keys():
+			var sb := (_boxes[sname] as StyleBoxFlat).duplicate() as StyleBoxFlat
+			sb.set_content_margin_all(pad)
+			b.add_theme_stylebox_override(str(sname), sb)
 	return b

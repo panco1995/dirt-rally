@@ -6,9 +6,10 @@ extends SceneTree
 ## 这里把流程当成状态机来跑：模拟点击 → 检查当前页 → 再点下一步。
 ##
 ## 特别要守住的两条：
-##   1. 未实现的项（图形 / 简单 / 困难）必须真的 disabled ——
+##   1. 未实现的项必须真的 disabled ——
 ##      否则玩家能点进去，卡在半路。
-##      （时间赛曾经也在这条里，实现之后改成断言它**可点**了。）
+##      （时间赛曾经也在这条里，实现之后改成断言它**可点**了。
+##      图形也一样：实现之后改成断言图形页可点、能切、而且真的落到了渲染管线上。）
 ##   2. 按键重绑定必须真的落到 InputMap 上 —— 菜单上显示改了、游戏里没改是最坑的错。
 ##
 ## 写这个门禁时踩到的两个坑：
@@ -39,6 +40,8 @@ const EXPECT_BUTTONS := {
 	GameMenu.Page.DIFFICULTY: 4,  ## Easy / Normal / Hard / Back
 	GameMenu.Page.LANGUAGE: 4,    ## English / 中文 / 日本語 / Back
 }
+# 图形页不在这个表里：它的按钮数 = 图形选项数 + 恢复默认 + 返回，
+# 而选项数是运行时才知道的（见 _check_button_counts）。
 
 var _bad := 0
 var _menu: GameMenu
@@ -46,6 +49,8 @@ var _start_config: Dictionary = {}
 var _saved_bindings: Dictionary = {}
 var _saved_difficulty := 0
 var _saved_lang := ""
+## graphics_changed 信号被触发的次数（图形页检查用）
+var _gfx_signal_hits := 0
 
 ## GameInput 单例。
 ## -s 主脚本是在 autoload 注册之前编译的，编译期解析不到 GameInput 这个标识符 ——
@@ -160,6 +165,13 @@ func _on_start(cfg: Dictionary) -> void:
 	_start_config = cfg
 
 
+## graphics_changed 的计数回调。
+## 用成员变量而不是 lambda 里改局部变量 ——
+## GDScript 的 lambda 按值捕获，闭包里的计数器就不是外面那个了。
+func _on_gfx_signal() -> void:
+	_gfx_signal_hits += 1
+
+
 func _fail(msg: String) -> void:
 	_bad += 1
 	print("  ✗ %s" % msg)
@@ -206,6 +218,7 @@ func _run_checks() -> void:
 	_check_reset_persistence()
 	_check_default_bindings()
 	_check_difficulty()
+	_check_graphics()
 
 
 ## 选项后面不该再带说明文字（描述、括号注释）——
@@ -241,13 +254,13 @@ func _check_option_labels() -> void:
 func _check_pages_exist() -> void:
 	var expect := [GameMenu.Page.MAIN, GameMenu.Page.MODE, GameMenu.Page.CAR, GameMenu.Page.MAP,
 		GameMenu.Page.SETTINGS, GameMenu.Page.CONTROLS, GameMenu.Page.DIFFICULTY,
-		GameMenu.Page.LANGUAGE]
+		GameMenu.Page.GRAPHICS, GameMenu.Page.LANGUAGE]
 	var missing: Array[int] = []
 	for p in expect:
 		if not _menu._pages.has(p):
 			missing.append(p)
 	if missing.is_empty():
-		_ok("八个页面都建出来了（主菜单/模式/选车/选地图/设置/控制/难度/语言）")
+		_ok("九个页面都建出来了（主菜单/模式/选车/选地图/设置/控制/难度/图形/语言）")
 	else:
 		_fail("缺页面: %s" % str(missing))
 
@@ -278,7 +291,14 @@ func _check_button_counts() -> void:
 	if map_got != map_want:
 		_fail("地图页应有 %d 个按钮（= MAPS 的条目数），实际 %d" % [map_want, map_got])
 		return
-	_ok("八个页面的按钮数量都对（选车页 = CARS 的 %d 项，地图页 = MAPS 的 %d 项，子页末尾各带一个「返回」）" % [car_want, map_want])
+	# 图形页单独比：每个图形选项一个「当前值」按钮，外加恢复默认 + 返回。
+	# 期望值直接来自 GraphicsSettings 的选项表，加一项图形设置不用改门禁。
+	var gfx_want := GraphicsSettings.count() + 2
+	var gfx_got := _btns(GameMenu.Page.GRAPHICS).size()
+	if gfx_got != gfx_want:
+		_fail("图形页应有 %d 个按钮（= 选项数 + 恢复默认 + 返回），实际 %d" % [gfx_want, gfx_got])
+		return
+	_ok("各页按钮数量都对（选车页 = CARS 的 %d 项，地图页 = MAPS 的 %d 项，图形页 = 选项数 + 2，子页末尾各带一个「返回」）" % [car_want, map_want])
 
 
 func _check_main_items() -> void:
@@ -317,12 +337,12 @@ func _check_disabled_items() -> void:
 	else:
 		_ok("竞速赛和时间赛都可选")
 
-	# 图形：未实现（设置项顺序：控制 / 难度 / 语言 / 图形）
+	# 图形：已经实现了，必须可点（设置项顺序：控制 / 难度 / 语言 / 图形）
 	var set_btns := _btns(GameMenu.Page.SETTINGS)
-	if not (set_btns[3] as Button).disabled:
-		_fail("图形（未实现）必须禁用")
+	if (set_btns[3] as Button).disabled:
+		_fail("图形（已实现）不该是禁用的")
 	else:
-		_ok("图形是禁用的")
+		_ok("图形是可点的")
 
 	# 难度：三档都实现了，都得能点
 	_menu.goto_page("difficulty")
@@ -452,8 +472,8 @@ func _check_time_trial_flow() -> void:
 func _check_focus_behavior() -> void:
 	# 1. 逐页检查：进页面时没有焦点落在任何按钮上
 	for p in [GameMenu.Page.MAIN, GameMenu.Page.MODE, GameMenu.Page.SETTINGS,
-			GameMenu.Page.LANGUAGE, GameMenu.Page.DIFFICULTY, GameMenu.Page.CAR,
-			GameMenu.Page.MAP]:
+			GameMenu.Page.LANGUAGE, GameMenu.Page.DIFFICULTY, GameMenu.Page.GRAPHICS,
+			GameMenu.Page.CAR, GameMenu.Page.MAP]:
 		_menu.goto_page(_page_name(p))
 		var f := root.gui_get_focus_owner()
 		if f != null and f is Button and _menu._buttons.has(p) \
@@ -501,6 +521,7 @@ func _page_name(p: int) -> String:
 		GameMenu.Page.SETTINGS: return "settings"
 		GameMenu.Page.CONTROLS: return "controls"
 		GameMenu.Page.DIFFICULTY: return "difficulty"
+		GameMenu.Page.GRAPHICS: return "graphics"
 		GameMenu.Page.LANGUAGE: return "language"
 	return "main"
 
@@ -678,3 +699,184 @@ func _check_difficulty() -> void:
 			return
 		prev = sp
 	_ok("难度越高对手越快（三档的 AI 参数是递进的）")
+
+
+## 图形页：选项能点、能循环切换、切换立刻写盘、恢复默认能一次清回去，
+## 而且设置**真的落到了渲染管线上**。
+##
+## 最后一条是重点：设置写进盘了但没套到 Environment / 太阳光 / 视口上，
+## 是这类功能最容易出的错 —— 菜单上的数字在变，画面一点没变，
+## 玩家完全看不出来（门禁要是只查「存进去了」，这种错会一路漏到发布）。
+func _check_graphics() -> void:
+	_menu.goto_page("graphics")
+	var n := GraphicsSettings.count()
+	var btns := _btns(GameMenu.Page.GRAPHICS)
+	if btns.size() != n + 2:
+		_fail("图形页应有 %d 个值按钮 + 恢复默认 + 返回，实际 %d" % [n, btns.size()])
+		return
+
+	# 值按钮上显示的必须是「当前值的文案」
+	var vals := GraphicsSettings.values()
+	for i in n:
+		var want := GraphicsSettings.label_of(i, int(vals[i]))
+		var got := (btns[i] as Button).text
+		if got != want:
+			_fail("图形页第 %d 项显示的是「%s」，应为「%s」" % [i + 1, got, want])
+			return
+
+	# 点一下 → 值循环到下一档、按钮文字跟着变、而且写盘了
+	var before := int(vals[0])
+	_gfx_signal_hits = 0
+	_menu.graphics_changed.connect(_on_gfx_signal)
+	(btns[0] as Button).pressed.emit()
+	var after := GraphicsSettings.value_of(0)
+	var want := (before + 1) % (GraphicsSettings.option(0)["values"] as Array).size()
+	if after != want:
+		_fail("点第 1 项的值之后没有切到下一档（%d → %d，应为 %d）" % [before, after, want])
+		return
+	if (btns[0] as Button).text != GraphicsSettings.label_of(0, after):
+		_fail("切换之后按钮上的文字没跟着变")
+		return
+	# 必须真的发信号：main.gd 靠它把新值套到渲染管线上，
+	# 信号不发就等于「菜单上数字变了、画面没变」。
+	if _gfx_signal_hits != 1:
+		_fail("点值之后 graphics_changed 信号发了 %d 次（应为 1 次），画面不会跟着变" % _gfx_signal_hits)
+		return
+	_ok("图形页 %d 项都能点值切换，切换立刻写盘并发信号" % n)
+
+	# 「恢复默认」：一次全清回出厂值
+	_gfx_signal_hits = 0
+	(btns[n] as Button).pressed.emit()
+	var defs := GraphicsSettings.values()
+	for i in n:
+		if int(defs[i]) != int(GraphicsSettings.option(i)["default"]):
+			_fail("恢复默认之后第 %d 项不是默认值" % (i + 1))
+			return
+	if _gfx_signal_hits != 1:
+		_fail("恢复默认之后 graphics_changed 信号发了 %d 次（应为 1 次）" % _gfx_signal_hits)
+		return
+	_ok("恢复默认能把 %d 项一次清回出厂值" % n)
+
+	_check_graphics_window(btns)
+
+
+## 窗口分辨率与显示模式这两项。
+##
+## 分开写是因为它们的问题跟别的不一样：
+## 分辨率的**文案顺序**和**实际尺寸顺序**是两处独立的表，
+## 对不上的话玩家看到「1920×1080」实际切到别的尺寸 —— 而且完全看不出来；
+## 全屏时窗口尺寸由屏幕决定，「窗口分辨率」这一项按不生效，
+## 那它就该置灰，而不是让人点了发现没反应。
+func _check_graphics_window(btns: Array) -> void:
+	var size_idx := GraphicsSettings.Opt.WINDOW_SIZE
+	var mode_idx := GraphicsSettings.Opt.DISPLAY_MODE
+
+	# 文案和实际尺寸必须一一对应
+	var labels: Array = GraphicsSettings.option(size_idx)["values"]
+	if labels.size() != GraphicsSettings.WINDOW_SIZES.size():
+		_fail("窗口分辨率的文案有 %d 档，实际尺寸有 %d 档，对不上" % [
+			labels.size(), GraphicsSettings.WINDOW_SIZES.size()])
+		return
+	for i in labels.size():
+		var label := I18n.t(str(labels[i]))
+		var sz: Vector2i = GraphicsSettings.WINDOW_SIZES[i]
+		if not label.contains(str(sz.x)) or not label.contains(str(sz.y)):
+			_fail("窗口分辨率第 %d 档显示「%s」，和实际尺寸 %d×%d 对不上" % [
+				i, label, sz.x, sz.y])
+			return
+	_ok("窗口分辨率 %d 个档位的文案和实际尺寸一一对应" % labels.size())
+
+	# 点一下分辨率 → 切到下一档并写盘
+	var size_btn := btns[size_idx] as Button
+	var before := GraphicsSettings.value_of(size_idx)
+	size_btn.pressed.emit()
+	var want := (before + 1) % GraphicsSettings.WINDOW_SIZES.size()
+	if GraphicsSettings.value_of(size_idx) != want:
+		_fail("点窗口分辨率之后没有切到下一档（%d → %d，应为 %d）" % [
+			before, GraphicsSettings.value_of(size_idx), want])
+		return
+	if size_btn.text != GraphicsSettings.label_of(size_idx, want):
+		_fail("切换窗口分辨率之后按钮上的文字没跟着变")
+		return
+	_ok("窗口分辨率能点着切档并写盘")
+
+	# 显示模式：推到全屏 → 分辨率那项置灰；切回窗口 → 恢复可点
+	var mode_btn := btns[mode_idx] as Button
+	var guard := 0
+	while GraphicsSettings.value_of(mode_idx) != 1 and guard < 4:
+		mode_btn.pressed.emit()
+		guard += 1
+	if GraphicsSettings.value_of(mode_idx) != 1:
+		_fail("显示模式点不到「全屏」")
+		return
+	if not size_btn.disabled:
+		_fail("全屏时「窗口分辨率」应该置灰（全屏下窗口尺寸由屏幕决定，这一项按不生效）")
+		return
+	guard = 0
+	while GraphicsSettings.value_of(mode_idx) != 0 and guard < 4:
+		mode_btn.pressed.emit()
+		guard += 1
+	if GraphicsSettings.value_of(mode_idx) != 0:
+		_fail("显示模式切不回「窗口」")
+		return
+	if size_btn.disabled:
+		_fail("切回窗口模式后「窗口分辨率」应该恢复可点")
+		return
+	_ok("全屏时「窗口分辨率」置灰，切回窗口恢复可点")
+
+	_check_graphics_applied()
+
+
+## 设置必须真的作用到渲染管线上。
+##
+## 单独用一份 Environment / DirectionalLight3D / SubViewport 来测：
+## 不拿真场景下手，改坏了不会把玩家正在跑的那一局画面弄乱。
+func _check_graphics_applied() -> void:
+	var saved_fps := Engine.max_fps
+	var env := Environment.new()
+	var sun := DirectionalLight3D.new()
+	var vp := SubViewport.new()
+
+	# 全关：后处理全灭、阴影关掉、分辨率降到一半
+	GraphicsSettings.set_value(GraphicsSettings.Opt.SSAO, 1)
+	GraphicsSettings.set_value(GraphicsSettings.Opt.SSR, 1)
+	GraphicsSettings.set_value(GraphicsSettings.Opt.VOLUMETRIC_FOG, 1)
+	GraphicsSettings.set_value(GraphicsSettings.Opt.GLOW, 1)
+	GraphicsSettings.set_value(GraphicsSettings.Opt.SHADOWS, 0)
+	GraphicsSettings.set_value(GraphicsSettings.Opt.RESOLUTION, 0)
+	GraphicsSettings.apply(vp, env, sun)
+	Engine.max_fps = saved_fps
+	if env.ssao_enabled or env.ssr_enabled or env.volumetric_fog_enabled or env.glow_enabled:
+		_fail("后处理全关之后，环境里的后处理还开着")
+		return
+	if sun.shadow_enabled:
+		_fail("阴影选「关」之后，太阳光的阴影还开着")
+		return
+	if not is_equal_approx(vp.scaling_3d_scale, 0.5):
+		_fail("渲染分辨率选 50%% 之后缩放是 %.2f" % vp.scaling_3d_scale)
+		return
+
+	# 全开 + 最高档阴影：反过来再查一遍。
+	# 只查「关」的话，「写死了 true」这种错反而查不出来。
+	GraphicsSettings.set_value(GraphicsSettings.Opt.SSAO, 0)
+	GraphicsSettings.set_value(GraphicsSettings.Opt.SSR, 0)
+	GraphicsSettings.set_value(GraphicsSettings.Opt.VOLUMETRIC_FOG, 0)
+	GraphicsSettings.set_value(GraphicsSettings.Opt.GLOW, 0)
+	GraphicsSettings.set_value(GraphicsSettings.Opt.SHADOWS, 3)
+	GraphicsSettings.set_value(GraphicsSettings.Opt.RESOLUTION, 3)
+	GraphicsSettings.apply(vp, env, sun)
+	Engine.max_fps = saved_fps
+	if not (env.ssao_enabled and env.ssr_enabled and env.volumetric_fog_enabled and env.glow_enabled):
+		_fail("后处理全开之后，环境里的后处理还有关着的")
+		return
+	if not sun.shadow_enabled:
+		_fail("阴影选「高」之后，太阳光的阴影却是关的")
+		return
+	if sun.directional_shadow_mode != DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS:
+		_fail("阴影选「高」之后不是 4 段 CSM：%d" % sun.directional_shadow_mode)
+		return
+	if not is_equal_approx(vp.scaling_3d_scale, 1.0):
+		_fail("渲染分辨率选 100%% 之后缩放是 %.2f" % vp.scaling_3d_scale)
+		return
+
+	_ok("图形设置真的作用到了环境 / 太阳光 / 视口上（关和开两个方向都查过）")

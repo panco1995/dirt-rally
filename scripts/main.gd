@@ -114,6 +114,9 @@ var _menu_capture_slot := 0   ## --menucapture 的槽位（0 = 绑定1，1 = 绑
 var _open_pause := false      ## --pause：世界建好就把暂停菜单弹出来（调试 / 截图用）
 var _selection: Dictionary = {} ## 菜单里选好的模式 / 车 / 地图 / 难度
 var _difficulty := GameDifficulty.Level.NORMAL ## 当前难度（只影响 AI 强度，玩家车不碰）
+## 环境与太阳光。图形设置要改的就是这两样，得留着引用才能在玩家改设置时套上去。
+var _env: Environment = null
+var _sun: DirectionalLight3D = null
 var car_id := "suv"         ## 玩家开的车（GameMenu.CARS 的 id）
 var _car_model: CarModel = null  ## 玩家车模（AI 的车模在 _build_cars 里现取）
 var _car_path := ""              ## 玩家车模路径（_apply_car 填）
@@ -123,6 +126,9 @@ var _car_convention := CarModel.Convention.FBX  ## 车模坐标系约定（FBX �
 func _ready() -> void:
 	_parse_cmdline()
 	_apply_window_title()
+	# 窗口尺寸 / 显示模式先套上：主菜单是在世界建好之前就弹出来的，
+	# 等 _build_environment() 才套的话，窗口会先以默认尺寸闪一下。
+	GraphicsSettings.apply_window()
 	if _skip_menu:
 		await _build_world()
 		_enable_pause()
@@ -148,6 +154,7 @@ func _setup_menu() -> void:
 	_menu.start_game.connect(_on_menu_start)
 	_menu.quit_game.connect(func() -> void: get_tree().quit())
 	_menu.language_changed.connect(_on_language_changed)
+	_menu.graphics_changed.connect(_apply_graphics)
 	if not _menu_page.is_empty():
 		_menu.goto_page(_menu_page)
 	if not _menu_capture.is_empty():
@@ -327,6 +334,7 @@ func _setup_pause_menu() -> void:
 	_pause_menu.pause_action.connect(_on_pause_action)
 	_pause_menu.opened.connect(_on_pause_opened)
 	_pause_menu.language_changed.connect(_on_language_changed)
+	_pause_menu.graphics_changed.connect(_apply_graphics)
 
 
 ## 允许 Esc 打开暂停菜单。主菜单还开着的时候不能开 ——
@@ -410,6 +418,11 @@ func _teardown_world() -> void:
 	player = null
 	world = {}
 	_pause_menu = null
+	# 环境与太阳光也一起作废：它们是上面被 queue_free 的那些节点里的两个。
+	# 引用留着的话，回主菜单再改图形设置就会往已释放的对象上写 ——
+	# 报「previously freed instance」。
+	_env = null
+	_sun = null
 
 
 ## 调试：屏幕坐标拾取，看射线打到了什么
@@ -1157,6 +1170,7 @@ func _build_environment() -> void:
 	we.name = "WorldEnvironment"
 	we.environment = env
 	add_child(we)
+	_env = env
 
 	var sun := DirectionalLight3D.new()
 	sun.name = "Sun"
@@ -1171,6 +1185,31 @@ func _build_environment() -> void:
 	sun.directional_shadow_fade_start = 0.92
 	sun.shadow_blur = 1.1
 	add_child(sun)
+	_sun = sun
+	# 图形设置在这里套第一次：环境、太阳光都齐了，
+	# 是第一次能把整套图形设置落到渲染管线上的时机。
+	_apply_graphics()
+
+
+## 把图形设置套到渲染管线上。
+##
+## 视口级的（抗锯齿 / 渲染分辨率 / 帧率上限）任何时候都能生效；
+## 环境级的（后处理开关）和阴影要等世界建好、环境和太阳光都在了才套得上。
+## 所以世界没建起来时 _env / _sun 是 null —— apply() 里有判空，主菜单阶段也能改。
+##
+## --noshadow 是命令行强制关阴影，优先级压过图形设置里的阴影档位。
+func _apply_graphics() -> void:
+	# 世界拆掉之后 _env / _sun 指向的是已释放的节点，
+	# 直接用会报「previously freed instance」。这里先过一遍有效性。
+	var env: Environment = null
+	if is_instance_valid(_env):
+		env = _env
+	var sun: DirectionalLight3D = null
+	if is_instance_valid(_sun):
+		sun = _sun
+	GraphicsSettings.apply(get_viewport(), env, sun)
+	if sun != null and _no_shadow:
+		sun.shadow_enabled = false
 
 
 func _build_hud() -> void:
