@@ -230,10 +230,13 @@ func _check_option_labels() -> void:
 	var map_names: Array = []
 	for m: Dictionary in GameMenu.MAPS:
 		map_names.append(I18n.t(str(m["name"])))
+	# 车名也从 CARS 表推：换车不用回来改这里
+	var car_names: Array = []
+	for c: Dictionary in GameMenu.CARS:
+		car_names.append(I18n.t(str(c["name"])))
 	var names := {
 		GameMenu.Page.MODE: ["Race", "Time Trial"],
-		GameMenu.Page.CAR: ["SUV", "Sports Car", "Sports Coupe", "Family Sedan",
-			"Compact Hatch", "Taxi", "Police Cruiser", "Dirt Pickup", "Support Van"],
+		GameMenu.Page.CAR: car_names,
 		GameMenu.Page.MAP: map_names,
 		GameMenu.Page.DIFFICULTY: ["Easy", "Normal", "Hard"],
 	}
@@ -401,7 +404,7 @@ func _check_navigation() -> void:
 		return
 
 	# 点车 = 选中它，不翻页；翻页要按预览面板下面的「确定」
-	_click(GameMenu.Page.CAR, 0)       # 越野 SUV
+	_click(GameMenu.Page.CAR, 0)       # 列表第一台车
 	if _current_page() != GameMenu.Page.CAR:
 		_fail("点车应该只是选中它（还在选车页），实际在 %d" % _current_page())
 		return
@@ -425,7 +428,7 @@ func _check_navigation() -> void:
 	if _start_config.is_empty():
 		_fail("点「确定」应该发出 start_game 信号")
 		return
-	if _start_config.get("mode") != "race" or _start_config.get("car") != "suv" \
+	if _start_config.get("mode") != "race" or _start_config.get("car") != str(GameMenu.CARS[0]["id"]) \
 			or _start_config.get("map") != "desert":
 		_fail("start_game 的 config 不对: %s" % str(_start_config))
 		return

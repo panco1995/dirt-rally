@@ -71,7 +71,7 @@ func _drive_menu() -> void:
 	menu.goto_page("main")
 	_click(menu, GameMenu.Page.MAIN, 0)   # 开始游戏
 	_click(menu, GameMenu.Page.MODE, 0)   # 竞速赛
-	_click(menu, GameMenu.Page.CAR, 0)    # 越野 SUV（点一下 = 选中，不翻页）
+	_click(menu, GameMenu.Page.CAR, 0)    # 列表第一台车（点一下 = 选中，不翻页）
 	# 选车页的「确定」在预览面板里
 	menu._car_preview.confirm_button.pressed.emit()
 	_click(menu, GameMenu.Page.MAP, 0)    # 沙漠环形赛道（点一下 = 选中，不开赛）

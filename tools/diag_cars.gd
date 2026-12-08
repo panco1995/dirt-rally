@@ -9,30 +9,31 @@ extends SceneTree
 ##
 ## 跑法: godot --headless --path . -s res://tools/diag_cars.gd
 
-const PATHS := [
-	"res://assets/cars/SUV.fbx",
-	"res://assets/cars/SportsCar.fbx",
-	"res://assets/cars/SportsCar2.fbx",
-	"res://assets/cars/NormalCar1.fbx",
-	"res://assets/cars/NormalCar2.fbx",
-	"res://assets/cars/Taxi.fbx",
-	"res://assets/cars/Cop.fbx",
+const CARS := [
+	{"model": "res://bk_assets/models/cars/bmw-e30-car/bmw-e30-car_gltf_godot.glb", "yaw": 180.0},
+	{"model": "res://bk_assets/models/cars/car-004-pourche-911-3d-model/car-004-pourche-911-3d-model_gltf_godot.glb",
+		"yaw": 0.0},
+	{"model": "res://bk_assets/models/cars/car-006-audi-rs6-avant-2020/car-006-audi-rs6-avant-2020_gltf_godot.glb",
+		"yaw": -90.0},
 ]
 
 
 func _initialize() -> void:
 	print("=== 车模体检 ===")
-	for p in PATHS:
-		_dump(p)
+	for c in CARS:
+		_dump(str(c["model"]), float(c["yaw"]))
 	print("=== 完 ===")
 	quit()
 
 
-func _dump(path: String) -> void:
-	var m := CarModel.get_model(path)
+func _dump(path: String, yaw: float) -> void:
+	var t0 := Time.get_ticks_msec()
+	var m := CarModel.get_model(path, yaw)
 	if m == null:
 		print("\n[%s] 载入失败" % path)
 		return
+	print("\n──────── %s ────────" % path.get_file())
+	print("  载入耗时 %d ms" % (Time.get_ticks_msec() - t0))
 	print("\n──────── %s ────────" % path.get_file())
 	var b := m.body_aabb
 	print("  车身 长=%.3f 宽=%.3f 高=%.3f  底=%.3f 顶=%.3f" % [

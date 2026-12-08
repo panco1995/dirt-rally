@@ -170,8 +170,7 @@ func _run_views() -> bool:
 			if not I18n.has(key):
 				_v_body_bad += "视角 %s 的名字 key %s 没翻译；" % [id, key]
 			# 第一人称要藏车身，其它视角要露出来
-			var body_node := player.get_node("Body") as VisualInstance3D
-			var hidden := not body_node.visible
+			var hidden: bool = not player.is_body_visible()
 			var want_hidden := bool(spec.get("hide_body", false))
 			if hidden != want_hidden:
 				_v_body_bad += "视角 %s 的车身可见性不对（应为%s）；" % [

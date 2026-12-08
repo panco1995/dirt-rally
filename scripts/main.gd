@@ -145,10 +145,10 @@ var _cumulus_pos := Vector2.ZERO
 var _cirrus_pos1 := Vector2.ZERO
 var _cirrus_pos2 := Vector2.ZERO
 var _cloud_velocity := Vector2.ZERO
-var car_id := "suv"         ## 玩家开的车（GameMenu.CARS 的 id）
+var car_id := "bmw_e30"    ## 玩家开的车（GameMenu.CARS 的 id）
 var _car_model: CarModel = null  ## 玩家车模（AI 的车模在 _build_cars 里现取）
 var _car_path := ""              ## 玩家车模路径（_apply_car 填）
-var _car_convention := CarModel.Convention.FBX  ## 车模坐标系约定（FBX 要翻转，GAME 不用）
+var _car_yaw := 0.0              ## 车模的朝向修正（度：绕 Y 轴转多少度把车头摆到 -Z）
 
 
 func _ready() -> void:
@@ -265,7 +265,7 @@ func _apply_car(id: String) -> void:
 			break
 	car_id = str(chosen["id"])
 	_car_path = str(chosen["model"])
-	_car_convention = CarModel.convention_from_name(str(chosen.get("convention", "fbx")))
+	_car_yaw = float(chosen.get("yaw", 0.0))
 
 
 ## AI 拿第几台车（避开玩家那台，从下一台开始轮着取）
@@ -1020,7 +1020,7 @@ func _update_hud_gate() -> void:
 
 
 func _build_cars() -> void:
-	_car_model = CarModel.get_model(_car_path, _car_convention)
+	_car_model = CarModel.get_model(_car_path, _car_yaw)
 	if _car_model == null:
 		push_error("车模载入失败：%s" % _car_path)
 		return
@@ -1079,7 +1079,7 @@ func _build_cars() -> void:
 		# AI 开玩家没选的那几台车，一台一个车型，场上好认
 		var spec := _ai_car_spec(i)
 		var model := CarModel.get_model(str(spec["model"]),
-			CarModel.convention_from_name(str(spec.get("convention", "fbx"))))
+			float(spec.get("yaw", 0.0)))
 		var car := CarFactory.build_car(lib, model, "AICar%d" % i) as RallyCar
 		car.is_player = false
 		car.tire_marks = tire_marks

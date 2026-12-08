@@ -247,17 +247,20 @@ func _measure_place_dev(space: PhysicsDirectSpaceState3D, skip: Array[RID]) -> v
 
 
 ## 当前车姿下底盘盒离真实地面的最小间隙
+##
+## 采样点用**碰撞盒自己的底角**（从车上的 CollisionShape3D 读），
+## 不能写死几个坐标 —— 换车模之后车身尺寸就变了，写死的点会落在
+## 盒子外面，量到的是「车旁边的地面」而不是「底盘离地多少」。
 func _measure_live() -> float:
 	var space := root.get_world_3d().direct_space_state
 	var skip: Array[RID] = [_car.get_rid()]
 	var clear := 99.0
-	for sx: float in [-0.90, 0.90]:
-		for sz: float in [-1.95, 1.95]:
-			var c: Vector3 = _car.global_transform * Vector3(sx, 0.38, sz)
-			var g := WorldGen.ground_y_ray(space, c.x, c.z, skip)
-			if is_nan(g):
-				continue
-			clear = minf(clear, c.y - g)
+	for lc in _chassis_corners():
+		var c: Vector3 = _car.global_transform * lc
+		var g := WorldGen.ground_y_ray(space, c.x, c.z, skip)
+		if is_nan(g):
+			continue
+		clear = minf(clear, c.y - g)
 	return clear
 
 

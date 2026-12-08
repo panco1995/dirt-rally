@@ -147,7 +147,7 @@ func _ready() -> void:
 		elif c is GPUParticles3D:
 			_dust.append(c as GPUParticles3D)
 	# 轴距：前后轮挂点的 z 距离。用车模自己的轮位，不用写死的常数 ——
-	# 九台车轴距不同，转向角按 1/v² 反推时轴距是除数，写死会让长车转向不足。
+	# 各台车轴距不同，转向角按 1/v² 反推时轴距是除数，写死会让长车转向不足。
 	_wheelbase = maxf(absf(front_z - rear_z), 1.0)
 
 
@@ -512,18 +512,37 @@ func _update_wheel_visuals() -> void:
 
 ## 显示 / 隐藏车身网格（第一人称视角用）。
 ##
-## 车模没有内饰，相机坐进车厢只会看到窗框和后视镜 ——
-## 第一人称视角要把车身整个藏起来，才是干净的驾驶视野。
+## 相机坐进车厢后，车身会挡住大半个视野 —— 第一人称视角要把车身整个藏起来，
+## 才是干净的驾驶视野（真实车模有内饰，但相机在车头，藏掉更清爽）。
 ## 轮子的外观网格也一起藏：车内视角贴着前轮，能看到一大坨黑色轮拱。
+##
+## 车身挂在 "Body" 容器节点下（外部车模有几十个网格零件），
+## 所以是遍历容器里的可见实例，而不是直接改一个 MeshInstance3D。
 func set_body_visible(v: bool) -> void:
 	var body := get_node_or_null("Body")
 	if body is VisualInstance3D:
 		(body as VisualInstance3D).visible = v
+	elif body != null:
+		for c in body.get_children():
+			if c is VisualInstance3D:
+				(c as VisualInstance3D).visible = v
 	for c in get_children():
 		if c is VehicleWheel3D:
 			for gc in c.get_children():
 				if gc is MeshInstance3D:
 					(gc as MeshInstance3D).visible = v
+
+
+## 车身当前是不是看得见的（门禁用来核对第一人称视角确实藏了车身）
+func is_body_visible() -> bool:
+	var body := get_node_or_null("Body")
+	if body is VisualInstance3D:
+		return (body as VisualInstance3D).visible
+	if body != null:
+		for c in body.get_children():
+			if c is VisualInstance3D:
+				return (c as VisualInstance3D).visible
+	return true
 
 
 ## 放到指定地面高度上（出生/复位时用，避免悬着落下把行程压死）

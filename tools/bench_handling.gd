@@ -72,15 +72,19 @@ func _initialize() -> void:
 	ground.add_child(cs)
 	root.add_child(ground)
 
-	# BENCH_CAR 环境变量可以指定要测哪台车（车模 FBX 路径）。
-	# 不设就用默认车型。九台车的轮距 / 轮半径不一样，抓地力也会不一样，
+	# BENCH_CAR 环境变量可以指定要测哪台车（车模路径）。
+	# 不设就用默认车型。各台车的轮距 / 轮半径不一样，抓地力也会不一样，
 	# AI 的限速常数得按最差的那台来。
 	var car_path := OS.get_environment("BENCH_CAR")
 	var car_model: CarModel = null
 	if not car_path.is_empty():
-		# 自制的 glb 走 GAME 约定（导出时车头已经对到 -Z），FBX 车包要补 180° 翻转
-		var conv := CarModel.Convention.GAME if car_path.ends_with(".glb") else CarModel.Convention.FBX
-		car_model = CarModel.get_model(car_path, conv)
+		# 朝向靠 yaw 转正（各家车模的车头朝向不一样）
+		var yaw := 0.0
+		if car_path.contains("bmw-e30"):
+			yaw = 180.0
+		elif car_path.contains("audi-rs6"):
+			yaw = -90.0
+		car_model = CarModel.get_model(car_path, yaw)
 	if car_model == null:
 		_car = CarFactory.build_default(lib, "H")
 	else:

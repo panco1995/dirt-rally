@@ -12,7 +12,9 @@ extends RefCounted
 const WHEEL_REST := RallyCar.WHEEL_REST
 
 ## 默认车型。测试 / 基准脚本不想关心选了哪台车时用它。
-const DEFAULT_MODEL := "res://assets/cars/SUV.fbx"
+const DEFAULT_MODEL := "res://bk_assets/models/cars/bmw-e30-car/bmw-e30-car_gltf_godot.glb"
+## 默认车型的朝向修正：BMW 车头朝 +Z，转 180° 才到 -Z
+const DEFAULT_YAW := 180.0
 
 ## 碰撞盒相对车身尺寸的比例。
 ## x/z 收一点：车模的裙边、轮眉比主体窄，收进去撞墙的判定更接近「撞到车身」。
@@ -39,9 +41,16 @@ static func build_car(lib: MaterialLib, model: CarModel, car_name: String = "Car
 	car.name = car_name
 	car.mass = 900.0
 	car.center_of_mass_mode = VehicleBody3D.CENTER_OF_MASS_MODE_CUSTOM
-	# 质心压低一点：车模比原来的方块车宽（2.0~2.2 m vs 1.85 m），
-	# 质心太高容易在弯里翻。0.42 是在「不趴下」和「不侧翻」之间取的值。
-	car.center_of_mass = Vector3(0, 0.42, 0)
+	# 质心高度**跟着轮距走**。
+	#
+	# 为什么：抗侧倾看的是「质心离地多高」跟「轮距多宽」的比值，
+	# 跟车本身的宽窄没关系。新换的三台真实车模轮距只有 1.24~1.62 m，
+	# 比原来那台 1.85 m 的方块车窄一截 —— 质心还停在 0.42 的话，
+	# 手刹甩尾能侧到 68°（判据是 68°，游戏判定线 78°），等于在翻车边缘。
+	# 按老车的比值折算（质心离地 0.33 m ÷ 半个轮距 0.92 m ≈ 0.36），
+	# 各台车的抗侧倾就一样了。
+	car.center_of_mass = Vector3(0, clampf(
+		RallyCar.REST_SAG + _half_track(model) * 0.36, 0.30, 0.42), 0)
 	car.linear_damp = 0.0    # RallyCar._ready() 会改写成 rolling_damp
 	car.angular_damp = 0.6   # 角阻尼：抑制无限甩尾，同时不掩盖手刹的甩尾角度
 	car.continuous_cd = true
@@ -63,11 +72,21 @@ static func build_car(lib: MaterialLib, model: CarModel, car_name: String = "Car
 	car.add_child(col)
 
 	# 车身网格
-	if model.body_mesh != null:
-		var body_mi := MeshInstance3D.new()
-		body_mi.name = "Body"
-		body_mi.mesh = model.body_mesh
-		car.add_child(body_mi)
+	#
+	# 车身是一组零件（外部车模有几十个网格节点，全烘成一块要把上百万个顶点
+	# 复制两遍）。零件挂在一个叫 "Body" 的容器节点下 —— 名字不能改：
+	# 第一人称视角要靠它把车身整个藏起来（见 RallyCar.set_body_visible）。
+	if not model.body_parts.is_empty():
+		var body_root := Node3D.new()
+		body_root.name = "Body"
+		car.add_child(body_root)
+		for i in model.body_parts.size():
+			var part: Dictionary = model.body_parts[i]
+			var mi := MeshInstance3D.new()
+			mi.name = "Part%d" % i
+			mi.mesh = part["mesh"]
+			mi.transform = part["xform"]
+			body_root.add_child(mi)
 
 	# 轮子
 	var rear_x := 0.0
@@ -135,4 +154,17 @@ static func build_car(lib: MaterialLib, model: CarModel, car_name: String = "Car
 
 ## 用默认车型建一台车（测试 / 基准脚本用）
 static func build_default(lib: MaterialLib, car_name: String = "Car") -> RallyCar:
-	return build_car(lib, CarModel.get_model(DEFAULT_MODEL), car_name)
+	return build_car(lib, CarModel.get_model(DEFAULT_MODEL, DEFAULT_YAW), car_name)
+
+
+## 车模的半个轮距（米）：左右轮心之间的距离的一半
+static func _half_track(model: CarModel) -> float:
+	var lo := INF
+	var hi := -INF
+	for w in model.wheels:
+		var x: float = (w as CarModel.WheelSpec).center.x
+		lo = minf(lo, x)
+		hi = maxf(hi, x)
+	if lo == INF:
+		return 0.85
+	return (hi - lo) * 0.5

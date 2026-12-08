@@ -2,14 +2,19 @@
 
 一款 **3D 越野竞速游戏**，用 Godot 4.7.2 + Jolt Physics 开发。
 
-**除车模外，所有美术资源都由代码程序化生成** —— 地形、赛道、贴图、道具、天空、音效
-全部在运行时算出来，仓库里没有任何外部图片 / 音频文件。界面同样是全代码生成的
-（连 `.tscn` UI 都没有）。
+**除车模与天空外，所有美术资源都由代码程序化生成** —— 地形、赛道、地面与路面贴图、
+道具、音效全部在运行时算出来，仓库里除了车模自带的贴图之外没有任何外部图片 / 音频文件。
+界面同样是全代码生成的（连 `.tscn` UI 都没有）。
 
 - 渲染：Forward+、ACES 色调映射、SSAO、屏幕空间反射、体积雾、辉光、CSM 阴影、SMAA
 - 物理：Jolt Physics
-- 车模：Quaternius 低模车包（CC0）的 FBX + Blender 自制 glb
+- 车模：BlendKit 下载的开源车模（CC0）
+- 天空：Sky3D（MIT）的大气散射天空 + 云 + 星空
 - 语言：中文 / English / 日本語
+
+仓库里引入的第三方东西就三样：**车模**（BlendKit 素材库，CC0）、
+**Sky3D**（MIT，物理大气散射天空）、**Terrain3D**（MIT，高度场地形，插件已装、
+地形还没切过去）。除此之外地形、赛道、贴图、道具、音效还是程序化生成的。
 
 ---
 
@@ -119,20 +124,30 @@ $GODOT --path .            # 直接运行
 
 #### 天空与雾
 
-`ProceduralSkyMaterial` + `Environment`：ACES 色调映射（AgX 会把高饱和的暖橙和蓝天
-一起压成灰，这个项目的美术不该由色调映射替它做决定）、SSAO、屏幕空间反射、体积雾、
-辉光、多段 CSM 阴影。全部参数按群系走。
+天空用 **Sky3D**（MIT）的大气散射着色器：物理大气散射 + 积云 / 卷云 + 星空 + 月亮，
+参数按群系走（大气系数、浑浊度、云的覆盖度…）。只借它的**着色器**，
+不用 Sky3D 节点 —— Sky3D 自己就是 `WorldEnvironment`，会抢走太阳光的颜色与能量、
+强行打开阴影，把图形设置里的阴影档位顶掉。
+
+雾与后处理还是 Godot 原生的：ACES 色调映射（AgX 会把高饱和的暖橙和蓝天一起压成灰，
+这个项目的美术不该由色调映射替它做决定）、SSAO、屏幕空间反射、体积雾、辉光、
+多段 CSM 阴影。
+
+调试开关 `--procsky` 可以退回程序化天空（`ProceduralSkyMaterial`）。
 
 ### 车辆
 
 #### 车模管线
 
-- **Quaternius 低模车包**（CC0）的 FBX：运行时从里面拆出车身和四个轮子，
+- **BlendKit 下载的开源车模**（CC0，`bk_assets/models/cars/`）：宝马 E30、
+  保时捷 911、奥迪 RS6 Avant。运行时从里面拆出车身和四个轮子，
   轮心位置与轮半径从几何算出来，不写死
-- **自制车模**（越野皮卡 / 补给厢式车）：Blender 建模脚本产出 glb，
-  源文件与脚本都在仓库里（`assets/vehicles/src/blender/build_vehicles.py`）
-- 车模坐标系是**最容易踩的坑**：FBX 与自制 glb 的朝向约定不同，
-  由 `CarModel` 统一翻转，转换后的车身尺寸和轮距轮轴直接参与碰撞盒与调校
+- 车模坐标系是**最容易踩的坑**：下载的车模各家朝向都不一样
+  （E30 车头朝 +Z、911 车头朝 -Z、RS6 整辆车沿 X 轴排），
+  由 `CarModel` 靠 `yaw` 统一转正；轮子**不靠节点名认**（E30 的后轮节点叫
+  「Front Wheel.001」、911 的轮胎叫「Tire」、RS6 的方向盘叫「Wheels」），
+  而是按几何认：贴着地面 + 在车身两侧的扁盘状碎块就是轮子。
+  转换后的车身尺寸和轮距轮轴直接参与碰撞盒与调校
 
 #### 驾驶手感
 
@@ -244,7 +259,8 @@ CPU 每帧只写新增的那几块。整场胎痕是一个 MultiMesh，一个 dr
 
 #### 预览面板
 
-- **选车页**：独立的 SubViewport + 展台灯光 + 慢速旋转，预览用的车模是程序化拼的
+- **选车页**：独立的 SubViewport + 展台灯光 + 慢速旋转，预览用的是**跟赛道上同一份车模**
+  （`CarModel` 带缓存，预览和比赛共用一次拆轮子的结果）
 - **选地图页**：把赛道的平面走向画成线（主线 + 分叉 + 跳板），长度标在下面。
   用的是赛道生成器自己的平面走向缓存，所以预览画的和实际跑的必然是同一条路线
 
@@ -356,10 +372,27 @@ scripts/
   ui/                   菜单 / 预览面板 / 加载页 / 主题
   gen/                  生成器：地形 / 赛道 / 贴图 / 群系 / 材质 / 网格 / 道具 / 车模
 tools/                  门禁与诊断脚本
-assets/cars/            Quaternius 低模车包（CC0）：FBX + obj + blend
-assets/vehicles/        自制车模：glb + Blender 源文件与脚本
+addons/                 第三方编辑器插件：Sky3D / Terrain3D / BlendKit
+bk_assets/models/cars/  BlendKit 下载的开源车模（CC0）：E30 / 911 / RS6
 locales/                en / zh_CN / ja 三份翻译表
 ```
+
+---
+
+## 第三方依赖与素材来源
+
+项目自己的美术资源（地形 / 贴图 / 道具 / 音效）都是代码程序化生成的，
+但引了几个第三方库和开源素材：
+
+| 来源 | 内容 | 许可 | 用在哪 |
+|---|---|---|---|
+| [Sky3D](https://github.com/_sky3d) | 物理大气散射天空 + 云 + 星空 | MIT | `addons/sky_3d/`，只借着色器 |
+| [Terrain3D](https://github.com/TokisanGames/Terrain3D) | 高度场地形 / 地形材质 / 植被实例化 | MIT | `addons/terrain_3d/`，**已接插件，地形还没切过去**（`tools/verify_terrain3d.gd` 是验证脚本） |
+| [BlendKit](https://github.com/blenderkit/blenderkit) | 素材库客户端（编辑器插件） | GPL-2.0 | `addons/blendkit/`，下载车模用 |
+| BlendKit 素材库 | 宝马 E30 / 保时捷 911 / 奥迪 RS6 Avant | CC0 | `bk_assets/models/cars/`，见该目录的 `LICENSE.txt` |
+
+素材授权都查过：车模是 CC0（公有领域），两个代码库是 MIT。
+Sky3D 的星空贴图需要署名。
 
 ---
 
@@ -390,4 +423,8 @@ locales/                en / zh_CN / ja 三份翻译表
 
 - **SDFGI 没开** —— 正午开阔场景里直射阳光压过一切间接光，开着只掉帧不涨画质；
   等有峡谷 / 室内 / 多层结构时再打开
-- 待办：更多地图布局、更多车型、近景地形精度、圈速平衡
+- **地形还没切到 Terrain3D** —— 插件已装、验证脚本已跑通，现在跑的仍是
+  `scripts/gen/world_gen.gd` 手搓的 `ArrayMesh` + `HeightMapShape3D`；
+  重构计划见 `docs/oss-assets-plan.md`
+- **奥迪 RS6 的模型没有车顶板**（只有车窗框）—— 原始 glb 就是这样，不是处理时弄丢的
+- 待办：更多地图布局、近景地形精度、圈速平衡

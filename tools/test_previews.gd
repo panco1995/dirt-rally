@@ -246,7 +246,7 @@ func _preview_model_id(preview) -> String:
 	if model == null:
 		return "(空)"
 	for c: Dictionary in GameMenu.CARS:
-		if model == CarModel.get_model(str(c["model"])):
+		if model == CarModel.get_model(str(c["model"]), float(c.get("yaw", 0.0))):
 			return str(c["id"])
 	return "(未知)"
 

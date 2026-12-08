@@ -77,36 +77,27 @@ const MODES := [
 
 ## 可选车辆。
 ##
-## model 指向车模文件，两种来源：
-##   assets/cars/*.fbx     —— Quaternius 低模车包（CC0），原生 Z-up、车头 +Z，
-##                            导入后要补一个 180° 的 Y 翻转（见 CarModel.Convention.FBX）
-##   assets/vehicles/*.glb —— 本项目自己用 Blender 导出的（见
-##                            assets/vehicles/src/blender/build_vehicles.py），
-##                            导出时就是 Y-up、车头 -Z、地面 y=0，不用翻
-##                            （见 CarModel.Convention.GAME）
+## model 指向车模文件：BlendKit 下载的开源车模（bk_assets/models/cars/）。
+## 各家坐标系不同（车头有朝 +Z 的、有朝 -Z 的、还有整辆车沿 X 轴排的），
+## 所以要靠 yaw 绕 Y 轴转正，轮子从几何里认出来（见 CarModel）。
+##
+## yaw：绕 Y 轴转多少度能把车头摆到 -Z。
+##   BMW E30   车头朝 +Z → 180
+##   保时捷 911 车头朝 -Z → 0
+##   奥迪 RS6  整辆车沿 X 轴、车头朝 -X → -90
 ##
 ## 车模的轮子位置、轮半径、车身尺寸由 CarModel 从模型里算出来，
 ## 所以这里只需要给 id 和显示名，不用手写任何物理参数。
 const CARS := [
-	{"id": "suv", "name": "car.suv", "desc": "car.suv.desc", "enabled": true,
-		"model": "res://assets/cars/SUV.fbx"},
-	{"id": "sports", "name": "car.sports", "desc": "car.sports.desc", "enabled": true,
-		"model": "res://assets/cars/SportsCar.fbx"},
-	{"id": "sports2", "name": "car.sports2", "desc": "car.sports2.desc", "enabled": true,
-		"model": "res://assets/cars/SportsCar2.fbx"},
-	{"id": "sedan", "name": "car.sedan", "desc": "car.sedan.desc", "enabled": true,
-		"model": "res://assets/cars/NormalCar1.fbx"},
-	{"id": "compact", "name": "car.compact", "desc": "car.compact.desc", "enabled": true,
-		"model": "res://assets/cars/NormalCar2.fbx"},
-	{"id": "taxi", "name": "car.taxi", "desc": "car.taxi.desc", "enabled": true,
-		"model": "res://assets/cars/Taxi.fbx"},
-	{"id": "cop", "name": "car.cop", "desc": "car.cop.desc", "enabled": true,
-		"model": "res://assets/cars/Cop.fbx"},
-	# 自制车模（Blender 导出，坐标已经是游戏约定）
-	{"id": "pickup", "name": "car.pickup", "desc": "car.pickup.desc", "enabled": true,
-		"model": "res://assets/vehicles/RallyPickup.glb", "convention": "game"},
-	{"id": "van", "name": "car.van", "desc": "car.van.desc", "enabled": true,
-		"model": "res://assets/vehicles/SupportVan.glb", "convention": "game"},
+	{"id": "bmw_e30", "name": "car.bmw_e30", "desc": "car.bmw_e30.desc", "enabled": true,
+		"model": "res://bk_assets/models/cars/bmw-e30-car/bmw-e30-car_gltf_godot.glb",
+		"yaw": 180.0},
+	{"id": "porsche_911", "name": "car.porsche_911", "desc": "car.porsche_911.desc", "enabled": true,
+		"model": "res://bk_assets/models/cars/car-004-pourche-911-3d-model/car-004-pourche-911-3d-model_gltf_godot.glb",
+		"yaw": 0.0},
+	{"id": "audi_rs6", "name": "car.audi_rs6", "desc": "car.audi_rs6.desc", "enabled": true,
+		"model": "res://bk_assets/models/cars/car-006-audi-rs6-avant-2020/car-006-audi-rs6-avant-2020_gltf_godot.glb",
+		"yaw": -90.0},
 ]
 
 ## 可选地图。
@@ -205,7 +196,7 @@ var _graphics_name_labels: Array[Label] = []
 
 ## 当前选择结果
 var _mode_id := "race"
-var _car_id := "suv"
+var _car_id := str(CARS[0]["id"])
 var _map_id := "desert"
 var _car_preview: CarPreview = null   ## 选车页右侧的车模预览
 var _map_preview: MapPreview = null   ## 选地图页右侧的路线预览
@@ -895,7 +886,7 @@ func _preview_car(id: String) -> void:
 	for c: Dictionary in CARS:
 		if str(c["id"]) == id:
 			_car_preview.show_car(CarModel.get_model(str(c["model"]),
-				CarModel.convention_from_name(str(c.get("convention", "fbx")))))
+				float(c.get("yaw", 0.0))))
 			return
 
 

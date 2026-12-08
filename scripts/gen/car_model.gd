@@ -1,74 +1,32 @@
 class_name CarModel
 extends RefCounted
-## 载入 Quaternius 车模 FBX，拆成「车身 + 4 个轮子」，并换算到游戏坐标系。
+## 载入车模，拆成「车身 + 4 个轮子」，并换算到游戏坐标系。
 ##
-## 模型格式（7 台车结构完全一致）：
-##   <Name>                  车身网格，6~8 个 surface（车漆 / 车窗 / 轮胎 / 轮毂 / 大灯 / 尾灯）
-##   <Name>_FrontLeftWheel   前左轮，单个轮子
-##   <Name>_FrontRightWheel  前右轮，单个轮子
-##   <Name>_BackWheels       **两个后轮合在一个网格里**，必须拆开才能单独转 / 单独转向
+## 游戏坐标系：**Y 向上、车头 -Z、地面 y=0**（车头 -Z 是 RallyCar 的约定）。
 ##
-## 坐标系换算（模型原生 vs 游戏）：
-##   模型   Z-up、车头朝 +Z、地面在 y≈0
-##   游戏   Y-up、车头朝 -Z、地面在 y=0（车头朝 -Z 是 RallyCar 的约定）
-## FBX 节点自带 -90°X / -180°Y 的旋转，已经把 Z-up 转成 Y-up 了，
-## 所以这里只需要在**根空间**再补一个 180° 的 Y 翻转把车头掰到 -Z。
+## 车模全部来自 BlendKit 下载的开源车模（bk_assets/models/cars/），
+## 各家的坐标系不一样：宝马 E30 车头朝 +Z，保时捷 911 车头朝 -Z，
+## 奥迪 RS6 整辆车沿 X 轴排。所以要：
+##   · 靠 yaw 绕 Y 轴转正（把车头转到 -Z）；
+##   · 轮子从几何里认出来（见 _load_model）。
 ##
-## ⚠️ 变换的合成顺序必须是 flip * node_transform，不能写成 node_transform * flip：
-##   后者会把翻转作用在节点的局部空间里，等于多翻一次，车身会整个躺到地底下。
+## 车身不是「一块网格」而是**一组零件**（body_parts）：
+##   外部车模的零件本身就是几十个网格节点，全烘成一块要把上百万个顶点复制两遍
+##   （慢、占内存）。零件保持原样，只在必要的时候（拆轮子）才重建。
 ##
-## 为什么轮心/半径要从几何算而不是从节点变换算：
-##   NormalCar2 的 FrontRightWheel 节点本地位置是错的（跟 BackWheels 一样），
-##   但网格几何本身是对的。信几何不信变换。
-##
-## 拆轮子用「连通块 + 轮子本体」两段式：
-##   轮子网格里轮胎是一个连通块（396 面），轮毂是十几个互不相连的辐条碎片。
-##   所以：先按连通性分块 → 挑出「扁盘状且半径最大」的块当轮子本体
-##   → 其余碎片按 y-z 投影包含关系 + x 距离归给最近的那个轮子。
-##   直接按包围盒相交归并不行：轮毂碎片是零厚度的，正好贴在轮胎外侧面上，
-##   包围盒只共面不重叠，会被漏掉，拆出 40 多个碎片。
-
-## 车头翻转：+Z → -Z（作用在根空间）
-const FLIP := PI
-
-## 车模坐标系约定。
-##
-## 两种来源的模型坐标系不一样，不能一视同仁：
-##
-##   FBX  —— 旧的 Quaternius 车包（assets/cars/）。模型原生 Z-up、车头 +Z；
-##           FBX 节点自带 -90°X / -180°Y 的旋转，Godot 导入后是 Y-up、车头 +Z，
-##           所以还要在根空间补一个 180° 的 Y 翻转（见 FLIP）。
-##
-##   GAME —— 本项目自己用 Blender 导出的 glb（assets/vehicles/：越野皮卡 /
-##           补给厢式车）。导出时就把车头摆在 -Z、地面摆在 y=0，
-##           Godot 导入后已经是游戏约定，一个字都不用改。
-##           **翻了就反了**（车头朝 +Z，AI 会倒着开）。
-##
-##           导出时按游戏约定摆好，轮心也能直接取节点变换
-##           （FBX 的节点位置带着 Z-up 旋转，不可靠）。
-enum Convention {
-	FBX,
-	GAME,
-}
-
-## 约定 → 枚举。给配置文件（GameMenu.CARS）用的字符串形式。
-static func convention_from_name(name: String) -> int:
-	return Convention.GAME if name.to_lower() == "game" else Convention.FBX
-
 ## 所有车归一后的车长（米）。
 ##
 ## 为什么按**车长**归一而不是按轴距或轮半径：
 ##   整个世界（路肩标柱的位置、围栏的间距、AI 的走线、道具的间距）都是按
-##   原来那台 3.90 m 的方块车调的。车模原生长 4.2~4.7 m，直接放进去的话：
+##   原来那台 3.90 m 的方块车调的。车模原生长 4.2~5.1 m，直接放进去的话：
 ##     · AI 的走线更飘（实测横向偏移从 3.6 m 涨到 4.4 m）
 ##     · 车尾会扫到离中线 4.6 m 的路肩标柱，撞上就急减速，
 ##       三台 AI 挤成一团被「前车限速」压到 4~7 m/s 爬行（圈数从 5.5 掉到 3.9）
 ##   按车长归一到 3.90 m，尺寸跟旧车一致，上面这些全部回到原来的状态。
 const TARGET_LENGTH := 3.90
+
 ## 缓存：同一份模型只拆一次（拆网格不便宜，主菜单预览 + 4 台车会重复用到）
 static var _cache: Dictionary = {}
-## 静态网格缓存（路障道具用）：同一份车模只烘一次
-static var _static_cache: Dictionary = {}
 
 
 ## 单个轮子的规格
@@ -81,10 +39,10 @@ class WheelSpec:
 	var left: bool = false                ## 左轮？（车头朝 -Z 时左侧是 -X）
 
 
-var body_mesh: ArrayMesh = null         ## 车身网格（已烘焙到游戏坐标，节点在原点）
-var body_aabb: AABB = AABB()            ## 车身包围盒（游戏坐标）
-var wheels: Array = []                  ## Array[WheelSpec]，4 个
-var source := ""                        ## 来源文件（写进 README 的致谢用）
+var body_parts: Array = []               ## [{mesh: Mesh, xform: Transform3D}] —— 车身零件
+var body_aabb: AABB = AABB()             ## 车身包围盒（游戏坐标）
+var wheels: Array = []                   ## Array[WheelSpec]，4 个
+var source := ""                         ## 来源文件（写进 README 的致谢用）
 
 
 ## 生成一个「只用来显示」的整车节点：车身 + 四个轮子，没有物理。
@@ -94,11 +52,13 @@ var source := ""                        ## 来源文件（写进 README 的致�
 func build_display_node() -> Node3D:
 	var root := Node3D.new()
 	root.name = "CarDisplay"
-	if body_mesh != null:
-		var body := MeshInstance3D.new()
-		body.name = "Body"
-		body.mesh = body_mesh
-		root.add_child(body)
+	for i in body_parts.size():
+		var part: Dictionary = body_parts[i]
+		var mi := MeshInstance3D.new()
+		mi.name = "Body%d" % i
+		mi.mesh = part["mesh"]
+		mi.transform = part["xform"]
+		root.add_child(mi)
 	for w in wheels:
 		var spec := w as WheelSpec
 		if spec.mesh == null:
@@ -111,19 +71,19 @@ func build_display_node() -> Node3D:
 	return root
 
 
-## 取一份车模（带缓存）。path 指向 FBX 或 glb。
-## convention 决定要不要做 180° 翻转（见 Convention）。
-static func get_model(path: String, convention: int = Convention.FBX) -> CarModel:
-	var key := "%s|%d" % [path, convention]
+## 取一份车模（带缓存）。path 指向 glb。
+## yaw：绕 Y 轴转多少度能把车头摆到 -Z（各家车模的朝向不一样，见文件头）。
+static func get_model(path: String, yaw_deg: float = 0.0) -> CarModel:
+	var key := "%s|%.2f" % [path, yaw_deg]
 	if _cache.has(key):
 		return _cache[key]
 	var m := CarModel.new()
-	m._load(path, convention)
+	m._load(path, yaw_deg)
 	_cache[key] = m
 	return m
 
 
-func _load(path: String, convention: int) -> void:
+func _load(path: String, yaw_deg: float) -> void:
 	var packed := load(path) as PackedScene
 	if packed == null:
 		push_error("车模载入失败：%s" % path)
@@ -132,47 +92,212 @@ func _load(path: String, convention: int) -> void:
 	source = path
 
 	# 收齐所有网格节点及其相对模型根的变换
-	var bodies: Array = []
-	var wheel_src: Array = []
-	_collect(inst, Transform3D.IDENTITY, bodies, wheel_src)
+	var entries: Array = []
+	_collect(inst, Transform3D.IDENTITY, entries)
 	inst.free()
 
-	# GAME 约定的模型已经是 Y-up / 车头 -Z，不翻
-	var flip := Transform3D.IDENTITY
-	if convention == Convention.FBX:
-		flip = Transform3D(Basis(Vector3.UP, FLIP), Vector3.ZERO)
+	_load_model(entries, yaw_deg)
 
-	# 车身：所有非轮子部件合成一块
-	var body_entries: Array = []
-	for b in bodies:
-		body_entries.append({"mesh": b["mesh"], "xform": flip * b["xform"]})
-	var combined := _combine(body_entries)
-	if combined.get_surface_count() > 0:
-		body_mesh = combined
-		body_aabb = _mesh_aabb(combined)
+	if wheels.size() != 4:
+		push_warning("车模 %s 只认出 %d 个轮子（应该是 4 个）：%s" % [
+			path.get_file(), wheels.size(), source])
 
-	# 轮子：拆成单个轮子
+	_normalize()
+
+
+# ---------------------------------------------------------------- 载入车模
+
+## 下载的车模：坐标系要转，轮子要自己认。
+##
+## 认轮子的思路（**不靠节点名**）：
+##   节点名靠不住 —— BMW 的后轮节点叫「Front Wheel.001」，保时捷的轮胎叫「Tire」
+##   （名字里根本没有 wheel），奥迪的方向盘还叫「Wheels」。
+##   所以改成看**几何**：
+##     1. 先按包围盒筛出「贴着地面 + 在车身两侧」的节点（轮子只可能在这儿）；
+##     2. 把这些节点按连通性拆成碎块；
+##     3. 扁盘状（轴向薄、侧视接近圆）、半径在合理范围的碎块就是**轮子本体**；
+##     4. 位置挨得近的本体归并成一只轮子（左右轮 + 前后轮）；
+##     5. 挨着轮心的碎块（轮辐 / 轮辋 / 刹车盘）算进这只轮子，跟着一起转。
+func _load_model(entries: Array, yaw_deg: float) -> void:
+	# 车摆正：绕 Y 轴转 yaw，车头到 -Z
+	var root := Transform3D(Basis(Vector3.UP, deg_to_rad(yaw_deg)), Vector3.ZERO)
+	var half_width := 0.0
+	var ground := INF
+	for e in entries:
+		var xf: Transform3D = root * e["xform"]
+		e["xform"] = xf
+		e["aabb"] = _world_aabb(e["mesh"], xf)
+		var a: AABB = e["aabb"]
+		half_width = maxf(half_width, absf(a.position.x) + a.size.x)
+		ground = minf(ground, a.position.y)
+
+	# 候选节点：贴着地面 + 够到车身两侧
+	var candidates: Array = []
+	for e in entries:
+		var a: AABB = e["aabb"]
+		if a.position.y > ground + GEOM_MAX_LOW:
+			continue
+		if absf(a.position.x) + a.size.x < half_width * GEOM_SIDE_RATIO:
+			continue
+		e["candidate"] = true
+		candidates.append(e)
+
+	# 候选节点拆成碎块
+	var blobs: Array = []
+	for e in candidates:
+		var baked := _bake(e["mesh"], e["xform"])
+		for b in _connected_blobs(baked):
+			b["node"] = str(e["name"])
+			b["id"] = blobs.size()
+			blobs.append(b)
+
+	# 轮子本体 → 归并成 4 只轮子
+	var hubs: Array = []
+	for b in blobs:
+		if _is_hub(b["aabb"]):
+			hubs.append(b)
+	var groups := _cluster_hubs(hubs)
+
+	# 轮子吃掉的碎块要从车身上拿掉（不然轮子会在身上留一份不会转的副本）
+	var used: Dictionary = {}
+	for g in groups:
+		var spec := _build_wheel(g, blobs)
+		if spec == null:
+			continue
+		wheels.append(spec)
+		for id in g["taken"]:
+			used[id] = true
+
+	# 车身：候选节点里没被轮子吃掉的碎块重新拼一块，其余节点原样保留
+	for e in entries:
+		var eid := str(e["name"])
+		if not bool(e.get("candidate", false)):
+			body_parts.append({"mesh": e["mesh"], "xform": e["xform"]})
+			continue
+		var rest: Array = []
+		var eaten := false
+		for b in blobs:
+			if str(b["node"]) != eid:
+				continue
+			if used.has(int(b["id"])):
+				eaten = true
+				continue
+			rest.append(b)
+		if not eaten:
+			# 这个节点一点轮子零件都没有 → 原样留着，不用重拼
+			body_parts.append({"mesh": e["mesh"], "xform": e["xform"]})
+			continue
+		var mesh := _build_mesh(rest)
+		if mesh != null and mesh.get_surface_count() > 0:
+			body_parts.append({"mesh": mesh, "xform": Transform3D.IDENTITY})
+
+	# 车身包围盒
+	var box := AABB()
+	var started := false
+	for part in body_parts:
+		var a := _world_aabb(part["mesh"], part["xform"])
+		if not started:
+			box = a
+			started = true
+		else:
+			box = box.merge(a)
+	body_aabb = box
+
+
+## 归并轮子本体：位置挨得近的算同一只轮子。
+##
+## 为什么要归并：一只轮子常常由好几块组成（轮胎本体 + 内外侧胎壁 + 轮辋），
+## 每一块的中心都略有偏差，直接一块当一只轮子会算出 8 只轮子。
+static func _cluster_hubs(hubs: Array) -> Array:
+	var groups: Array = []
+	for h in hubs:
+		var c: Vector3 = h["aabb"].get_center()
+		var placed := false
+		for g in groups:
+			var gc: Vector3 = g["center"]
+			if Vector2(gc.x - c.x, gc.z - c.z).length() < GEOM_CLUSTER:
+				g["members"].append(h)
+				g["center"] = _members_center(g["members"])
+				placed = true
+				break
+		if not placed:
+			groups.append({"center": c, "members": [h]})
+	# 多于 4 组（认出了刹车盘之类）→ 只留轮子本体最大的 4 组
+	if groups.size() > 4:
+		groups.sort_custom(func(a, b): return _group_radius(a) > _group_radius(b))
+		groups = groups.slice(0, 4)
+	return groups
+
+
+## 一只轮子：算轮心 / 半径，把挨着的碎块拼成轮子网格。
+static func _build_wheel(group: Dictionary, blobs: Array) -> WheelSpec:
+	var members: Array = group["members"]
+	if members.is_empty():
+		return null
+	# 本体 = 半径最大的那块（轮胎）
+	var hub: Dictionary = members[0]
+	for m in members:
+		if _blob_radius(m["aabb"]) > _blob_radius(hub["aabb"]):
+			hub = m
+	var radius := _blob_radius(hub["aabb"])
+	var hub_center: Vector3 = hub["aabb"].get_center()
+
+	# 轮心的 x 用整组的并包围盒（轮胎是扁的，外胎壁和轮辋分居两侧，
+	# 取并包围盒的中点才是轮子的中面）；y/z 用本体（轮胎盘）的中心
 	#
-	# 两条路子，取哪条取决于模型来源：
-	#   GAME 约定的新车模 —— 轮心直接取节点变换（Blender 里轮子网格建在原点、
-	#     位置摆在节点上，导出的 glb 原样保留）。
-	#   FBX 旧车模 —— 节点变换不可信（NormalCar2 的前右轮节点位置就是错的），
-	#     只能从几何里算。这条路要按连通性拆碎片，见 _wheels_from_geometry。
-	#
-	# ⚠️ 只对 GAME 约定的车模用节点变换：FBX 的节点位置带着 Z-up 的旋转，
-	# 还没做根空间的 180° 翻转，拿来当轮心是错的。
-	var wheel_specs: Array = []
-	if convention == Convention.GAME:
-		wheel_specs = _wheels_from_nodes(wheel_src)
-	if wheel_specs.is_empty():
-		wheel_specs = _wheels_from_geometry(wheel_src, flip)
-	wheels.append_array(wheel_specs)
+	# ⚠️ 并包围盒不能从空 AABB() 起头 merge —— 空 AABB 的原点在 (0,0,0)，
+	# merge 会把原点也并进去，包围盒凭空长出一截（轮心会被拉到车中间）。
+	var box: AABB = members[0]["aabb"]
+	for m in members:
+		box = box.merge(m["aabb"])
+	var center := Vector3(box.get_center().x, hub_center.y, hub_center.z)
 
-	# 归一尺寸：把所有车缩放到统一车长（见 TARGET_LENGTH 的说明）
+	# 归进来的碎块：轮辐 / 轮辋 / 刹车盘 —— 挨着轮心、尺寸不超过轮胎的
+	var taken: Array = []
+	var picked: Array = []
+	for m in members:
+		taken.append(int(m["id"]))
+		picked.append(m)
+	var nodes := {}
+	for m in members:
+		nodes[str(m["node"])] = true
+	for b in blobs:
+		if taken.has(int(b["id"])):
+			continue
+		if not _is_hub(b["aabb"]) and not nodes.has(str(b["node"])):
+			continue   # 别家节点的碎片不乱认（车身上的零件会跟着轮子转起来）
+		if _blob_radius(b["aabb"]) > radius * GEOM_FRAG_R:
+			continue
+		var bc: Vector3 = b["aabb"].get_center()
+		if Vector2(bc.y - center.y, bc.z - center.z).length() > radius * GEOM_FRAG_D:
+			continue
+		if absf(bc.x - center.x) > maxf(0.10, box.size.x * 0.5 + 0.08):
+			continue
+		taken.append(int(b["id"]))
+		picked.append(b)
+
+	group["taken"] = taken
+	var mesh := _build_mesh(picked)
+	if mesh == null:
+		return null
+	var spec := WheelSpec.new()
+	spec.center = center
+	spec.radius = radius
+	spec.width = box.size.x
+	spec.front = center.z < 0.0    ## 车头 -Z → 前轮 z 为负
+	spec.left = center.x < 0.0      ## 车头 -Z → 左侧 -X
+	spec.mesh = _bake(mesh, Transform3D(Basis.IDENTITY, -center))
+	return spec
+
+
+# ---------------------------------------------------------------- 归一
+
+## 归一尺寸 + 贴地：所有车统一车长，轮子接地点落在 y=0。
+func _normalize() -> void:
+	# 先把车身包围盒算出来（缩放比例是按车长算的）
+	_refresh_body_aabb()
 	if body_aabb.size.z > 0.01:
 		_apply_scale(TARGET_LENGTH / body_aabb.size.z)
-
-	# 归一地面：让最低的轮子接地点落在 y=0（模型自身的地面高度有零几厘米误差）
 	if not wheels.is_empty():
 		var lowest := INF
 		for s in wheels:
@@ -181,72 +306,116 @@ func _load(path: String, convention: int) -> void:
 		if absf(dy) > 0.0001:
 			_shift(Vector3(0, dy, 0))
 
-	# 车身材质：车漆 / 玻璃 / 橡胶 / 轮毂 / 灯罩各一套物理参数
-	var paint_meshes: Array = []
-	if body_mesh != null:
-		paint_meshes.append(body_mesh)
-	for w: WheelSpec in wheels:
-		if w.mesh != null:
-			paint_meshes.append(w.mesh)
-	_apply_car_paint(paint_meshes)
 
-	# 大灯 / 尾灯发光（车模的灯材质只有反照率，没有自发光）
-	if body_mesh != null:
-		_make_lights_glow(body_mesh)
-
-
-## 让大灯 / 尾灯材质带自发光。
-## 车模的灯是普通的不发光表面（Headlights / TailLights / WhiteLights / BlueLights），
-## 复制一份材质开自发光，别直接改导入的资源 —— 那是所有车共用的。
-static func _make_lights_glow(mesh: ArrayMesh) -> void:
-	for s in mesh.get_surface_count():
-		var mat := mesh.surface_get_material(s)
-		if mat == null or not mat is StandardMaterial3D:
-			continue
-		if not mat.resource_name.to_lower().contains("light"):
-			continue
-		var sm := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
-		sm.emission_enabled = true
-		sm.emission = sm.albedo_color
-		sm.emission_energy_multiplier = 1.6
-		mesh.surface_set_material(s, sm)
-
-
-## 等比缩放整车（车身网格 + 轮心 + 轮半径）
+## 等比缩放整车（车身零件的变换 + 轮心 + 轮半径）
 func _apply_scale(s: float) -> void:
+	for part in body_parts:
+		part["xform"] = Transform3D(Basis.from_scale(Vector3(s, s, s)), Vector3.ZERO) * part["xform"]
 	for w in wheels:
 		w.center *= s
 		w.radius *= s
 		w.width *= s
 		w.mesh = _bake(w.mesh, Transform3D(Basis.from_scale(Vector3(s, s, s)), Vector3.ZERO))
-	body_mesh = _bake(body_mesh, Transform3D(Basis.from_scale(Vector3(s, s, s)), Vector3.ZERO))
-	body_aabb = _mesh_aabb(body_mesh)
+	_refresh_body_aabb()
 
 
 ## 整体上移/平移，让轮子接地点贴地
 func _shift(delta: Vector3) -> void:
-	for s in wheels:
-		s.center += delta
-	body_mesh = _bake(body_mesh, Transform3D(Basis.IDENTITY, delta))
-	body_aabb = _mesh_aabb(body_mesh)
+	for part in body_parts:
+		part["xform"] = Transform3D(Basis.IDENTITY, delta) * part["xform"]
+	for w in wheels:
+		w.center += delta
+	_refresh_body_aabb()
+
+
+func _refresh_body_aabb() -> void:
+	var box := AABB()
+	var started := false
+	for part in body_parts:
+		var a := _world_aabb(part["mesh"], part["xform"])
+		if not started:
+			box = a
+			started = true
+		else:
+			box = box.merge(a)
+	body_aabb = box
+
+
+# ---------------------------------------------------------------- 几何工具
+
+## 外部车模的轮子识别阈值
+const GEOM_SIDE_RATIO := 0.7   ## 候选节点要够到车身半宽的这个比例
+const GEOM_MAX_LOW := 0.25     ## 候选节点底面离地的高度上限（米）
+const GEOM_HUB_R_MIN := 0.15   ## 轮子本体半径下限
+const GEOM_HUB_R_MAX := 0.50   ## 轮子本体半径上限
+const GEOM_CLUSTER := 0.40     ## 同一只轮子的碎块归并距离（米）
+const GEOM_FRAG_R := 1.15      ## 碎块半径上限（相对轮胎半径）
+const GEOM_FRAG_D := 1.20      ## 碎块离轮心的距离上限（相对轮胎半径）
+
+
+## 扁盘状 + 半径合理 → 轮子本体
+static func _is_hub(a: AABB) -> bool:
+	var r := maxf(a.size.y, a.size.z) * 0.5
+	if r < GEOM_HUB_R_MIN or r > GEOM_HUB_R_MAX:
+		return false
+	if a.size.x > r * 1.1:
+		return false                          ## 轮轴方向要薄
+	return absf(a.size.y - a.size.z) <= r * 0.5   ## 侧视要接近圆
+
+
+static func _blob_radius(a: AABB) -> float:
+	return maxf(a.size.y, a.size.z) * 0.5
+
+
+static func _members_center(members: Array) -> Vector3:
+	var s := Vector3.ZERO
+	for m in members:
+		s += m["aabb"].get_center()
+	return s / members.size()
+
+
+static func _group_radius(group: Dictionary) -> float:
+	var r := 0.0
+	for m in group["members"]:
+		r = maxf(r, _blob_radius(m["aabb"]))
+	return r
+
+
+## 碎块的身份：同一个节点的同一个 surface 算同一块料
+static func _blob_key(b: Dictionary) -> String:
+	return "%s#%d" % [str(b.get("node", "")), int(b["surface"])]
+
+
+## 网格的包围盒（换过坐标）
+static func _world_aabb(mesh: Mesh, xform: Transform3D) -> AABB:
+	var a := mesh.get_aabb()
+	var mn := Vector3(INF, INF, INF)
+	var mx := Vector3(-INF, -INF, -INF)
+	for i in 8:
+		var c := Vector3(
+			a.position.x if i & 1 else a.position.x + a.size.x,
+			a.position.y if i & 2 else a.position.y + a.size.y,
+			a.position.z if i & 4 else a.position.z + a.size.z)
+		var w := xform * c
+		mn = mn.min(w)
+		mx = mx.max(w)
+	if mn.x == INF:
+		return AABB()
+	return AABB(mn, mx - mn)
 
 
 # ---------------------------------------------------------------- 收集 / 烘焙
 
-static func _collect(node: Node, xform: Transform3D, bodies: Array, wheels: Array) -> void:
+static func _collect(node: Node, xform: Transform3D, entries: Array) -> void:
 	var world: Transform3D = xform * node.transform
 	if node is MeshInstance3D:
 		var mi := node as MeshInstance3D
 		if mi.mesh == null:
 			return
-		var entry := {"mesh": mi.mesh, "xform": world, "name": str(node.name)}
-		if str(node.name).to_lower().contains("wheel"):
-			wheels.append(entry)
-		else:
-			bodies.append(entry)
+		entries.append({"name": str(node.name), "mesh": mi.mesh, "xform": world})
 		return
 	for c in node.get_children():
-		_collect(c, world, bodies, wheels)
+		_collect(c, world, entries)
 
 
 ## 把变换烘进网格顶点，输出一个可以直接当静态模型用的 ArrayMesh
@@ -289,149 +458,6 @@ static func _bake(mesh: Mesh, xform: Transform3D) -> ArrayMesh:
 		out.surface_set_material(out.get_surface_count() - 1, mesh.surface_get_material(s))
 	return out
 
-
-## 把若干零件合成一个 ArrayMesh（每个材质一个 surface）。
-##
-## 为什么要合而不是「只取第一个」：
-##   旧车模是 FBX，一个车模只有一个车身节点（轮子是另外的节点），取第一个就够；
-##   新的 glb 车模（assets/vehicles/，自己用 Blender 导出的）是由十几个零件组成的
-##   —— 车身 / 驾驶舱 / 保险杠 / 防滚架 / 车灯 / 玻璃 …… 只取第一个会丢掉大半辆车，
-##   剩下的车灯会变成悬空的小方块。
-##
-## entries: [{"mesh": Mesh, "xform": Transform3D}, ...]
-static func _combine(entries: Array) -> ArrayMesh:
-	# 先按材质分桶：同材质的零件合到一个 surface 里，
-	# 这样 MultiMesh / 碰撞盒看到的网格跟原来一样是「一块车」。
-	var by_mat := {}
-	var order: Array = []
-	for e: Dictionary in entries:
-		var baked := _bake(e["mesh"], e["xform"])
-		for s in baked.get_surface_count():
-			var arrays := baked.surface_get_arrays(s)
-			if _arr3(arrays, Mesh.ARRAY_VERTEX).is_empty():
-				continue
-			var mat := baked.surface_get_material(s)
-			var key: int = mat.get_instance_id() if mat != null else -1
-			if not by_mat.has(key):
-				by_mat[key] = {"mat": mat, "arrays": []}
-				order.append(key)
-			by_mat[key]["arrays"].append({"arrays": arrays})
-	var out := ArrayMesh.new()
-	for key: int in order:
-		var merged := _merge_arrays(by_mat[key]["arrays"])
-		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, merged)
-		out.surface_set_material(out.get_surface_count() - 1, by_mat[key]["mat"])
-	return out
-
-
-## 把一份车模（车身 + 轮子）烘成**一整块静态网格**，给路障道具用。
-##
-## 道具不需要 VehicleBody3D / 悬挂 / 扬尘：摆在那儿让人撞就行。
-## 用 CarFactory 造一台完整的车来当路障太重（挂 4 个 VehicleWheel3D + 粒子），
-## 而且道具是 MultiMesh 批量撒的，一辆车一棵树代价太大。
-##
-## yaw: 绕 Y 轴的额外旋转（弧度），烘进网格里。
-##   道具的摆放基向量把局部 +Z 对齐赛道切线，而车头是局部 -Z，
-##   所以想让车头顺着赛道方向走，要转 180°（PI）。
-##
-## ⚠️ 默认按 GAME 约定处理（glb 车模，Y-up、车头 -Z、地面 y=0）。
-## 传 FBX 车模的话要显式传 Convention.FBX，否则车头会朝着反方向。
-static func load_static_mesh(path: String, convention: int = Convention.GAME, yaw: float = 0.0) -> ArrayMesh:
-	# 缓存键要带上朝向：同一份车模转了 180° 就是另一个网格
-	var key := "%s|%d|%.3f" % [path, convention, yaw]
-	if _static_cache.has(key):
-		return _static_cache[key]
-	var packed := load(path) as PackedScene
-	if packed == null:
-		push_error("车模载入失败：%s" % path)
-		return null
-	var inst := packed.instantiate()
-	var bodies: Array = []
-	var wheel_src: Array = []
-	_collect(inst, Transform3D.IDENTITY, bodies, wheel_src)
-	inst.free()
-	var flip := Transform3D.IDENTITY
-	if convention == Convention.FBX:
-		flip = Transform3D(Basis(Vector3.UP, FLIP), Vector3.ZERO)
-	var spin := Transform3D(Basis(Vector3.UP, yaw), Vector3.ZERO)
-	var entries: Array = []
-	for b in bodies:
-		entries.append({"mesh": b["mesh"], "xform": flip * spin * b["xform"]})
-	for w in wheel_src:
-		entries.append({"mesh": w["mesh"], "xform": flip * spin * w["xform"]})
-	var mesh := _combine(entries)
-	_static_cache[key] = mesh
-	return mesh
-
-
-# ---------------------------------------------------------------- 拆轮子
-
-## 从节点变换取轮子（GAME 约定的新车模走这条）。
-##
-## 为什么这条路更准：Blender 里轮子网格是**建在原点**的，位置摆在节点上，
-## 导出的 glb 原样保留 —— 节点原点就是轮心，一个数都不用猜。
-##
-## 旧 FBX 车模不能走这条路：NormalCar2 的 FrontRightWheel 节点位置是错的
-## （跟 BackWheels 一样），几何本身才是对的。
-##
-## 前置检查：轮子网格必须以节点为圆心（几何被烘进车身网格的车模不满足），
-## 不满足就返回空数组，让调用方退回几何推断。
-static func _wheels_from_nodes(wheel_src: Array) -> Array:
-	var out: Array = []
-	for w in wheel_src:
-		var mesh: Mesh = w["mesh"]
-		if mesh == null:
-			continue
-		var aabb := _mesh_aabb(mesh)
-		if aabb.size.y <= 0.0 or aabb.size.z <= 0.0:
-			return []
-		var radius := maxf(aabb.size.y, aabb.size.z) * 0.5
-		var off := aabb.get_center()
-		# 网格中心离原点太远 → 说明几何不是绕节点摆的，这条路不适用
-		if off.length() > radius * 0.25:
-			return []
-		var spec := WheelSpec.new()
-		var xf: Transform3D = w["xform"]
-		spec.center = xf.origin
-		spec.radius = radius
-		spec.width = aabb.size.x
-		# 轮子网格要**以轮心为原点**：挂到 VehicleWheel3D 上才不会偏出去半个轮距
-		spec.mesh = _bake(mesh, Transform3D(Basis.IDENTITY, -off))
-		spec.front = spec.center.z < 0.0    ## 车头 -Z → 前轮 z 为负
-		spec.left = spec.center.x < 0.0      ## 车头 -Z → 左侧 -X
-		out.append(spec)
-	return out
-
-
-## 从几何里推轮心（旧 FBX 车模走这条）。
-##
-## 轮子网格里轮胎是一个连通块，轮毂是十几个互不相连的辐条碎片。
-## 所以：先按连通性分块 → 挑出「扁盘状且半径最大」的块当轮子本体
-## → 其余碎片按 y-z 投影包含关系 + x 距离归给最近的那个轮子。
-## 直接按包围盒相交归并不行：轮毂碎片是零厚度的，正好贴在轮胎外侧面上，
-## 包围盒只共面不重叠，会被漏掉，拆出 40 多个碎片。
-static func _wheels_from_geometry(wheel_src: Array, flip: Transform3D) -> Array:
-	var blobs: Array = []
-	for w in wheel_src:
-		var xf: Transform3D = flip * w["xform"]
-		var baked := _bake(w["mesh"], xf)
-		for blob in _connected_blobs(baked):
-			blobs.append(blob)
-	var out: Array = []
-	for wheel in _group_wheels(blobs):
-		var spec := WheelSpec.new()
-		var center: Vector3 = wheel["aabb"].get_center()
-		spec.center = center
-		spec.radius = maxf(wheel["aabb"].size.y, wheel["aabb"].size.z) * 0.5
-		spec.width = wheel["aabb"].size.x
-		# 轮子网格要**以轮心为原点**：后轮那两个轮子的几何在 FBX 里是绕
-		# BackWheels 节点原点摆的（节点在两轮中点），不重新居中的话
-		# 挂到 VehicleWheel3D 上会整体偏出去半个轮距。
-		spec.mesh = _bake(wheel["mesh"], Transform3D(Basis.IDENTITY, -center))
-		spec.front = center.z < 0.0     ## 车头 -Z → 前轮 z 为负
-		spec.left = center.x < 0.0       ## 车头 -Z → 左侧 -X
-		out.append(spec)
-	return out
 
 ## 按三角形连通性把一个 mesh 拆成碎片（跨 surface 不合并）。
 ## 返回 [{surface: int, arrays: Array, aabb: AABB, material: Material}]
@@ -502,83 +528,31 @@ static func _connected_blobs(mesh: Mesh) -> Array:
 	return blobs
 
 
-## 把碎片归成「轮子」。
+
+## 把一组碎片拼成一个 ArrayMesh（按「节点 + surface」分组）。
 ##
-## 第一步：挑轮子本体 —— 扁盘状（x 方向薄、y-z 近似圆）且半径最大。
-## 第二步：其余碎片（轮毂辐条等）按 y-z 投影落在某个本体的圆盘内、且 x 距离很近来归属。
-## 返回 [{mesh: ArrayMesh, aabb: AABB}]
-static func _group_wheels(blobs: Array) -> Array:
-	if blobs.is_empty():
-		return []
-	# --- 第一步：轮子本体 ---
-	var max_r := 0.0
-	for b in blobs:
-		var a: AABB = b["aabb"]
-		if _is_disc(a):
-			max_r = maxf(max_r, maxf(a.size.y, a.size.z) * 0.5)
-	var hubs: Array = []
-	for b in blobs:
-		var a: AABB = b["aabb"]
-		if _is_disc(a) and maxf(a.size.y, a.size.z) * 0.5 >= max_r * 0.9:
-			hubs.append(b)
-	if hubs.is_empty():
-		# 没有明显的盘（比如网格被压成了别的形状）：整块当一个轮子，别瞎拆
-		hubs = [blobs[0]]
-
-	# --- 第二步：碎片归属 ---
-	var members: Array = []
-	for h in hubs:
-		members.append([h])
-	for b in blobs:
-		if hubs.has(b):
-			continue
-		var best := -1
-		var best_d := INF
-		for i in hubs.size():
-			var ha: AABB = hubs[i]["aabb"]
-			var ba: AABB = b["aabb"]
-			if _overlap_yz(ha, ba) and _x_within(ba, ha, 0.04):
-				best = i
-				break
-			var d := ha.get_center().distance_squared_to(ba.get_center())
-			if d < best_d:
-				best_d = d
-				best = i
-		if best >= 0:
-			members[best].append(b)
-
-	# --- 拼装 ---
-	var out: Array = []
-	for m in members:
-		out.append(_build_mesh(m))
-	return out
-
-
-## 把一组碎片拼成一个 ArrayMesh（保留各自的 surface 与材质）
-static func _build_mesh(members: Array) -> Dictionary:
+## 为什么要连节点一起分组：外部车模的轮子常常横跨好几个节点
+## （轮胎一个节点、轮辋一个节点、刹车盘又一个），同一个 surface 编号
+## 在不同节点上是不同的料，接在一起就错了。
+static func _build_mesh(members: Array) -> ArrayMesh:
+	if members.is_empty():
+		return null
 	var by_surface := {}
 	for b in members:
-		var s: int = b["surface"]
-		if not by_surface.has(s):
-			by_surface[s] = []
-		by_surface[s].append(b)
+		var key: String = _blob_key(b)
+		if not by_surface.has(key):
+			by_surface[key] = []
+		by_surface[key].append(b)
 	var mesh := ArrayMesh.new()
-	# 注意：不能用空 AABB() 起头做 merge —— 空 AABB 的原点在 (0,0,0)，
-	# merge 会把原点也并进去，包围盒凭空长出一截（轮子半径会算成 0.8 而不是 0.33）。
-	var aabb := AABB()
-	var started := false
-	for s: int in by_surface:
-		var first: Dictionary = by_surface[s][0]
-		var arr := _merge_arrays(by_surface[s])
+	var keys: Array = by_surface.keys()
+	keys.sort()
+	for key: String in keys:
+		var arr := _merge_arrays(by_surface[key])
+		if _arr3(arr, Mesh.ARRAY_VERTEX).is_empty():
+			continue
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-		mesh.surface_set_material(mesh.get_surface_count() - 1, first["material"])
-		var sa := _arrays_aabb(arr)
-		if not started:
-			aabb = sa
-			started = true
-		else:
-			aabb = aabb.merge(sa)
-	return {"mesh": mesh, "aabb": aabb}
+		mesh.surface_set_material(mesh.get_surface_count() - 1, by_surface[key][0]["material"])
+	return mesh
 
 
 ## 合并同 surface 的多份 arrays（顶点接在后面，索引要偏移）
@@ -588,10 +562,6 @@ static func _build_mesh(members: Array) -> Dictionary:
 ## 为什么这么严：只要有一份缺，合出来的数组长度就跟顶点数对不上，
 ## Godot 会把这块 surface 判为无效 —— 车的零件就凭空消失了，而且只在日志里
 ## 留一行不显眼的报错。
-##
-## 这个坑真的踩得到：自己用 Blender 导出的 glb 里混着两类零件 ——
-## prism / quad（bmesh 建的，没 UV 也没法线）和 box / cylinder
-## （primitive 建的，有 UV）。车漆那一组正好把两者混在一起。
 static func _merge_arrays(list: Array) -> Array:
 	var verts := PackedVector3Array()
 	var idx := PackedInt32Array()
@@ -626,30 +596,10 @@ static func _merge_arrays(list: Array) -> Array:
 	out[Mesh.ARRAY_INDEX] = idx
 	return out
 
-
-## 扁盘状：x 方向薄、y-z 近似圆（轮子 / 轮胎）
-static func _is_disc(a: AABB) -> bool:
-	var r := maxf(a.size.y, a.size.z)
-	if r <= 0.0:
-		return false
-	if a.size.x > r * 0.6:
-		return false
-	return absf(a.size.y - a.size.z) <= r * 0.2
-
-
-## y-z 投影是否相交（忽略 x）
-static func _overlap_yz(a: AABB, b: AABB) -> bool:
-	return a.position.y < b.position.y + b.size.y and b.position.y < a.position.y + a.size.y \
-			and a.position.z < b.position.z + b.size.z and b.position.z < a.position.z + a.size.z
-
-
-## a 的 x 范围是否落在 b 的 x 范围附近
-static func _x_within(a: AABB, b: AABB, eps: float) -> bool:
-	return a.position.x >= b.position.x - eps \
-			and a.position.x + a.size.x <= b.position.x + b.size.x + eps
-
-
 # ---------------------------------------------------------------- 基础工具
+
+
+
 
 static func _union(parent: PackedInt32Array, a: int, b: int) -> void:
 	var ra := _find(parent, a)
@@ -669,18 +619,6 @@ static func _find(parent: PackedInt32Array, i: int) -> int:
 		c = nxt
 	return r
 
-
-static func _mesh_aabb(mesh: Mesh) -> AABB:
-	var mn := Vector3(INF, INF, INF)
-	var mx := Vector3(-INF, -INF, -INF)
-	for s in mesh.get_surface_count():
-		var arrays := mesh.surface_get_arrays(s)
-		for v in _arr3(arrays, Mesh.ARRAY_VERTEX):
-			mn = mn.min(v)
-			mx = mx.max(v)
-	if mn.x == INF:
-		return AABB()
-	return AABB(mn, mx - mn)
 
 
 static func _arrays_aabb(arr: Array) -> AABB:
@@ -711,82 +649,3 @@ static func _arri(arrays: Array, idx: int) -> PackedInt32Array:
 	return v if v != null else PackedInt32Array()
 
 
-## 给车模的材质上「车漆」处理。
-##
-## 导进来的车模材质**粗糙度全是 1.0** —— 车漆、玻璃、橡胶、灯罩全都一个样，
-## 整台车像塑料玩具。这一步按材质名分类，各给一套物理参数。
-##
-## ⚠️ 车模**没有 UV**（颜色全靠顶点色，Quaternius 的模型就是纯顶点色的），
-## 所以贴不了法线图 / 粗糙度图，能做的只有「整片同一个物理参数」这一层。
-## 真正让车漆活过来的是 **clearcoat**（清漆层）：它在基础漫反射之上再叠一层
-## 低粗糙度的镜面瓣，SSR 又能把天空和地面反上去 —— 整片车漆立刻从塑料变成漆面。
-##
-## 材质是**导入的资源，7 台车共用同一批**，所以必须复制一份再改。
-## 车身和四个轮子共用同一批材质资源（轮子网格是从车身碎片里切出来的），
-## 所以用一份 cache：同一个原材质在所有网格上换成同一份新实例，
-## 不然车身改了轮子没改，轮毂和车身会一个亮一个哑。
-static func _apply_car_paint(meshes: Array) -> void:
-	var cache: Dictionary = {}
-	for m: ArrayMesh in meshes:
-		if m == null:
-			continue
-		for s in m.get_surface_count():
-			var mat: Material = m.surface_get_material(s)
-			if mat == null or not mat is StandardMaterial3D:
-				continue
-			var sm: StandardMaterial3D
-			if cache.has(mat):
-				sm = cache[mat]
-			else:
-				sm = (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
-				_configure_car_material(sm)
-				cache[mat] = sm
-			m.surface_set_material(s, sm)
-
-
-## 按材质名给一套物理参数。
-##
-## 名字分两套（两批车模来源不同）：
-##   Quaternius FBX —— White / Blue / Yellow（车漆）、Windows、Black、Grey、
-##                      Headlights / TailLights / WhiteLights / BlueLights
-##   自制 glb        —— Pickup_Paint / Pickup_Glass / Pickup_Tire /
-##                      Pickup_Rim / Pickup_Metal / Pickup_Trim / Pickup_Headlight …
-static func _configure_car_material(sm: StandardMaterial3D) -> void:
-	var n := sm.resource_name.to_lower()
-	sm.metallic_specular = 0.5
-	if n.contains("light"):
-		# 灯罩：玻璃，很光（一会儿还会加自发光）
-		sm.roughness = 0.12
-		sm.metallic = 0.0
-		sm.metallic_specular = 0.8
-	elif n.contains("glass") or n.contains("window"):
-		# 车窗：深色玻璃。粗糙度压到很低，让它靠环境反射读出「玻璃」，
-		# 而不是靠透明度 —— 透明的车窗会露出车壳内部，反而穿帮。
-		sm.roughness = 0.06
-		sm.metallic = 0.0
-		sm.metallic_specular = 0.85
-	elif n.contains("tire") or n.contains("black"):
-		# 轮胎 + 黑色塑料件：橡胶，全哑光，一点都不反光
-		sm.roughness = 0.85
-		sm.metallic = 0.0
-	elif n.contains("rim"):
-		# 轮毂：金属
-		sm.roughness = 0.32
-		sm.metallic = 0.75
-	elif n.contains("metal"):
-		# 保险杠 / 防滚架之类的金属件
-		sm.roughness = 0.38
-		sm.metallic = 0.65
-	elif n.contains("trim") or n.contains("grey") or n.contains("gray"):
-		# 哑光件：底盘、挡泥板
-		sm.roughness = 0.62
-		sm.metallic = 0.1
-	else:
-		# 车漆：基础层中等粗糙（沙漠里跑的车不会是镜面），
-		# 上面叠一层清漆 —— clearcoat 是这里最关键的一项。
-		sm.roughness = 0.42
-		sm.metallic = 0.0
-		sm.metallic_specular = 0.6
-		sm.clearcoat_enabled = true
-		sm.clearcoat = 0.7
-		sm.clearcoat_roughness = 0.10

@@ -1,0 +1,26 @@
+车模素材来源与许可
+================================
+
+这三个车模是从 BlenderKit（BlendKit / Blender 官方素材库）下载的开源素材，
+由仓库里的 BlendKit 插件（`addons/blendkit/`）转换导出成 glb。
+
+许可：CC0 1.0 Universal（Public Domain Dedication）
+      https://creativecommons.org/publicdomain/zero/1.0/
+
+素材清单（assetBaseId 来自各目录下的 `.blendkit` 文件）：
+
+| 目录 | 模型 | BlenderKit assetBaseId |
+|---|---|---|
+| `bmw-e30-car/` | BMW E30 Car | cd91cd75-be50-4e2a-a58f-4b497c93328a |
+| `car-004-pourche-911-3d-model/` | Porsche 911 | 0c92f93d-f77a-482c-95cc-5bb9277a8920 |
+| `car-006-audi-rs6-avant-2020/` | Audi RS6 Avant 2020 | 7701f4be-16c6-4278-a8d2-66998f5c8d8f |
+
+说明：
+
+- 目录里的 `*.webp` 是 BlenderKit 导出的贴图（`_clr` 基础色 / `_n` 法线 /
+  `_orm` 遮蔽-粗糙-金属），由 Godot 的 glTF 导入器自动引用，不需要手动加载。
+- 三个模型的坐标系都不一样：E30 车头朝 +Z，911 车头朝 -Z，
+  RS6 整辆车沿 X 轴排（车头朝 -X）。游戏里靠 `CarModel` 的 `yaw`
+  统一转成「Y 向上、车头 -Z、地面 y=0」，见 `scripts/ui/game_menu.gd` 的 `CARS` 表。
+- 素材本身的问题也照原样保留（比如奥迪那个模型**没有车顶板**，
+  只有车窗框 —— 不是我们处理的时候弄丢的，原始 glb 就是这样）。
