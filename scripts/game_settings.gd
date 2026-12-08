@@ -2,19 +2,10 @@ class_name GameSettings
 extends RefCounted
 ## 用户设置持久化：难度 + 按键绑定 + 语言。存在 user://settings.cfg。
 ##
-## 难度目前只有「中等」真正实现 —— AI 的限速与安全系数都是按中等调校的，
-## 简单 / 困难在菜单里会显示为灰字、不可点（不加「未实现」之类的文字标注）。
-## 以后真要做简单 / 困难，改的是 AI 参数（见 AIDriver.max_speed / safety_factor），
-## 不是这里的存储逻辑。
+## 难度档位本身在 GameDifficulty（那边是唯一的定义处：名字 + AI 参数 + 轮胎），
+## 这里只管存一个 int —— 换难度不用改存储逻辑。
 
 const PATH := "user://settings.cfg"
-
-enum Difficulty { EASY, NORMAL, HARD }
-
-## 各档难度的 i18n key（名字走 I18n 翻译，这里只存 key）
-const DIFFICULTY_KEYS := ["difficulty.easy", "difficulty.normal", "difficulty.hard"]
-## 只有「中等」可用。菜单里其余两档显示为灰字不可点。
-const DIFFICULTY_SUPPORTED := [false, true, false]
 
 
 static func load_config() -> ConfigFile:
@@ -28,17 +19,19 @@ static func save_config(cfg: ConfigFile) -> bool:
 	return cfg.save(PATH) == OK
 
 
+## 当前难度档位（GameDifficulty.Level 的值）。
+## 读不到 / 越界一律回落到中等。
 static func get_difficulty() -> int:
 	var cfg := load_config()
-	var v := int(cfg.get_value("difficulty", "level", Difficulty.NORMAL))
-	if v < 0 or v >= DIFFICULTY_SUPPORTED.size():
-		return Difficulty.NORMAL
-	if not DIFFICULTY_SUPPORTED[v]:
-		return Difficulty.NORMAL
+	var v := int(cfg.get_value("difficulty", "level", GameDifficulty.Level.NORMAL))
+	if v < 0 or v >= GameDifficulty.count():
+		return GameDifficulty.Level.NORMAL
 	return v
 
 
 static func set_difficulty(d: int) -> void:
+	if d < 0 or d >= GameDifficulty.count():
+		d = GameDifficulty.Level.NORMAL
 	var cfg := load_config()
 	cfg.set_value("difficulty", "level", d)
 	save_config(cfg)

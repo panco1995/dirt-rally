@@ -978,12 +978,11 @@ func _rebuild_difficulty() -> void:
 
 	var cur := GameSettings.get_difficulty()
 	var list: Array[Button] = []
-	for i in GameSettings.DIFFICULTY_KEYS.size():
-		var name_s: String = I18n.t(str(GameSettings.DIFFICULTY_KEYS[i]))
-		var supported: bool = GameSettings.DIFFICULTY_SUPPORTED[i]
+	for i in GameDifficulty.count():
+		var name_s: String = I18n.t(GameDifficulty.label_key(i))
 		var idx := i
 		var b := _make_option_button({
-			"text": name_s, "enabled": supported, "toggle": true,
+			"text": name_s, "enabled": true, "toggle": true,
 			"cb": func():
 				GameSettings.set_difficulty(idx)
 				_rebuild_difficulty(),

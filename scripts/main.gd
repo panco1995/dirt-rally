@@ -113,6 +113,7 @@ var _menu_capture := ""       ## --menucapture <动作>：进控制页并直接�
 var _menu_capture_slot := 0   ## --menucapture 的槽位（0 = 绑定1，1 = 绑定2）
 var _open_pause := false      ## --pause：世界建好就把暂停菜单弹出来（调试 / 截图用）
 var _selection: Dictionary = {} ## 菜单里选好的模式 / 车 / 地图 / 难度
+var _difficulty := GameDifficulty.Level.NORMAL ## 当前难度（只影响 AI 强度，玩家车不碰）
 var car_id := "suv"         ## 玩家开的车（GameMenu.CARS 的 id）
 var _car_model: CarModel = null  ## 玩家车模（AI 的车模在 _build_cars 里现取）
 var _car_path := ""              ## 玩家车模路径（_apply_car 填）
@@ -979,6 +980,13 @@ func _build_cars() -> void:
 		push_error("车模载入失败：%s" % _car_path)
 		return
 
+	# 难度只影响 AI 的强度（驾驶参数 + 轮胎），玩家车的物理一点不碰。
+	# 菜单传来的选择优先（玩家在菜单里点的就是他要的）；
+	# 无头门禁走 --nomenu 时 _selection 是空的，回落到设置文件里的值。
+	_difficulty = int(_selection.get("difficulty", GameSettings.get_difficulty()))
+	if _difficulty < 0 or _difficulty >= GameDifficulty.count():
+		_difficulty = GameDifficulty.Level.NORMAL
+
 	# 胎痕收集器：所有车共用一个 MultiMesh（整个场景一个 draw call）。
 	# 先清空 —— 换图 / 重开比赛时上一场的痕不能留着。
 	if tire_marks == null:
@@ -1008,7 +1016,9 @@ func _build_cars() -> void:
 		var demo := AIDriver.new()
 		# 演示车只走主线（不分叉）：门禁 / 截图要的是一条确定的路线
 		demo.setup(player, path.build_route())
-		# 演示用车比 AI 保守一些，避免高速过弯翻车（真实玩家可用 R 键复位）
+		# 演示车的参数**不跟难度走**：它开的是玩家车，而玩家车的物理是固定的，
+		# 按困难档（对手轮胎更好）去开玩家车反而容易翻车。
+		# 演示 / 截图用的是一套保守参数，真实玩家可以用 R 键复位。
 		demo.max_speed = 24.0
 		demo.safety_factor = 0.80
 		add_child(demo)
@@ -1028,14 +1038,19 @@ func _build_cars() -> void:
 		var car := CarFactory.build_car(lib, model, "AICar%d" % i) as RallyCar
 		car.is_player = false
 		car.tire_marks = tire_marks
-		car.grip = RallyCar.DEFAULT_GRIP
+		# 轮胎按难度给：grip 和横向能力 / 制动能力必须同步改，
+		# 否则 AI 会按旧能力限速，在新能力下显得过于保守（见 GameDifficulty）。
+		car.grip = GameDifficulty.ai_grip(_difficulty)
+		car.max_lateral_accel = GameDifficulty.ai_lat_accel(_difficulty)
+		car.max_brake_decel = GameDifficulty.ai_brake_decel(_difficulty)
 		car.place_on_ground(Vector3(ap.x, 0, ap.z), _place_y(ap.x, ap.z), atan2(-atan.x, -atan.z),
 			path.surface_normal(idx))
 		add_child(car)
 		var drv := AIDriver.new()
 		drv.setup(car, path.build_route(_ai_take(i)))
-		drv.max_speed = 26.0 + float(i) * 1.0
-		drv.safety_factor = 0.85
+		drv.max_speed = GameDifficulty.ai_max_speed(_difficulty) \
+			+ float(i) * GameDifficulty.ai_spread(_difficulty)
+		drv.safety_factor = GameDifficulty.ai_safety(_difficulty)
 		add_child(drv)
 		ai_cars.append(car)
 		ai_drivers.append(drv)

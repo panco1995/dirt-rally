@@ -6,6 +6,12 @@ extends SceneTree
 ## 安全系数扫描里本来就有一档是游戏实际用的 0.85，所以限速模型的验收
 ## 不用再单独跑一个脚本 —— 跟踪误差 / 达成率在每一档都一并量出来。
 ##
+## 后半段是**难度档位验收**：游戏里的三档难度各自跑一整圈，
+## 判据是「每档都能跑完、不打滑、不救援」+「难度越高圈速越快」。
+## 难度只动 AI 的参数（见 GameDifficulty），所以这几档必须单独验 ——
+## 调参时手一抖把困难档的安全系数推到打滑线以上，整场比赛就变成 AI 反复翻车，
+## 而看截图完全看不出来。
+##
 ## 判据：
 ##   零救援 + 峰值侧滑角 < 15°（轮胎没破）+ 跑出整圈时间
 ##
@@ -18,6 +24,10 @@ const FACTORS := [0.60, 0.70, 0.80, 0.85, 0.90, 0.95, 1.00]
 
 ## 游戏实际使用的安全系数（main.gd 给 AI 车设的值）
 const GAME_FACTOR := 0.85
+
+var _phase := 0          ## 0 = 安全系数扫描  1 = 难度档位验收
+var _tier := 0           ## 难度档位下标（阶段 1 用）
+var _tier_laps: Array[float] = []   ## 各档实测圈速（阶段 1 用）
 
 var _path: TrackPath
 var _route: TrackRoute
@@ -80,8 +90,24 @@ func _start_case() -> void:
 	var tan := _path.tangent_at(idx)
 	var gy := WorldGen.place_height(root.get_world_3d().direct_space_state, _world["heights"], _world["res"], _world["world_size"], p.x, p.z)
 
+	# 参数：阶段 0 只扫安全系数；阶段 1 直接用难度档位表里的全套参数
+	# （极速上限 + 安全系数 + 轮胎），跟游戏里真正用的值一致。
+	var ms := 26.0
+	var sf := float(FACTORS[_case])
+	var grip := RallyCar.DEFAULT_GRIP
+	var a_lat := 11.7
+	var a_brake := 11.7
+	if _phase == 1:
+		sf = GameDifficulty.ai_safety(_tier)
+		ms = GameDifficulty.ai_max_speed(_tier)
+		grip = GameDifficulty.ai_grip(_tier)
+		a_lat = GameDifficulty.ai_lat_accel(_tier)
+		a_brake = GameDifficulty.ai_brake_decel(_tier)
+
 	_car = CarFactory.build_default(_lib, "T")
-	_car.grip = RallyCar.DEFAULT_GRIP
+	_car.grip = grip
+	_car.max_lateral_accel = a_lat
+	_car.max_brake_decel = a_brake
 	_car.place_on_ground(Vector3(p.x, 0, p.z), gy, atan2(-tan.x, -tan.z), _path.surface_normal(idx))
 	root.add_child(_car)
 
@@ -97,8 +123,8 @@ func _start_case() -> void:
 	_driver = AIDriver.new()
 	_driver.setup(_car, _route)
 	_driver.active = true
-	_driver.max_speed = 26.0
-	_driver.safety_factor = float(FACTORS[_case])
+	_driver.max_speed = ms
+	_driver.safety_factor = sf
 	root.add_child(_driver)
 	_budget = _budget_frames()
 
@@ -203,32 +229,72 @@ func _process(_delta: float) -> bool:
 		_wrap_frames.append(_frame)
 
 	if _frame >= _budget:
-		var sf := float(FACTORS[_case])
 		# 整圈时间 = 连续两次过线之间的间隔（第一次过线是发车后的「不足整圈」）
 		var lap_time := 0.0
 		if _wrap_frames.size() >= 2:
 			lap_time = float(_wrap_frames[-1] - _wrap_frames[-2]) / 60.0
 		var rescues := _driver.recoveries
 		var ok := rescues == 0 and _slip_max < 15.0 and lap_time > 0.0
-		print("  %.2f  %6d   %6.1f s   %8.1f°   %7.2f g   %5.2f   %3d   %5.0f s   %s" % [
-			sf, _wrap_frames.size(), lap_time, _slip_max, _lat_g_max, _min_speed, rescues,
-			float(_budget) / 60.0,
-			"✓ 安全" if ok else "✗ 打滑/救援"])
-		if not ok:
-			_bad += 1
-		# 游戏实际用的那一档，额外打印限速模型的验收数据
-		if is_equal_approx(sf, GAME_FACTOR):
-			_report_limit_model(lap_time)
-		_case += 1
-		if _case >= FACTORS.size():
-			print("")
-			if _bad == 0:
-				print("  >> 选安全系数：侧滑角 < 15° 且救援 0 次 的最大系数")
-			else:
-				print("  >>> %d / %d 档不合格" % [_bad, FACTORS.size()])
-			# 退出码：CI 靠它判红（Godot 的 quit() 默认返回 0）
-			quit(0 if _bad == 0 else 1)
-			return true
+		if _phase == 0:
+			var sf := float(FACTORS[_case])
+			print("  %.2f  %6d   %6.1f s   %8.1f°   %7.2f g   %5.2f   %3d   %5.0f s   %s" % [
+				sf, _wrap_frames.size(), lap_time, _slip_max, _lat_g_max, _min_speed, rescues,
+				float(_budget) / 60.0,
+				"✓ 安全" if ok else "✗ 打滑/救援"])
+			if not ok:
+				_bad += 1
+			# 游戏实际用的那一档，额外打印限速模型的验收数据
+			if is_equal_approx(sf, GAME_FACTOR):
+				_report_limit_model(lap_time)
+			_case += 1
+			if _case >= FACTORS.size():
+				print("")
+				if _bad == 0:
+					print("  >> 选安全系数：侧滑角 < 15° 且救援 0 次 的最大系数")
+				else:
+					print("  >>> %d / %d 档不合格" % [_bad, FACTORS.size()])
+				# 因子扫描跑完 → 接着验难度三档
+				_phase = 1
+				_case = 0
+				_tier = 0
+				_tier_laps.clear()
+				print("")
+				print("=== 难度档位验收（三档各跑一整圈，用的就是游戏里那套参数）===")
+				print("  档位      极速上限  安全系数   grip   横向g   整圈用时   峰值侧滑角   救援   判定")
+				_frame = 1
+				_started = false
+				_car.queue_free()
+				_car = null
+				_driver.queue_free()
+				_driver = null
+				return false
+		else:
+			# 难度档位：每档都要能跑完、不打滑、不救援
+			_tier_laps.append(lap_time)
+			var names := ["简单", "中等", "困难"]
+			print("  %-4s   %6.1f   %5.2f   %5.2f   %5.2f   %7.1f s   %8.1f°   %3d   %s" % [
+				names[_tier], GameDifficulty.ai_max_speed(_tier), GameDifficulty.ai_safety(_tier),
+				GameDifficulty.ai_grip(_tier), GameDifficulty.ai_lat_accel(_tier) / G,
+				lap_time, _slip_max, rescues, "✓ 安全" if ok else "✗ 打滑/救援"])
+			if not ok:
+				_bad += 1
+			_tier += 1
+			if _tier >= GameDifficulty.count():
+				# 难度必须真的分出快慢：简单最慢、困难最快，而且不能是「一样的」
+				for i in range(1, _tier_laps.size()):
+					if not _tier_laps[i] < _tier_laps[i - 1]:
+						_bad += 1
+						print("  ✗ 难度 %d 的圈速 %.1f s 没有比上一档（%.1f s）快 —— 三档没分出快慢" % [
+							i, _tier_laps[i], _tier_laps[i - 1]])
+				print("")
+				if _bad == 0:
+					print("  >> 三档难度都能跑完圈，且圈速依次递减：%.1f / %.1f / %.1f s" % [
+						_tier_laps[0], _tier_laps[1], _tier_laps[2]])
+				else:
+					print("  >>> %d 项不合格" % _bad)
+				# 退出码：CI 靠它判红（Godot 的 quit() 默认返回 0）
+				quit(0 if _bad == 0 else 1)
+				return true
 		_frame = 1
 		_started = false
 		_car.queue_free()

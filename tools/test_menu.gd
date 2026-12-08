@@ -324,16 +324,18 @@ func _check_disabled_items() -> void:
 	else:
 		_ok("图形是禁用的")
 
-	# 难度：简单 / 困难未实现，只有中等可选
+	# 难度：三档都实现了，都得能点
 	_menu.goto_page("difficulty")
 	var diff_btns := _btns(GameMenu.Page.DIFFICULTY)
-	if (diff_btns[0] as Button).disabled and (diff_btns[2] as Button).disabled \
-			and not (diff_btns[1] as Button).disabled:
-		_ok("难度页只有「中等」可选，简单 / 困难禁用")
+	var disabled := ""
+	for i in 3:
+		if (diff_btns[i] as Button).disabled:
+			disabled += str(i) + " "
+	if disabled == "":
+		_ok("难度页三档都能选")
 	else:
-		_fail("难度页的禁用状态不对：简单=%s 中等=%s 困难=%s" % [
-			str((diff_btns[0] as Button).disabled), str((diff_btns[1] as Button).disabled),
-			str((diff_btns[2] as Button).disabled)])
+		_fail("难度页的第 %s 档是禁用的（应该是第 %s 档，0=简单 1=中等 2=困难）" % [
+			disabled.replace(" ", "/"), disabled.replace(" ", "/")])
 
 
 ## 难度页每次重建都不能让页面「越点越松」。
@@ -655,14 +657,24 @@ func _check_default_bindings() -> void:
 
 
 func _check_difficulty() -> void:
-	GameSettings.set_difficulty(GameSettings.Difficulty.NORMAL)
-	if GameSettings.get_difficulty() != GameSettings.Difficulty.NORMAL:
-		_fail("难度保存 / 读取不对")
-		return
-	if GameSettings.DIFFICULTY_SUPPORTED[GameSettings.Difficulty.EASY]:
-		_fail("简单难度不该标记为已支持")
-		return
-	if not GameSettings.DIFFICULTY_SUPPORTED[GameSettings.Difficulty.NORMAL]:
-		_fail("中等难度应该是唯一支持的档位")
-		return
-	_ok("难度：只有「中等」可用且能持久化")
+	# 三档都得能存能读（以前只有「中等」是通的）
+	for level in GameDifficulty.count():
+		GameSettings.set_difficulty(level)
+		if GameSettings.get_difficulty() != level:
+			_fail("难度 %d 保存 / 读取不对" % level)
+			return
+	_ok("难度三档都能持久化")
+
+	# 难度越高，对手越强 —— 不然三档就是个摆设
+	var prev := 0.0
+	for level in GameDifficulty.count():
+		var sp := GameDifficulty.ai_max_speed(level)
+		var sf := GameDifficulty.ai_safety(level)
+		if sp <= prev:
+			_fail("难度 %d 的对手极速上限 %.1f 没有比上一档高" % [level, sp])
+			return
+		if sf < 0.5 or sf > 1.2:
+			_fail("难度 %d 的安全系数 %.2f 超出合理范围（0.5~1.2）" % [level, sf])
+			return
+		prev = sp
+	_ok("难度越高对手越快（三档的 AI 参数是递进的）")

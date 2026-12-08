@@ -19,10 +19,16 @@ var _main: MainGame
 var _frame := 0
 var _phase := 0
 var _bad := 0
+var _saved_difficulty := 0
 
 
 func _initialize() -> void:
 	print("=== 菜单端到端门禁 ===")
+	# 难度设成「困难」，用来验「设置真的作用到 AI 上」——
+	# 难度存了但没用是最难自己发现的 bug：菜单看着完全正常，
+	# 开赛也正常，只是三档跑起来一模一样。
+	_saved_difficulty = GameSettings.get_difficulty()
+	GameSettings.set_difficulty(GameDifficulty.Level.HARD)
 	var scene := load("res://scenes/main.tscn")
 	_main = scene.instantiate()
 	# 必须在进树之前设：_ready 一进树就跑，_parse_cmdline 里只会在命令行带 --menu 时
@@ -109,6 +115,39 @@ func _verify() -> void:
 		_fail("菜单还开着，开赛后应该收起")
 	else:
 		_ok("菜单已收起")
+	_check_difficulty_applied()
+
+
+## 难度必须真的作用到 AI 上。
+##
+## 难度是存进 user://settings.cfg 的，但 AI 的驾驶参数是 main.gd 建 AI 时才设的 ——
+## 这两段中间断了的话，「简单 / 中等 / 困难」三档跑起来完全一样，
+## 而且没有任何报错：菜单正常、比赛正常、圈速正常，只有「难度」这个设置是死的。
+func _check_difficulty_applied() -> void:
+	if _main.ai_drivers.is_empty():
+		_fail("没有 AI 驱动，难度无从验证")
+		return
+	var level := GameDifficulty.Level.HARD
+	var base := GameDifficulty.ai_max_speed(level)
+	var spread := GameDifficulty.ai_spread(level)
+	var safety := GameDifficulty.ai_safety(level)
+	var grip := GameDifficulty.ai_grip(level)
+	for i in _main.ai_drivers.size():
+		var d: AIDriver = _main.ai_drivers[i]
+		var want := base + float(i) * spread
+		if absf(d.max_speed - want) > 0.01:
+			_fail("第 %d 台 AI 的极速上限是 %.2f，应为 %.2f（难度没生效？）" % [i, d.max_speed, want])
+			return
+		if absf(d.safety_factor - safety) > 0.001:
+			_fail("第 %d 台 AI 的安全系数是 %.3f，应为 %.3f（难度没生效？）" % [
+				i, d.safety_factor, safety])
+			return
+	for i in _main.ai_cars.size():
+		if absf(_main.ai_cars[i].grip - grip) > 0.001:
+			_fail("第 %d 台 AI 的轮胎抓地是 %.2f，应为 %.2f（难度没生效？）" % [
+				i, _main.ai_cars[i].grip, grip])
+			return
+	_ok("难度生效：%d 台 AI 的驾驶参数与轮胎都按所选难度配置" % _main.ai_drivers.size())
 
 
 func _fail(msg: String) -> void:
@@ -121,6 +160,8 @@ func _ok(msg: String) -> void:
 
 
 func _finish() -> void:
+	# 还原难度：这个门禁把设置改成「困难」了，跑完要还原回去
+	GameSettings.set_difficulty(_saved_difficulty)
 	print("")
 	if _bad == 0:
 		print(">>> 菜单 → 开赛 → 世界生成 全链路正常")
