@@ -111,17 +111,17 @@ func _check_parallel_texture(fails: Array[String]) -> void:
 func _check_material_params(lib: MaterialLib, path: TrackPath, fails: Array[String]) -> void:
 	print("--- 材质参数 ---")
 	var sm := lib.terrain_mat
-	var scale: float = sm.get_shader_parameter("dirt_scale")
-	var sand_scale: float = sm.get_shader_parameter("sand_scale")
+	var scale: float = sm.get_shader_parameter("road_scale")
+	var ground_scale: float = sm.get_shader_parameter("ground_scale")
 	var length: float = sm.get_shader_parameter("track_length")
 	var tiles := length * scale
-	var sand_tiles := length * sand_scale
-	print("  赛道长 %.1f m  泥土贴图比例 %.5f  ->  一圈 %.4f 块" % [length, scale, tiles])
-	print("                 沙地贴图比例 %.5f  ->  一圈 %.4f 块" % [sand_scale, sand_tiles])
+	var ground_tiles := length * ground_scale
+	print("  赛道长 %.1f m  路面贴图比例 %.5f  ->  一圈 %.4f 块" % [length, scale, tiles])
+	print("                 地面贴图比例 %.5f  ->  一圈 %.4f 块" % [ground_scale, ground_tiles])
 	if absf(tiles - roundf(tiles)) > MAX_TILE_ERR:
-		fails.append("赛道一圈的泥土贴图块数不是整数（%.4f），首尾接缝会错位" % tiles)
-	if absf(sand_tiles - roundf(sand_tiles)) > MAX_TILE_ERR:
-		fails.append("赛道一圈的沙地贴图块数不是整数（%.4f），首尾接缝会错位" % sand_tiles)
+		fails.append("赛道一圈的路面贴图块数不是整数（%.4f），首尾接缝会错位" % tiles)
+	if absf(ground_tiles - roundf(ground_tiles)) > MAX_TILE_ERR:
+		fails.append("赛道一圈的地面贴图块数不是整数（%.4f），首尾接缝会错位" % ground_tiles)
 	if absf(length - path.total_length) > 0.5:
 		fails.append("shader 的 track_length 与实际赛道长度不符")
 

@@ -108,6 +108,11 @@ func emit(pos: Vector3, normal: Vector3, dir: Vector3, strength: float) -> void:
 	_mm.set_instance_custom_data(i, Color(_now, strength, 0.0, 0.0))
 
 
+## 胎痕颜色。跟群系走：沙漠是黑泥，雪原是暗灰蓝（雪上的痕是压出来的水痕）。
+func set_tint(c: Color) -> void:
+	_mat.set_shader_parameter("tint", c)
+
+
 ## 清掉所有胎痕（重新开始比赛时调用）。
 func clear_marks() -> void:
 	var zero := Transform3D(Basis().scaled(Vector3.ZERO), Vector3.ZERO)

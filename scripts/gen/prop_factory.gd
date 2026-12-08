@@ -3,11 +3,45 @@ extends RefCounted
 ## 程序化场景道具：网格 + MultiMesh 批量散布。
 
 static func build_rock_mesh(lib: MaterialLib, seed_v: int) -> ArrayMesh:
+	return build_rock_mesh_mat(lib.rock_mat, seed_v)
+
+
+## 石头网格（材质可换）：普通岩石是灰褐的，红岩群系的石头是赤色的。
+static func build_rock_mesh_mat(mat: Material, seed_v: int) -> ArrayMesh:
 	var b := MeshBuilder.new()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_v
-	b.add_sphere(Vector3.ZERO, 1.0, lib.rock_mat, 6, 9, rng, 0.42)
+	b.add_sphere(Vector3.ZERO, 1.0, mat, 6, 9, rng, 0.42)
 	# 球心放在原点，埋进地里靠 scatter 的 sink 参数
+	return b.build()
+
+
+## 松树：树干 + 三层锥形树冠。
+##
+## 锥体用 add_cylinder(radius_top = 0) 现做 —— 不用另写圆锥：
+## 圆柱的侧面法线已经按上下半径算好了，锥体就是「上半径 = 0」的那一档。
+static func build_pine_mesh(lib: MaterialLib, seed_v: int) -> ArrayMesh:
+	var b := MeshBuilder.new()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_v
+	# 树干：稍微歪一点，别一根根笔直地插在地上
+	var lean := Vector3(rng.randf_range(-0.06, 0.06), 1.25, rng.randf_range(-0.06, 0.06))
+	b.add_cylinder(Vector3.ZERO, lean, 0.17, lib.wood_mat, 7, true, 0.12)
+	# 树冠：下宽上尖，三层叠起来
+	b.add_cylinder(Vector3(0, 0.85, 0), Vector3(0, 2.25, 0), 1.05, lib.foliage_mat, 8, true, 0.0)
+	b.add_cylinder(Vector3(0, 1.85, 0), Vector3(0, 3.15, 0), 0.80, lib.foliage_mat, 8, true, 0.0)
+	b.add_cylinder(Vector3(0, 2.75, 0), Vector3(0, 3.95, 0), 0.55, lib.foliage_mat, 8, true, 0.0)
+	return b.build()
+
+
+## 灌木：三团挤在一起的球。纯视觉 —— 没有碰撞体（太矮，撞了也不该停车）。
+static func build_bush_mesh(lib: MaterialLib, seed_v: int) -> ArrayMesh:
+	var b := MeshBuilder.new()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_v
+	b.add_sphere(Vector3(0, 0.40, 0), 0.44, lib.foliage_mat, 5, 8, rng, 0.30)
+	b.add_sphere(Vector3(0.30, 0.28, 0.14), 0.30, lib.foliage_mat, 4, 7, rng, 0.32)
+	b.add_sphere(Vector3(-0.26, 0.26, -0.12), 0.26, lib.foliage_mat, 4, 7, rng, 0.32)
 	return b.build()
 
 
@@ -266,6 +300,10 @@ const SHAPE_ROCK := {"kind": SHAPE_SPHERE, "radius": 0.85, "height": 0.0, "offse
 const SHAPE_CACTUS := {"kind": SHAPE_CYLINDER, "radius": 0.26, "height": 2.50, "offset": Vector3(0.0, 1.25, 0.0)}
 ## 枯木主干
 const SHAPE_TREE := {"kind": SHAPE_CYLINDER, "radius": 0.24, "height": 2.90, "offset": Vector3(0.0, 1.45, 0.0)}
+## 松树：树干 + 下层树冠，整棵当一根柱子
+const SHAPE_PINE := {"kind": SHAPE_CYLINDER, "radius": 0.34, "height": 3.90, "offset": Vector3(0.0, 1.95, 0.0)}
+## 灌木：一小团球
+const SHAPE_BUSH := {"kind": SHAPE_SPHERE, "radius": 0.48, "height": 0.0, "offset": Vector3(0.0, 0.32, 0.0)}
 ## 旗帜的旗杆
 const SHAPE_FLAG := {"kind": SHAPE_CYLINDER, "radius": 0.06, "height": 2.20, "offset": Vector3(0.0, 1.10, 0.0)}
 ## 油桶：视觉半径 0.29，碰撞略微收窄到 0.27
@@ -576,8 +614,14 @@ static func _wrap_idx(i: int, n: int, closed: bool) -> int:
 ## 现在每类道具只描述「怎么建网格 / 怎么撒点 / 用什么碰撞形状」，
 ## main.gd 统一走一个循环：视觉、碰撞、prop_spots 三者自动保持一致。
 ##
-## 新增一类道具 = 写一个 build_*_mesh() + 在这里加一行。
+## 新增一类道具 = 写一个 build_*_mesh() + 在 _scatter_prop 里加一个分支。
+## 撒哪一类、撒多少由**群系**决定（见 Biome.THEMES 的 "props"）。
+##
 ## 全部道具类型。
+##
+## 地表景物**按群系清单撒**（见 Biome.THEMES 的 "props"）：
+## 沙漠是仙人掌和枯木，雪原是松树和雪堆，草原是松树灌木，红岩是赤色巨石。
+## 拦车道具和路牌跟群系无关，所有图都有。
 ##
 ## barrier 决定赛道两侧拦车的是什么：
 ##   "fence"   木栅栏（开放赛道）：间隔排布，**撞得够狠能撞断**，撞断会掉速度
@@ -591,49 +635,15 @@ static func prop_types(lib: MaterialLib, seed_v: int, world_size: float, heights
 	# 散布类道具的数量按世界面积缩放：这些数是按 320 m 的世界调的，
 	# 世界放大到 460~540 m 之后不跟着涨的话，景物密度会明显变稀。
 	var k_area := (ws / 320.0) * (ws / 320.0)
-	var out: Array = [
-		{
-			"name": "Rocks",
-			"label": "岩石",
-			"mesh": func() -> ArrayMesh: return build_rock_mesh(lib, seed_v + 1),
-			"shape": SHAPE_ROCK,
-			"place": func() -> Dictionary:
-				return scatter(ws, hs, rs, pt, int(240 * k_area), seed_v + 1, Vector2(0.45, 1.5), 12.0, 30.0, 0.22),
-		},
-		{
-			"name": "Cacti",
-			"label": "仙人掌",
-			"mesh": func() -> ArrayMesh: return build_cactus_mesh(lib),
-			"shape": SHAPE_CACTUS,
-			"place": func() -> Dictionary:
-				return scatter(ws, hs, rs, pt, int(110 * k_area), seed_v + 2, Vector2(0.7, 1.5), 13.0, 22.0, 0.18),
-		},
-		{
-			"name": "Trees",
-			"label": "枯木",
-			"mesh": func() -> ArrayMesh: return build_dead_tree_mesh(lib, seed_v + 3),
-			"shape": SHAPE_TREE,
-			"place": func() -> Dictionary:
-				return scatter(ws, hs, rs, pt, int(70 * k_area), seed_v + 3, Vector2(0.7, 1.4), 14.0, 24.0, 0.2),
-		},
-		# 油桶堆：成组的工业垃圾，给空地一点「被使用过」的痕迹
-		{
-			"name": "OilDrums",
-			"label": "油桶",
-			"mesh": func() -> ArrayMesh: return build_oil_drum_mesh(lib, seed_v + 5),
-			"shape": SHAPE_DRUM,
-			"place": func() -> Dictionary:
-				return scatter(ws, hs, rs, pt, int(90 * k_area), seed_v + 5, Vector2(0.9, 1.15), 12.5, 26.0, 0.16, Callable(), 0.06),
-		},
-		# 废车壳：沙漠里最显眼的地标物，数量少但体型大
-		{
-			"name": "Wrecks",
-			"label": "废车壳",
-			"mesh": func() -> ArrayMesh: return build_wreck_mesh(lib, seed_v + 6),
-			"shape": SHAPE_WRECK,
-			"place": func() -> Dictionary:
-				return scatter(ws, hs, rs, pt, int(26 * k_area), seed_v + 6, Vector2(0.9, 1.2), 16.0, 28.0, 0.18, Callable(), 0.16),
-		},
+	var out: Array = []
+
+	# --- 地表景物：按群系清单逐类撒 ---
+	for kind: String in Biome.props_of(lib.theme_id):
+		var spec := _scatter_prop(kind, lib, seed_v, ws, hs, rs, pt, k_area)
+		if not spec.is_empty():
+			out.append(spec)
+
+	out.append_array([
 		# 木栅栏：开放赛道的拦车线。
 		#
 		# 间隔排布（每 2 个采样点（2.68 m）一段，段长 2.3 m，缝 0.38 m）——
@@ -687,7 +697,7 @@ static func prop_types(lib: MaterialLib, seed_v: int, world_size: float, heights
 			"place": func() -> Dictionary:
 				return jump_ramps(pt),
 		},
-	]
+	])
 
 	# 铁栅栏：封闭赛道的围墙（跟木栅栏二选一，不同时出现）。
 	#
@@ -716,3 +726,101 @@ static func prop_types(lib: MaterialLib, seed_v: int, world_size: float, heights
 			continue
 		filtered.append(t)
 	return filtered
+
+
+## 一类地表景物：怎么建网格 / 怎么撒点 / 用什么碰撞形状。
+##
+## kind 是群系清单里的键（Biome.THEMES 的 "props"）。
+## 数量按世界面积缩放（k_area），别的地方的几何参数跟沙漠那张图保持一致。
+##
+## "collide": false 的道具（灌木）**不建碰撞体、也不登记进 prop_spots** ——
+## 灌木是软的，撞上去不该把车弹停；不登记就意味着碰撞门禁不会去测它。
+static func _scatter_prop(kind: String, lib: MaterialLib, seed_v: int, ws: float,
+		hs: PackedFloat32Array, rs: int, pt: TrackPath, k_area: float) -> Dictionary:
+	match kind:
+		"rocks":
+			return {
+				"name": "Rocks", "label": "岩石",
+				"mesh": func() -> ArrayMesh: return build_rock_mesh_mat(lib.rock_mat, seed_v + 1),
+				"shape": SHAPE_ROCK,
+				"place": func() -> Dictionary:
+					return scatter(ws, hs, rs, pt, int(240 * k_area), seed_v + 1, Vector2(0.45, 1.5), 12.0, 30.0, 0.22),
+			}
+		"redrocks":
+			return {
+				"name": "RedRocks", "label": "红岩",
+				"mesh": func() -> ArrayMesh: return build_rock_mesh_mat(lib.redrock_mat, seed_v + 1),
+				"shape": SHAPE_ROCK,
+				"place": func() -> Dictionary:
+					return scatter(ws, hs, rs, pt, int(200 * k_area), seed_v + 1, Vector2(0.6, 1.8), 13.0, 30.0, 0.24),
+			}
+		"boulders":
+			# 大块红岩：数量少、体型大，给红岩图当地标
+			return {
+				"name": "Boulders", "label": "巨石",
+				"mesh": func() -> ArrayMesh: return build_rock_mesh_mat(lib.redrock_mat, seed_v + 2),
+				"shape": SHAPE_ROCK,
+				"place": func() -> Dictionary:
+					return scatter(ws, hs, rs, pt, int(45 * k_area), seed_v + 2, Vector2(1.4, 2.8), 16.0, 28.0, 0.20, Callable(), 0.30),
+			}
+		"snowrocks":
+			return {
+				"name": "SnowRocks", "label": "雪堆",
+				"mesh": func() -> ArrayMesh: return build_rock_mesh_mat(lib.snow_mat, seed_v + 1),
+				"shape": SHAPE_ROCK,
+				"place": func() -> Dictionary:
+					return scatter(ws, hs, rs, pt, int(190 * k_area), seed_v + 1, Vector2(0.5, 1.5), 12.0, 30.0, 0.12),
+			}
+		"cacti":
+			return {
+				"name": "Cacti", "label": "仙人掌",
+				"mesh": func() -> ArrayMesh: return build_cactus_mesh(lib),
+				"shape": SHAPE_CACTUS,
+				"place": func() -> Dictionary:
+					return scatter(ws, hs, rs, pt, int(110 * k_area), seed_v + 2, Vector2(0.7, 1.5), 13.0, 22.0, 0.18),
+			}
+		"deadtree":
+			return {
+				"name": "Trees", "label": "枯木",
+				"mesh": func() -> ArrayMesh: return build_dead_tree_mesh(lib, seed_v + 3),
+				"shape": SHAPE_TREE,
+				"place": func() -> Dictionary:
+					return scatter(ws, hs, rs, pt, int(70 * k_area), seed_v + 3, Vector2(0.7, 1.4), 14.0, 24.0, 0.2),
+			}
+		"pines":
+			return {
+				"name": "Pines", "label": "松树",
+				"mesh": func() -> ArrayMesh: return build_pine_mesh(lib, seed_v + 3),
+				"shape": SHAPE_PINE,
+				"place": func() -> Dictionary:
+					return scatter(ws, hs, rs, pt, int(95 * k_area), seed_v + 3, Vector2(0.7, 1.6), 14.0, 26.0, 0.18, Callable(), 0.06),
+			}
+		"bushes":
+			# 灌木是软的：不建碰撞体（撞上去不该停车），也不登记进 prop_spots
+			return {
+				"name": "Bushes", "label": "灌木",
+				"mesh": func() -> ArrayMesh: return build_bush_mesh(lib, seed_v + 4),
+				"shape": SHAPE_BUSH,
+				"collide": false,
+				"place": func() -> Dictionary:
+					return scatter(ws, hs, rs, pt, int(160 * k_area), seed_v + 4, Vector2(0.6, 1.3), 11.0, 24.0, 0.25, Callable(), 0.30),
+			}
+		"drums":
+			# 油桶堆：成组的工业垃圾，给空地一点「被使用过」的痕迹
+			return {
+				"name": "OilDrums", "label": "油桶",
+				"mesh": func() -> ArrayMesh: return build_oil_drum_mesh(lib, seed_v + 5),
+				"shape": SHAPE_DRUM,
+				"place": func() -> Dictionary:
+					return scatter(ws, hs, rs, pt, int(90 * k_area), seed_v + 5, Vector2(0.9, 1.15), 12.5, 26.0, 0.16, Callable(), 0.06),
+			}
+		"wrecks":
+			# 废车壳：最显眼的地标物，数量少但体型大
+			return {
+				"name": "Wrecks", "label": "废车壳",
+				"mesh": func() -> ArrayMesh: return build_wreck_mesh(lib, seed_v + 6),
+				"shape": SHAPE_WRECK,
+				"place": func() -> Dictionary:
+					return scatter(ws, hs, rs, pt, int(26 * k_area), seed_v + 6, Vector2(0.9, 1.2), 16.0, 28.0, 0.18, Callable(), 0.16),
+			}
+	return {}

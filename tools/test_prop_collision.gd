@@ -25,6 +25,8 @@ const LABELS := {
 	"Rocks": "岩石", "Cacti": "仙人掌", "Trees": "枯木",
 	"OilDrums": "油桶", "Wrecks": "废车壳", "Fences": "木栅栏",
 	"ArrowBoards": "弯道提示牌", "Flags": "旗帜",
+	# 群系道具（按群系换，见 Biome.THEMES）
+	"Pines": "松树", "RedRocks": "红岩", "Boulders": "巨石", "SnowRocks": "雪堆",
 }
 
 const SPEED := 25.0        ## 撞击盒初速 m/s（约 90 km/h，够快才能暴露穿透）

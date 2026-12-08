@@ -212,11 +212,16 @@ func _run_checks() -> void:
 ## 菜单里只显示名字，看着干净。
 ## 控制页不在这个名单里：那里的「油门 — W / ↑」是键位本身，不是说明。
 func _check_option_labels() -> void:
+	# 地图页的名字**从 MAPS 表推**：加一张图不用回来改这里，
+	# 而且这张门禁照样能查「菜单里的地图名和顺序跟配置对不对得上」。
+	var map_names: Array = []
+	for m: Dictionary in GameMenu.MAPS:
+		map_names.append(I18n.t(str(m["name"])))
 	var names := {
 		GameMenu.Page.MODE: ["Race", "Time Trial"],
 		GameMenu.Page.CAR: ["SUV", "Sports Car", "Sports Coupe", "Family Sedan",
 			"Compact Hatch", "Taxi", "Police Cruiser", "Dirt Pickup", "Support Van"],
-		GameMenu.Page.MAP: ["Desert Circuit", "Canyon Circuit", "Wasteland Sprint"],
+		GameMenu.Page.MAP: map_names,
 		GameMenu.Page.DIFFICULTY: ["Easy", "Normal", "Hard"],
 	}
 	for page in names.keys():

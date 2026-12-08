@@ -41,6 +41,7 @@ static func _expand(m: Dictionary, tag: String, is_menu: bool) -> Dictionary:
 		"closed": str(m.get("layout", "loop")) == "loop",
 		"laps": int(m.get("laps", 3)),
 		"barrier": str(m.get("barrier", "fence")),
+		"theme": str(m.get("theme", Biome.DESERT)),
 	}
 
 
@@ -116,13 +117,15 @@ static func from_spec(spec: Dictionary, tag: String) -> Dictionary:
 
 ## 按用例建赛道（不含世界）：返回 TrackPath
 static func build_path(c: Dictionary) -> TrackPath:
-	var field := TerrainField.new(int(c["seed"]), float(c["rim_start"]), float(c["rim_width"]))
+	var field := TerrainField.new(int(c["seed"]), float(c["rim_start"]), float(c["rim_width"]),
+		Biome.terrain_of(str(c.get("theme", Biome.DESERT))))
 	return TrackPath.generate(field, c["spec"])
 
 
 ## 按用例建赛道 + 地形（要真跑物理的门禁用）：返回 {field, path, world}
 static func build_world(c: Dictionary, lib: MaterialLib) -> Dictionary:
-	var field := TerrainField.new(int(c["seed"]), float(c["rim_start"]), float(c["rim_width"]))
+	var field := TerrainField.new(int(c["seed"]), float(c["rim_start"]), float(c["rim_width"]),
+		Biome.terrain_of(str(c.get("theme", Biome.DESERT))))
 	var path := TrackPath.generate(field, c["spec"])
 	var world := WorldGen.build_terrain(field, path, lib, float(c["world_size"]))
 	return {"field": field, "path": path, "world": world}

@@ -28,16 +28,35 @@ class PbrSet extends RefCounted:
 		orm = o
 
 
-var sand: PbrSet
-var dirt: PbrSet
+## 地面贴图（按群系换：沙地 / 红岩 / 雪 / 草）
+var ground: PbrSet
+## 路面贴图（泥土 / 红土 / 压实雪）
+var road: PbrSet
 var rock: PbrSet
 var tire: PbrSet
 var cactus: PbrSet
 var wood: PbrSet
+## 针叶 / 树叶（松树、灌木）
+var foliage: PbrSet
+## 红岩块（红岩群系的石头）
+var redstone: PbrSet
+## 雪堆（雪原里被雪盖住的石头）
+var snowcap: PbrSet
 var dust_tex: ImageTexture
+
+## 当前地图的群系（决定上面这些贴图、配色、扬尘颜色）
+var theme_id := Biome.DESERT
+var theme: Dictionary = {}
+## 扬尘颜色（跟群系走：沙漠是土黄，雪原是白）
+var dust_color := Color(0.86, 0.74, 0.54, 0.26)
+## 胎痕颜色（跟群系走：雪地上的胎痕是暗灰蓝，不是黑泥）
+var tire_tint := Color(0.115, 0.075, 0.048)
 
 var terrain_mat: ShaderMaterial
 var rock_mat: StandardMaterial3D
+var redrock_mat: StandardMaterial3D   ## 红岩群系的大石头
+var snow_mat: StandardMaterial3D     ## 雪原里盖着雪的石头
+var foliage_mat: StandardMaterial3D  ## 松针 / 树叶
 var cactus_mat: StandardMaterial3D
 var wood_mat: StandardMaterial3D
 var tire_mat: StandardMaterial3D
@@ -56,21 +75,53 @@ var gate_strip_mat: StandardMaterial3D      ## 下一个门脚下的发光地面
 var ramp_mat: StandardMaterial3D    ## 跳板：醒目的橙黄色，老远就能看到
 
 
-func _init(seed_v: int = 20260901) -> void:
-	sand = _pbr(TextureGen.sand_set(256, seed_v))
-	dirt = _pbr(TextureGen.dirt_road_set(256, seed_v + 5))
+func _init(seed_v: int = 20260901, p_theme_id: String = Biome.DESERT) -> void:
+	theme_id = p_theme_id
+	theme = Biome.get_theme(theme_id)
+	dust_color = theme.get("dust", dust_color)
+	tire_tint = theme.get("tire", tire_tint)
+
+	# 地面 / 路面按群系换：以前只有沙地 + 泥土两套
+	ground = _pbr(_ground_set(seed_v))
+	road = _pbr(_road_set(seed_v))
 	rock = _pbr(TextureGen.rock_set(128, seed_v + 11))
 	tire = _pbr(TextureGen.tire_set(128, seed_v + 17))
 	cactus = _pbr(TextureGen.cactus_skin_set(128, seed_v + 23))
 	wood = _pbr(TextureGen.wood_set(128, seed_v + 29))
 	dust_tex = TextureGen.dust_puff(64, seed_v + 31)
 
+	# 道具贴图**按需生成**：沙漠不需要针叶，也不需要雪堆。
+	# 这些图全是纯 GDScript 算的，每张图都白算一遍就是白等几十毫秒。
+	var props: Array = Biome.props_of(theme_id)
+	if props.has("pines") or props.has("bushes"):
+		foliage = _pbr(TextureGen.foliage_set(128, seed_v + 37))
+		foliage_mat = StandardMaterial3D.new()
+		foliage_mat.albedo_texture = foliage.albedo
+		_apply_pbr(foliage_mat, foliage, 1.1)
+	if props.has("redrocks") or props.has("boulders"):
+		redstone = _pbr(TextureGen.redrock_set(128, seed_v + 41))
+		redrock_mat = StandardMaterial3D.new()
+		redrock_mat.albedo_texture = redstone.albedo
+		_apply_pbr(redrock_mat, redstone, 1.2)
+	if props.has("snowrocks"):
+		snowcap = _pbr(TextureGen.snow_set(128, seed_v + 43))
+		snow_mat = StandardMaterial3D.new()
+		snow_mat.albedo_texture = snowcap.albedo
+		_apply_pbr(snow_mat, snowcap, 0.8)
+
 	terrain_mat = ShaderMaterial.new()
 	terrain_mat.shader = preload("res://scripts/gen/terrain.gdshader")
-	terrain_mat.set_shader_parameter("sand_tex", sand.albedo)
-	terrain_mat.set_shader_parameter("dirt_tex", dirt.albedo)
-	terrain_mat.set_shader_parameter("sand_nrm", sand.normal)
-	terrain_mat.set_shader_parameter("dirt_nrm", dirt.normal)
+	terrain_mat.set_shader_parameter("ground_tex", ground.albedo)
+	terrain_mat.set_shader_parameter("road_tex", road.albedo)
+	terrain_mat.set_shader_parameter("ground_nrm", ground.normal)
+	terrain_mat.set_shader_parameter("road_nrm", road.normal)
+	# 群系配色：路肩、边线、粗糙度、高光、细节法线强度
+	terrain_mat.set_shader_parameter("shoulder_color", theme.get("shoulder", Color(0.80, 0.75, 0.60)))
+	terrain_mat.set_shader_parameter("edge_color", theme.get("edge", Color(0.96, 0.42, 0.07)))
+	terrain_mat.set_shader_parameter("road_rough", float(theme.get("road_rough", 0.86)))
+	terrain_mat.set_shader_parameter("ground_rough", float(theme.get("ground_rough", 0.97)))
+	terrain_mat.set_shader_parameter("specular_amount", float(theme.get("specular", 0.08)))
+	terrain_mat.set_shader_parameter("detail_strength", float(theme.get("detail", 0.50)))
 
 	rock_mat = StandardMaterial3D.new()
 	rock_mat.albedo_texture = rock.albedo
@@ -222,6 +273,32 @@ func make_gate_light_mat(base: Color, emit: Color, energy: float) -> StandardMat
 ## 把 TextureGen 产出的一套贴图打包成 PbrSet。
 static func _pbr(set_dict: Dictionary) -> PbrSet:
 	return PbrSet.new(set_dict["albedo"], set_dict["normal"], set_dict["orm"])
+
+
+## 按群系挑地面的那套贴图。
+##
+## 地面贴图是整张地图占地最大的一块，尺寸给 256（岩石那些 128 就够）。
+func _ground_set(seed_v: int) -> Dictionary:
+	match str(theme.get("ground", "sand")):
+		"redrock":
+			return TextureGen.redrock_set(256, seed_v)
+		"snow":
+			return TextureGen.snow_set(256, seed_v)
+		"grass":
+			return TextureGen.grass_set(256, seed_v)
+		_:
+			return TextureGen.sand_set(256, seed_v)
+
+
+## 按群系挑路面的那套贴图。
+func _road_set(seed_v: int) -> Dictionary:
+	match str(theme.get("road", "dirt")):
+		"red_dirt":
+			return TextureGen.red_dirt_road_set(256, seed_v + 5)
+		"snow_road":
+			return TextureGen.snow_road_set(256, seed_v + 5)
+		_:
+			return TextureGen.dirt_road_set(256, seed_v + 5)
 
 
 ## 把一套 PBR 贴图接到 StandardMaterial3D 上。

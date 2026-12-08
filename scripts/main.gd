@@ -29,6 +29,9 @@ const STAGE_TOTAL := 8
 ## 现在从 GameMenu.MAPS 里按菜单选择的 id 查表，赋值给这几个成员变量。
 ## 默认值 = 沙漠图，保证 --nomenu 直连（无头门禁）走的是同一条参数路径。
 var map_id := "desert"
+## 当前地图的群系（外观）：地面/路面贴图、天空、道具、扬尘颜色全由它决定。
+## 见 scripts/gen/biome.gd。
+var _map_theme := Biome.DESERT
 var _seed := 20260901
 var _world_size := 460.0
 ## 盆地半径（米）：赛道必须整个留在里面（见 TrackPath._serpentine_radius）。
@@ -186,6 +189,8 @@ func _apply_map(id: String) -> void:
 			chosen = m
 			break
 	map_id = str(chosen["id"])
+	# 群系：未知 id 会被 Biome 自己回落到沙漠
+	_map_theme = str(chosen.get("theme", Biome.DESERT))
 	_seed = int(chosen["seed"])
 	_world_size = float(chosen["world_size"])
 	_basin = float(chosen["basin"])
@@ -271,9 +276,9 @@ func _build_world() -> void:
 	# 直接起（--nomenu）时它就是唯一的界面。
 	_setup_loading()
 	await _stage(I18n.t("load.textures"))
-	lib = MaterialLib.new(_seed)
+	lib = MaterialLib.new(_seed, _map_theme)
 	await _stage(I18n.t("load.path"))
-	field = TerrainField.new(_seed, _rim_start, _rim_width)
+	field = TerrainField.new(_seed, _rim_start, _rim_width, Biome.terrain_of(_map_theme))
 	path = TrackPath.generate(field, _track_spec)
 	_make_race()
 	await _stage(I18n.t("load.terrain"))
@@ -614,15 +619,22 @@ func _build_props() -> void:
 	# （以前漏掉 prop_spots 的话，碰撞门禁就找不到这类道具）。
 	for spec: Dictionary in PropFactory.prop_types(lib, _seed, _world_size, heights, res, path, _map_barrier):
 		var nm: String = spec["name"]
-		prop_types_seen.append(nm)
+		# 软道具（灌木）不建碰撞体，也不登记进 prop_spots / prop_types_seen：
+		# 撞上去不该把车弹停，而碰撞门禁只测登记过的道具。
+		var soft := not bool(spec.get("collide", true))
 		var spots: Dictionary = (spec["place"] as Callable).call()
 		var xforms: Array = spots["xforms"]
+		if not soft:
+			# 先登记再判断有没有撒出来：门禁靠这个发现「一整类道具没撒出来」
+			prop_types_seen.append(nm)
 		if xforms.is_empty():
 			continue
 		var mesh: ArrayMesh = (spec["mesh"] as Callable).call()
 		var mi := PropFactory.make_multimesh(mesh, xforms, spots["cols"])
 		mi.name = nm
 		add_child(mi)
+		if soft:
+			continue
 		var body := PropFactory.make_collision_body(nm + "Colliders", xforms, spec["shape"])
 		add_child(body)
 		# 可撞断的道具（开放赛道的木栅栏）：撞得够狠能撞断，断掉的那段消失，车冲出去
@@ -981,6 +993,8 @@ func _build_cars() -> void:
 		add_child(tire_marks)
 	tire_marks.path = path
 	tire_marks.road_half_width = WorldGen.ROAD_HALF_WIDTH
+	# 胎痕颜色跟群系走：雪地上的痕是暗灰蓝，不是黑泥
+	tire_marks.set_tint(lib.tire_tint)
 	tire_marks.clear_marks()
 
 	player = CarFactory.build_car(lib, _car_model, "PlayerCar") as RallyCar
@@ -1041,12 +1055,16 @@ func _build_cars() -> void:
 
 
 func _build_environment() -> void:
+	# 天空、雾、太阳全部按群系取（见 Biome.THEMES 的 "env"）。
+	# 以前这里是写死的一套沙漠配色，三张图看起来像同一张图换了赛道。
+	var env_cfg: Dictionary = Biome.env_of(_map_theme)
+
 	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.22, 0.40, 0.72)
-	sky_mat.sky_horizon_color = Color(0.88, 0.78, 0.60)
-	sky_mat.sky_curve = 0.15
-	sky_mat.ground_horizon_color = Color(0.84, 0.72, 0.54)
-	sky_mat.ground_bottom_color = Color(0.38, 0.31, 0.24)
+	sky_mat.sky_top_color = env_cfg.get("sky_top", Color(0.22, 0.40, 0.72))
+	sky_mat.sky_horizon_color = env_cfg.get("sky_horizon", Color(0.88, 0.78, 0.60))
+	sky_mat.sky_curve = float(env_cfg.get("sky_curve", 0.15))
+	sky_mat.ground_horizon_color = env_cfg.get("ground_horizon", Color(0.84, 0.72, 0.54))
+	sky_mat.ground_bottom_color = env_cfg.get("ground_bottom", Color(0.38, 0.31, 0.24))
 	sky_mat.sun_angle_max = 9.0
 	sky_mat.sun_curve = 0.12
 	var sky := Sky.new()
@@ -1056,7 +1074,7 @@ func _build_environment() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.95
+	env.ambient_light_energy = float(env_cfg.get("ambient", 0.95))
 	# ACES 而不是 AgX：AgX 会把沙漠的暖橙和蓝天一起压成灰，
 	# 这个项目的美术是「高饱和低多边形」，色调映射不能替美术做决定。
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
@@ -1086,8 +1104,8 @@ func _build_environment() -> void:
 	# 密度要克制：雾是「穿过体积」累积的，密度一高连头顶的蓝天都会被糊成灰。
 	# 0.004 × 64 m ≈ 0.25 光学厚度 —— 远处有一点空气感，天还蓝着。
 	env.volumetric_fog_enabled = true
-	env.volumetric_fog_density = 0.004
-	env.volumetric_fog_albedo = Color(0.90, 0.82, 0.68)
+	env.volumetric_fog_density = float(env_cfg.get("vol_density", 0.004))
+	env.volumetric_fog_albedo = env_cfg.get("vol_albedo", Color(0.90, 0.82, 0.68))
 	env.volumetric_fog_anisotropy = 0.3
 	env.volumetric_fog_length = 64.0
 	env.volumetric_fog_detail_spread = 2.0
@@ -1120,9 +1138,9 @@ func _build_environment() -> void:
 
 	# 远景雾：只管远处褪色，密度比原来低一半（有体积雾了，别再糊一层）
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.87, 0.79, 0.64)
-	env.fog_density = 0.0013
-	env.fog_sun_scatter = 0.4
+	env.fog_light_color = env_cfg.get("fog_color", Color(0.87, 0.79, 0.64))
+	env.fog_density = float(env_cfg.get("fog_density", 0.0013))
+	env.fog_sun_scatter = float(env_cfg.get("fog_scatter", 0.4))
 	env.fog_sky_affect = 0.0
 	env.fog_aerial_perspective = 0.3
 
@@ -1133,9 +1151,9 @@ func _build_environment() -> void:
 
 	var sun := DirectionalLight3D.new()
 	sun.name = "Sun"
-	sun.rotation_degrees = Vector3(-46, -128, 0)
-	sun.light_color = Color(1.0, 0.95, 0.86)
-	sun.light_energy = 1.35
+	sun.rotation_degrees = env_cfg.get("sun_angle", Vector3(-46.0, -128.0, 0.0))
+	sun.light_color = env_cfg.get("sun_color", Color(1.0, 0.95, 0.86))
+	sun.light_energy = float(env_cfg.get("sun_energy", 1.35))
 	sun.shadow_enabled = not _no_shadow
 	# 4 段 CSM：近处细、远处粗，一路铺到 220 m，
 	# 远处山脊和弯道边的道具才不会「影子一刀切断」

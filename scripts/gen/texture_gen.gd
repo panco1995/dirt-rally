@@ -523,3 +523,176 @@ static func wood_set(size: int = 128, seed_v: int = 606) -> Dictionary:
 static func wood(size: int = 128, seed_v: int = 606) -> ImageTexture:
 	return wood_set(size, seed_v)["albedo"]
 
+
+## 红岩地面：赤色岩层 + 水平层理 + 细裂纹
+##
+## 层理是**沿 v 方向重复的条带**（周期必须整除边长，否则接缝处错开一层）。
+## 颜色和高度必须指向同一个特征：亮层理在高度上也要凸出来，
+## 否则看着像一张画了条纹的花纹纸。
+static func redrock_set(size: int = 256, seed_v: int = 811) -> Dictionary:
+	var t1 := _tables(8, 3, seed_v)
+	var t2 := _tables(32, 2, seed_v + 11)
+	var inv := 1.0 / float(size)
+	var out := _fill(size, func(x: int, y: int, o: Sample) -> void:
+		var u := (float(x) + 0.5) * inv
+		var v := (float(y) + 0.5) * inv
+		var a := _b(_pfbm(u, v, t1, 8))
+		var b := _b(_pfbm(u, v, t2, 32))
+		# 层理：8 条横带 + 噪声扰动（层理不是笔直的，要被侵蚀打断）
+		var band := 0.5 + 0.5 * sin(v * TAU * 8.0 + a * 2.2)
+		var col := Color(0.66, 0.36, 0.25).lerp(Color(0.50, 0.26, 0.19), a * 0.85)
+		col = col.lerp(Color(0.80, 0.52, 0.36), band * 0.45)
+		col = col.lerp(Color(0.38, 0.19, 0.15), smoothstep(0.74, 1.0, b) * 0.45)
+		o.r = col.r
+		o.g = col.g
+		o.b = col.b
+		o.a = 1.0
+		o.h = band * 0.55 + a * 0.45)
+	return _pack_set(size, out, 2.3, 2.4, 0.94, 0.10, 0.0)
+
+
+static func redrock(size: int = 256, seed_v: int = 811) -> ImageTexture:
+	return redrock_set(size, seed_v)["albedo"]
+
+
+## 红土路面：压实的红土 + 碎石。比普通泥土路面更红、更亮一点。
+static func red_dirt_road_set(size: int = 256, seed_v: int = 823) -> Dictionary:
+	var t1 := _tables(16, 3, seed_v)
+	var t2 := _tables(32, 2, seed_v + 17)
+	var t3 := _tables(128, 1, seed_v + 43)
+	var inv := 1.0 / float(size)
+	var out := _fill(size, func(x: int, y: int, o: Sample) -> void:
+		var u := (float(x) + 0.5) * inv
+		var v := (float(y) + 0.5) * inv
+		var a := _b(_pfbm(u, v, t1, 16))
+		var b := _b(_pfbm(u, v, t2, 32))
+		var c := _b(_pfbm(u, v, t3, 128))
+		var col := Color(0.50, 0.29, 0.21).lerp(Color(0.40, 0.22, 0.16), a)
+		col = col.lerp(Color(0.30, 0.16, 0.12), smoothstep(0.62, 1.0, b) * 0.65)
+		col = col.lerp(Color(0.72, 0.50, 0.36), c * 0.12)
+		o.r = col.r
+		o.g = col.g
+		o.b = col.b
+		o.a = 1.0
+		o.h = b * 0.66 + a * 0.34)
+	return _pack_set(size, out, 1.9, 2.6, 0.88, 0.14, 0.0)
+
+
+## 雪地：近白 + 淡蓝阴影 + 被风吹出来的雪脊
+##
+## 高度刻意做得很**低频**（雪面是被压实 / 被风推平的），
+## 细碎起伏交给细节法线 —— 高度里塞高频的话，雪面会像一堆碎纸屑。
+static func snow_set(size: int = 256, seed_v: int = 907) -> Dictionary:
+	var t1 := _tables(8, 3, seed_v)
+	var t2 := _tables(24, 2, seed_v + 19)
+	var inv := 1.0 / float(size)
+	var out := _fill(size, func(x: int, y: int, o: Sample) -> void:
+		var u := (float(x) + 0.5) * inv
+		var v := (float(y) + 0.5) * inv
+		var a := _b(_pfbm(u, v, t1, 8))
+		var b := _b(_pfbm(u, v, t2, 24))
+		var col := Color(0.94, 0.96, 0.99).lerp(Color(0.80, 0.86, 0.95), a * 0.55)
+		col = col.lerp(Color(0.99, 0.99, 1.00), smoothstep(0.62, 1.0, b) * 0.5)
+		o.r = col.r
+		o.g = col.g
+		o.b = col.b
+		o.a = 1.0
+		o.h = b * 0.7 + a * 0.3)
+	return _pack_set(size, out, 1.5, 2.0, 0.88, 0.08, 0.0)
+
+
+static func snow(size: int = 256, seed_v: int = 907) -> ImageTexture:
+	return snow_set(size, seed_v)["albedo"]
+
+
+## 压实的雪路：灰白 + 轮辙 + 被踩出来的硬壳。
+##
+## 比原野的雪**暗一档、糙一档**：车压出来的路是湿的、结实的，
+## 不然雪路和雪地分不出来，玩家不知道往哪开。
+static func snow_road_set(size: int = 256, seed_v: int = 919) -> Dictionary:
+	var t1 := _tables(16, 3, seed_v)
+	var t2 := _tables(32, 2, seed_v + 29)
+	var t3 := _tables(128, 1, seed_v + 47)
+	var inv := 1.0 / float(size)
+	var out := _fill(size, func(x: int, y: int, o: Sample) -> void:
+		var u := (float(x) + 0.5) * inv
+		var v := (float(y) + 0.5) * inv
+		var a := _b(_pfbm(u, v, t1, 16))
+		var b := _b(_pfbm(u, v, t2, 32))
+		var c := _b(_pfbm(u, v, t3, 128))
+		var col := Color(0.72, 0.75, 0.80).lerp(Color(0.62, 0.65, 0.71), a)
+		# 轮辙：两条横带（周期整除边长，接缝对得上）
+		var rut := 0.0
+		var lane := fposmod(v * 2.0, 1.0)
+		if lane > 0.34 and lane < 0.66:
+			rut = 1.0
+			col = col.darkened(0.14)
+		col = col.lerp(Color(0.85, 0.88, 0.93), c * 0.10)
+		o.r = col.r
+		o.g = col.g
+		o.b = col.b
+		o.a = 1.0
+		o.h = (1.0 - rut) * 0.25 + b * 0.55 + a * 0.20)
+	return _pack_set(size, out, 1.8, 2.4, 0.80, 0.12, 0.0)
+
+
+static func snow_road(size: int = 256, seed_v: int = 919) -> ImageTexture:
+	return snow_road_set(size, seed_v)["albedo"]
+
+
+## 草地：深浅绿斑 + 干枯的草黄
+##
+## 高度里放的是**土块的起伏**而不是草叶（草叶是亚米级的，
+## 跟沙地那张图一样，太细的高度在远处会走样成麻点）。
+static func grass_set(size: int = 256, seed_v: int = 1013) -> Dictionary:
+	var t1 := _tables(8, 4, seed_v)
+	var t2 := _tables(32, 2, seed_v + 7)
+	var inv := 1.0 / float(size)
+	var out := _fill(size, func(x: int, y: int, o: Sample) -> void:
+		var u := (float(x) + 0.5) * inv
+		var v := (float(y) + 0.5) * inv
+		var a := _b(_pfbm(u, v, t1, 8))
+		var b := _b(_pfbm(u, v, t2, 32))
+		var col := Color(0.30, 0.42, 0.22).lerp(Color(0.21, 0.32, 0.17), a * 0.9)
+		col = col.lerp(Color(0.46, 0.56, 0.29), smoothstep(0.58, 0.96, b) * 0.5)
+		# 干草：一小片枯黄，打破整片绿
+		var dry := smoothstep(0.80, 1.0, _b(_pfbm(u, v, t2, 32)))
+		col = col.lerp(Color(0.56, 0.52, 0.28), dry * 0.35)
+		o.r = col.r
+		o.g = col.g
+		o.b = col.b
+		o.a = 1.0
+		o.h = b * 0.6 + a * 0.4)
+	return _pack_set(size, out, 1.8, 2.4, 0.95, 0.10, 0.0)
+
+
+static func grass(size: int = 256, seed_v: int = 1013) -> ImageTexture:
+	return grass_set(size, seed_v)["albedo"]
+
+
+## 针叶 / 树叶：深绿底 + 一道道细针。
+##
+## 松树和灌木都用这一张。针叶的条纹必须**沿 v 方向**：
+## 锥体的 UV 里 v 是轴向（从下往上），条纹横着绕一圈才是针叶簇的样子。
+static func foliage_set(size: int = 128, seed_v: int = 1109) -> Dictionary:
+	var t1 := _tables(16, 2, seed_v)
+	var inv := 1.0 / float(size)
+	var out := _fill(size, func(x: int, y: int, o: Sample) -> void:
+		var u := (float(x) + 0.5) * inv
+		var v := (float(y) + 0.5) * inv
+		var n := _b(_pfbm(u, v, t1, 16))
+		var col := Color(0.13, 0.26, 0.16).lerp(Color(0.22, 0.38, 0.22), n)
+		# 针叶：绕周向重复的细条（周期整除边长）
+		var needle := 0.5 + 0.5 * sin(u * TAU * 16.0 + n * 1.6)
+		col = col.lerp(Color(0.28, 0.44, 0.24), needle * 0.22)
+		o.r = col.r
+		o.g = col.g
+		o.b = col.b
+		o.a = 1.0
+		o.h = needle * 0.7 + n * 0.3)
+	return _pack_set(size, out, 2.2, 2.2, 0.88, 0.10, 0.0)
+
+
+static func foliage(size: int = 128, seed_v: int = 1109) -> ImageTexture:
+	return foliage_set(size, seed_v)["albedo"]
+

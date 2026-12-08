@@ -30,7 +30,7 @@ const MIN_RIM_INSIDE := 0.5
 ## 地图配置里必须有的字段：缺一个就会在运行时变成 0 / 空串，生成一张退化的图。
 const REQUIRED_KEYS := [
 	"seed", "world_size", "basin", "rim_start", "rim_width",
-	"length", "layout", "laps", "jumps", "forks",
+	"length", "layout", "laps", "jumps", "forks", "theme",
 ]
 
 var _bad := 0
@@ -88,6 +88,14 @@ func _check_map(m: Dictionary) -> void:
 	var rim_width := float(m["rim_width"])
 	var half := ws * 0.5
 
+	# --- 群系：写错 id 会静默回落到沙漠，这张图就长成了另一张图 ---
+	var theme := str(m.get("theme", Biome.DESERT))
+	if not Biome.THEMES.has(theme):
+		print("  ✗ 未知群系 %s（Biome 里没有这一项，会静默回落到沙漠）" % theme)
+		_bad += 1
+	else:
+		print("  群系 %s" % theme)
+
 	# --- 参数耦合：盆地 < 山脊起点 < 世界半宽 ---
 	if basin >= rim_start:
 		print("  ✗ 盆地 %.1f m ≥ 山脊起点 %.1f m —— 赛道会插进山体" % [basin, rim_start])
@@ -103,7 +111,9 @@ func _check_map(m: Dictionary) -> void:
 		basin, rim_start, half, rim_width])
 
 	# --- 真的生成一次赛道，量出实际尺寸 ---
-	var field := TerrainField.new(seed_v, rim_start, rim_width)
+	# 地形起伏幅度按群系给：门禁必须用**玩家实际会用的那份地形**，
+	# 否则「雪原图在门禁里是平地、在游戏里是坡地」，测的就不是那张图了。
+	var field := TerrainField.new(seed_v, rim_start, rim_width, Biome.terrain_of(theme))
 	var path := TrackPath.generate(field, TrackPath.spec_of(m))
 	if path.attempts >= TrackPath.MAX_ATTEMPTS:
 		print("  ✗ 生成器退回「简单环形」兜底（试了 %d 次）" % path.attempts)

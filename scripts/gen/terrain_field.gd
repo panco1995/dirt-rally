@@ -14,11 +14,27 @@ var _n_ridge: FastNoiseLite
 var rim_start := 126.0   ## 从哪个半径开始隆起（米）
 var rim_width := 70.0    ## 隆起完成需要多宽（米）
 
+## 起伏幅度。沙漠 / 红岩 / 雪原 / 草原的地形不一样高：
+##   large   大尺度起伏（沙丘 / 山脊），决定赛道有没有大坡
+##   medium  中尺度（碎石坡、树丛起伏）
+##   detail  小尺度（表面颗粒）
+##   ridge   外圈山脊的高度
+## 由群系给（见 Biome.terrain_of），不给就用沙漠那组默认值。
+var amp_large := 15.0
+var amp_medium := 3.4
+var amp_detail := 0.55
+var amp_ridge := 26.0
 
-func _init(p_seed: int = 20260901, p_rim_start: float = 126.0, p_rim_width: float = 70.0) -> void:
+
+func _init(p_seed: int = 20260901, p_rim_start: float = 126.0, p_rim_width: float = 70.0,
+		p_amps: Dictionary = {}) -> void:
 	seed_value = p_seed
 	rim_start = p_rim_start
 	rim_width = p_rim_width
+	amp_large = float(p_amps.get("large", amp_large))
+	amp_medium = float(p_amps.get("medium", amp_medium))
+	amp_detail = float(p_amps.get("detail", amp_detail))
+	amp_ridge = float(p_amps.get("ridge", amp_ridge))
 	_n_large = FastNoiseLite.new()
 	_n_large.seed = p_seed
 	_n_large.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
@@ -47,13 +63,13 @@ func _init(p_seed: int = 20260901, p_rim_start: float = 126.0, p_rim_width: floa
 
 ## 基础高度（米）
 func base_height(x: float, z: float) -> float:
-	var h := _n_large.get_noise_2d(x, z) * 15.0
-	h += _n_medium.get_noise_2d(x, z) * 3.4
-	h += _n_detail.get_noise_2d(x, z) * 0.55
+	var h := _n_large.get_noise_2d(x, z) * amp_large
+	h += _n_medium.get_noise_2d(x, z) * amp_medium
+	h += _n_detail.get_noise_2d(x, z) * amp_detail
 	# 外圈隆起的山地，把赛道围在盆地边缘。
 	# 用平滑起伏而非脊状噪声，否则山脊会形成刀锋般的细长尖刺，远看像渲染瑕疵
 	var ridge := _n_ridge.get_noise_2d(x, z) * 0.5 + 0.5
 	var dist := sqrt(x * x + z * z)
 	var rim := clampf((dist - rim_start) / maxf(rim_width, 1.0), 0.0, 1.0)
-	h += ridge * ridge * 26.0 * rim
+	h += ridge * ridge * amp_ridge * rim
 	return h

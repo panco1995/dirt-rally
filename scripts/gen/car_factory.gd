@@ -120,7 +120,8 @@ static func build_car(lib: MaterialLib, model: CarModel, car_name: String = "Car
 		pm.scale_max = 0.5
 		pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
 		pm.emission_sphere_radius = 0.3
-		pm.color = Color(0.86, 0.74, 0.54, 0.26)
+		# 扬尘颜色跟群系走（沙漠是土黄、雪原是白）
+		pm.color = lib.dust_color
 		dust.process_material = pm
 		var qm := QuadMesh.new()
 		qm.size = Vector2(0.5, 0.5)

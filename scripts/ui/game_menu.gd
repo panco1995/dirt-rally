@@ -121,6 +121,7 @@ const CARS := [
 ##   laps        跑几圈（sprint 固定 1）
 ##   jumps       放几个飞车跳板（只放在按玩家极速飞出去还能落在路面上的位置，放不下就少放）
 ##   forks       放几条分叉路线（切发卡弯的近道：更短但更急）
+##   theme       这片地的「皮肤」：地面/路面贴图、天空、道具、扬尘颜色（见 scripts/gen/biome.gd）
 ##
 ## 约束：basin < rim_start < world_size * 0.5，且山脊至少有一半落在世界里面。
 ## 山脊被地图边界裁掉的话盆地外面就是一片平地，开放赛道的车撞断栅栏能直接开出世界。
@@ -129,6 +130,7 @@ const MAPS := [
 		# 沙漠：蛇形折返 + 归航道，1050 m（比旧版 564 m 长 86%）。
 		# 最急的是发卡弯（半径 20~36 m），腿上是中速 S 弯。
 		"id": "desert", "name": "map.desert", "desc": "map.desert.desc", "enabled": true,
+		"theme": Biome.DESERT,
 		"seed": 20260901, "world_size": 460.0,
 		"basin": 175.0, "rim_start": 193.0, "rim_width": 45.0,
 		"length": 1050.0, "layout": "loop", "laps": 3,
@@ -138,7 +140,9 @@ const MAPS := [
 	},
 	{
 		# 峡谷：大盆地，1800 m 的长环线 —— 腿更多、归航道更长，偏高速。
+		# 红岩群系：赤色岩层地面 + 高耸的红崖 + 散落的巨石。
 		"id": "canyon", "name": "map.canyon", "desc": "map.canyon.desc", "enabled": true,
+		"theme": Biome.MESA,
 		"seed": 771033, "world_size": 540.0,
 		"basin": 215.0, "rim_start": 233.0, "rim_width": 50.0,
 		"length": 1800.0, "layout": "loop", "laps": 3,
@@ -147,8 +151,30 @@ const MAPS := [
 		"barrier": "railing",
 	},
 	{
+		# 雪原：白雪 + 冷杉，弯道比沙漠更缓（雪地抓地差，不敢给太急的弯）。
+		"id": "snow", "name": "map.snow", "desc": "map.snow.desc", "enabled": true,
+		"theme": Biome.SNOW,
+		"seed": 512034, "world_size": 500.0,
+		"basin": 200.0, "rim_start": 218.0, "rim_width": 45.0,
+		"length": 1450.0, "layout": "loop", "laps": 3,
+		"jumps": 3, "forks": 2,
+		"barrier": "fence",
+	},
+	{
+		# 草原：草地上的林间土路，灌木和松树把路夹得更窄。
+		"id": "forest", "name": "map.forest", "desc": "map.forest.desc", "enabled": true,
+		"theme": Biome.MEADOW,
+		"seed": 306061, "world_size": 480.0,
+		"basin": 186.0, "rim_start": 204.0, "rim_width": 45.0,
+		"length": 1300.0, "layout": "loop", "laps": 3,
+		"jumps": 2, "forks": 3,
+		# 封闭赛道：铁栅栏
+		"barrier": "railing",
+	},
+	{
 		# 荒野冲刺：**单圈**（点到点）。起点和终点在盆地两端，只跑一遍。
 		"id": "sprint", "name": "map.sprint", "desc": "map.sprint.desc", "enabled": true,
+		"theme": Biome.DESERT,
 		"seed": 424242, "world_size": 460.0,
 		"basin": 176.0, "rim_start": 194.0, "rim_width": 45.0,
 		"length": 1700.0, "layout": "sprint", "laps": 1,

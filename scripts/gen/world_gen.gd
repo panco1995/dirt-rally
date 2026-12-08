@@ -4,8 +4,6 @@ extends RefCounted
 
 const ROAD_HALF_WIDTH := 4.0      ## 路面平直区半宽
 const ROAD_FEATHER := 15.0        ## 平直区向外过渡到自然地形的距离
-const DIRT_TILE_SCALE := 0.12     ## 路面泥土贴图每米重复的块数（越大纹理越碎）
-const SAND_TILE_SCALE := 0.08     ## 沙地贴图每米重复的块数
 
 ## 高度场盒式模糊：只用于计算法线，让着色平滑（碰撞面仍用原始高度）
 static func _blur_heights(heights: PackedFloat32Array, res: int, radius: int) -> PackedFloat32Array:
@@ -78,11 +76,10 @@ static func _height_at(field: TerrainField, path: TrackPath, x: float, z: float)
 	# 写成 lerpf(base, flat, t) 会在路边留下 1 米多高的垂直悬崖，车会卡死在坎上。
 	return lerpf(flat, base, t)
 
-## 顶点色：只做明暗/色偏微调，主色交给沙地贴图
-static func _vertex_color(h: float) -> Color:
+## 顶点色：只做明暗/色偏微调，主色交给地面贴图。
+## 低处 / 高处的颜色由群系给（沙漠偏米黄，雪原偏冷蓝，草原偏绿）。
+static func _vertex_color(h: float, low: Color, high: Color) -> Color:
 	var t := clampf((h + 12.0) / 46.0, 0.0, 1.0)
-	var low := Color(0.98, 0.92, 0.84)
-	var high := Color(0.80, 0.82, 0.90)
 	return low.lerp(high, t * t)
 
 ## 打包一个面的顶点数组
@@ -101,6 +98,12 @@ static func _surface_arrays(verts: PackedVector3Array, norms: PackedVector3Array
 static func build_terrain(field: TerrainField, path: TrackPath, lib: MaterialLib, world_size: float) -> Dictionary:
 	var half := world_size * 0.5
 	var res := int(world_size) + 1
+	# 群系给的顶点色（低处 / 高处）和贴图比例
+	var theme: Dictionary = lib.theme
+	var v_low: Color = theme.get("vertex_low", Color(0.98, 0.92, 0.84))
+	var v_high: Color = theme.get("vertex_high", Color(0.80, 0.82, 0.90))
+	var ground_scale := float(theme.get("ground_scale", 0.08))
+	var road_scale := float(theme.get("road_scale", 0.12))
 
 	# --- 1) 高度场（1 米精度）+ 赛道空间 UV，一次查完 ---
 	#
@@ -172,8 +175,8 @@ static func build_terrain(field: TerrainField, path: TrackPath, lib: MaterialLib
 			var h := heights[k]
 			var d := road_d[k]
 			verts[k] = Vector3(x, h, z)
-			# UV2.x = 到赛道的距离，交给 shader 在沙地/泥土之间平滑过渡
-			cols[k] = _vertex_color(h)
+			# UV2.x = 到赛道的距离，交给 shader 在路面/地面之间平滑过渡
+			cols[k] = _vertex_color(h, v_low, v_high)
 			# 路面泥土贴图用「赛道空间 UV」：
 			#   UV.x         = 横向偏移（米，带符号）
 			#   (UV.y,UV2.y) = 沿赛道里程的单位圆编码 (cos, sin)
@@ -217,13 +220,14 @@ static func build_terrain(field: TerrainField, path: TrackPath, lib: MaterialLib
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _surface_arrays(verts, norms, uvs, cols, uv2, idx))
 	mesh.surface_set_material(0, lib.terrain_mat)
 
-	# 泥土与沙地贴图沿赛道平铺：让赛道一圈正好是整数块贴图，
+	# 泥土与地面贴图沿赛道平铺：让赛道一圈正好是整数块贴图，
 	# 这样首尾两端的贴图能严丝合缝对上（否则闭合处会有一道错位的接缝）。
+	# 每米重复多少块由群系决定（沙地 / 红岩 / 雪 / 草的颗粒大小不一样）。
 	var len_m := maxf(path.total_length, 0.001)
-	var dirt_tiles := maxi(1, roundi(len_m * DIRT_TILE_SCALE))
-	var sand_tiles := maxi(1, roundi(len_m * SAND_TILE_SCALE))
-	lib.terrain_mat.set_shader_parameter("dirt_scale", float(dirt_tiles) / len_m)
-	lib.terrain_mat.set_shader_parameter("sand_scale", float(sand_tiles) / len_m)
+	var road_tiles := maxi(1, roundi(len_m * road_scale))
+	var ground_tiles := maxi(1, roundi(len_m * ground_scale))
+	lib.terrain_mat.set_shader_parameter("road_scale", float(road_tiles) / len_m)
+	lib.terrain_mat.set_shader_parameter("ground_scale", float(ground_tiles) / len_m)
 	lib.terrain_mat.set_shader_parameter("track_length", path.total_length)
 
 	# --- 3) 物理碰撞：高度场（Jolt 对高度场的查询远快于三角网格）---
@@ -239,7 +243,7 @@ static func build_terrain(field: TerrainField, path: TrackPath, lib: MaterialLib
 		"res": res,
 		"world_size": world_size,
 		"half": half,
-		"minimap": _build_minimap(heights, res, world_size),
+		"minimap": _build_minimap(heights, res, world_size, v_low, v_high),
 	}
 
 ## 从高度场采样高度（世界坐标）
@@ -271,16 +275,21 @@ static func sample_height(heights: PackedFloat32Array, res: int, world_size: flo
 ## 分辨率 512²：世界 460 m → 1.11 px/m，小地图窗口 150 m（208 px）时是 1.25 倍放大，
 ## 地形是平滑渐变，放大后看不出块状。再往上是白花钱（768² 要 239 ms）。
 ## 这组数是按 460 m 的世界算的：世界越大每米像素越少（540 m 时 0.95 px/m，约 1.46 倍放大）。
-static func _build_minimap(heights: PackedFloat32Array, res: int, world_size: float) -> ImageTexture:
+static func _build_minimap(heights: PackedFloat32Array, res: int, world_size: float,
+		v_low: Color = Color(0.98, 0.92, 0.84), v_high: Color = Color(0.80, 0.82, 0.90)) -> ImageTexture:
 	var size := 512
 	var img := Image.create_empty(size, size, false, Image.FORMAT_RGB8)
 	var half := world_size * 0.5
+	# 小地图是暗色系（近黑 → 深灰），但保留一点点群系色偏：
+	# 雪原的底色偏冷蓝、草原偏绿，玩家一眼能分出自己在哪张图上。
+	var c_low := v_low.lerp(Color(0.085, 0.09, 0.10), 0.82)
+	var c_high := v_high.lerp(Color(0.27, 0.26, 0.24), 0.82)
 	for py in size:
 		for px in size:
 			var wx := (float(px) / float(size) * world_size) - half
 			var wz := (float(py) / float(size) * world_size) - half
 			var h := sample_height(heights, res, world_size, wx, wz)
 			var t := clampf((h + 12.0) / 46.0, 0.0, 1.0)
-			var col := Color(0.085, 0.09, 0.10).lerp(Color(0.27, 0.26, 0.24), t)
+			var col := c_low.lerp(c_high, t)
 			img.set_pixel(px, py, col)
 	return ImageTexture.create_from_image(img)
