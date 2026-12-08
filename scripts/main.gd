@@ -23,6 +23,26 @@ const GATE_FADE_OUT_DURATION := 0.40
 ## 加载阶段总数（进度条按这个算百分比）
 const STAGE_TOTAL := 8
 
+## ---- Sky3D（方案 A：只借天空着色器）----
+##
+## 只换天空材质，不接管 WorldEnvironment / 太阳光 / 图形设置：
+## SkyMaterial.gdshader 用 LIGHT0_DIRECTION 取太阳方向，我们自己的 DirectionalLight3D 直接驱动它，
+## 所以 SkyDome / TimeOfDay 节点都不需要，也不会跟阴影档位、--noshadow 打架。
+const SKY3D_SHADER: Shader = preload("res://addons/sky_3d/shaders/SkyMaterial.gdshader")
+const SKY3D_SCATTER: GDScript = preload("res://addons/sky_3d/src/ScatterLib.gd")
+const SKY3D_CIRRUS_TEX: Texture2D = preload("res://addons/sky_3d/assets/resources/SNoise.tres")
+const SKY3D_CUMULUS_TEX: Texture2D = preload("res://addons/sky_3d/assets/textures/noiseClouds.png")
+const SKY3D_NOISE_TEX: Texture2D = preload("res://addons/sky_3d/assets/textures/noise.jpg")
+const SKY3D_MOON_TEX: Texture2D = preload("res://addons/sky_3d/assets/thirdparty/textures/moon/MoonMap.png")
+const SKY3D_STARMAP_TEX: Texture2D = preload("res://addons/sky_3d/assets/thirdparty/textures/milkyway/Milkyway.jpg")
+const SKY3D_STARFIELD_TEX: Texture2D = preload("res://addons/sky_3d/assets/thirdparty/textures/milkyway/StarField.jpg")
+## 云的飘动按这个间隔（秒）批量推一次。
+## 每帧改天空材质会让天空 radiance（环境光 / 反射的来源）每帧重算，云走得很慢，
+## 0.1 s 一次肉眼看不出卡顿。
+const SKY3D_CLOUD_TICK := 0.1
+## SkyDome 的风速换算：m/s → 着色器单位
+const SKY3D_WIND_FACTOR := 0.01
+
 ## 当前地图的几何参数。
 ##
 ## 以前这几个是 const，被 10 处直接引用，等于「一张地图焊死在代码里」。
@@ -117,6 +137,14 @@ var _difficulty := GameDifficulty.Level.NORMAL ## 当前难度（只影响 AI �
 ## 环境与太阳光。图形设置要改的就是这两样，得留着引用才能在玩家改设置时套上去。
 var _env: Environment = null
 var _sun: DirectionalLight3D = null
+## Sky3D 天空材质（--procsky 退回程序化天空时为 null）。云飘动要往它上面写 uniform。
+var _sky3d_mat: ShaderMaterial = null
+var _use_sky3d := true          ## --procsky：退回 ProceduralSkyMaterial（阶段 1 的回退开关）
+var _cloud_tick := 0.0
+var _cumulus_pos := Vector2.ZERO
+var _cirrus_pos1 := Vector2.ZERO
+var _cirrus_pos2 := Vector2.ZERO
+var _cloud_velocity := Vector2.ZERO
 var car_id := "suv"         ## 玩家开的车（GameMenu.CARS 的 id）
 var _car_model: CarModel = null  ## 玩家车模（AI 的车模在 _build_cars 里现取）
 var _car_path := ""              ## 玩家车模路径（_apply_car 填）
@@ -423,6 +451,7 @@ func _teardown_world() -> void:
 	# 报「previously freed instance」。
 	_env = null
 	_sun = null
+	_sky3d_mat = null
 
 
 ## 调试：屏幕坐标拾取，看射线打到了什么
@@ -497,6 +526,9 @@ func _parse_cmdline() -> void:
 			_no_props = true
 		elif args[i] == "--noshadow":
 			_no_shadow = true
+		elif args[i] == "--procsky":
+			# 阶段 1 的回退开关：不用 Sky3D 天空着色器，退回 ProceduralSkyMaterial
+			_use_sky3d = false
 		elif args[i] == "--menu":
 			_force_menu = true
 		elif args[i] == "--nomenu":
@@ -1081,16 +1113,20 @@ func _build_environment() -> void:
 	# 以前这里是写死的一套沙漠配色，三张图看起来像同一张图换了赛道。
 	var env_cfg: Dictionary = Biome.env_of(_map_theme)
 
-	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = env_cfg.get("sky_top", Color(0.22, 0.40, 0.72))
-	sky_mat.sky_horizon_color = env_cfg.get("sky_horizon", Color(0.88, 0.78, 0.60))
-	sky_mat.sky_curve = float(env_cfg.get("sky_curve", 0.15))
-	sky_mat.ground_horizon_color = env_cfg.get("ground_horizon", Color(0.84, 0.72, 0.54))
-	sky_mat.ground_bottom_color = env_cfg.get("ground_bottom", Color(0.38, 0.31, 0.24))
-	sky_mat.sun_angle_max = 9.0
-	sky_mat.sun_curve = 0.12
 	var sky := Sky.new()
-	sky.sky_material = sky_mat
+	if _use_sky3d:
+		sky.sky_material = _build_sky3d_material(env_cfg)
+	else:
+		var sky_mat := ProceduralSkyMaterial.new()
+		sky_mat.sky_top_color = env_cfg.get("sky_top", Color(0.22, 0.40, 0.72))
+		sky_mat.sky_horizon_color = env_cfg.get("sky_horizon", Color(0.88, 0.78, 0.60))
+		sky_mat.sky_curve = float(env_cfg.get("sky_curve", 0.15))
+		sky_mat.ground_horizon_color = env_cfg.get("ground_horizon", Color(0.84, 0.72, 0.54))
+		sky_mat.ground_bottom_color = env_cfg.get("ground_bottom", Color(0.38, 0.31, 0.24))
+		sky_mat.sun_angle_max = 9.0
+		sky_mat.sun_curve = 0.12
+		sky.sky_material = sky_mat
+		_sky3d_mat = null
 
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
@@ -1191,6 +1227,98 @@ func _build_environment() -> void:
 	_apply_graphics()
 
 
+## 建 Sky3D 的天空材质（方案 A：只借着色器）。
+##
+## 着色器里有几个量是 SkyDome 节点算出来的派生量（beta_ray / beta_mie / mie 相位），
+## 这里照它的算法用 ScatterLib 算一遍；其余直接按群系的 env 键填。
+## 太阳方向不用设：着色器读 LIGHT0_DIRECTION，我们自己的太阳光就是 LIGHT0。
+## 月亮 / 星空固定关掉：项目只有白天，而白天它们本来就会被 angle_mult.z 乘成 0；
+## 颜色设成黑是为了低太阳角度时也不冒出来。
+func _build_sky3d_material(env_cfg: Dictionary) -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = SKY3D_SHADER
+
+	# --- 大气散射 ---
+	var wavelengths: Vector3 = env_cfg.get("atm_wavelengths", Vector3(680.0, 550.0, 440.0))
+	m.set_shader_parameter("atm_beta_ray", SKY3D_SCATTER.compute_beta_ray(
+		SKY3D_SCATTER.compute_wavelenghts(SKY3D_SCATTER.compute_wavelenghts_lambda(wavelengths))))
+	m.set_shader_parameter("atm_beta_mie", SKY3D_SCATTER.compute_beta_mie(
+		float(env_cfg.get("atm_mie", 0.07)), float(env_cfg.get("atm_turbidity", 0.001))))
+	m.set_shader_parameter("atm_darkness", float(env_cfg.get("atm_darkness", 0.5)))
+	m.set_shader_parameter("atm_sun_intensity", float(env_cfg.get("atm_sun_intensity", 18.0)))
+	m.set_shader_parameter("atm_day_tint", env_cfg.get("atm_day_tint", Color(0.808, 0.91, 1.0)))
+	m.set_shader_parameter("atm_horizon_light_tint",
+		env_cfg.get("atm_horizon_light_tint", Color(0.98, 0.635, 0.463)))
+	# 白天：SkyDome 也是把夜间色乘上夜间强度（白天为 0）
+	m.set_shader_parameter("atm_night_tint", Color(0.0, 0.0, 0.0, 0.0))
+	m.set_shader_parameter("atm_level_params", Vector3(1.0, 0.0, 0.0))
+	m.set_shader_parameter("atm_thickness", float(env_cfg.get("atm_thickness", 0.7)))
+	m.set_shader_parameter("horizon_offset", 0.0)
+	m.set_shader_parameter("ground_color", env_cfg.get("sky_ground", Color(0.3, 0.3, 0.3)))
+	m.set_shader_parameter("color_correction", Vector2(
+		float(env_cfg.get("sky_tonemap_level", 0.0)), float(env_cfg.get("sky_exposure", 1.0))))
+
+	# --- 太阳：日盘 + 云的着色都用我们自己的太阳光颜色 ---
+	m.set_shader_parameter("sun_light_color", env_cfg.get("sun_color", Color(1.0, 0.95, 0.86)))
+	m.set_shader_parameter("sun_disk_color", env_cfg.get("sun_disk_color", Color(1.0, 0.95, 0.86)))
+	m.set_shader_parameter("sun_disk_size", float(env_cfg.get("sun_disk_size", 0.02)))
+	m.set_shader_parameter("sun_disk_intensity", float(env_cfg.get("sun_disk_intensity", 30.0)))
+	m.set_shader_parameter("atm_sun_mie_tint", Color.WHITE)
+	m.set_shader_parameter("atm_sun_mie_intensity", 1.0)
+	m.set_shader_parameter("atm_sun_partial_mie_phase", SKY3D_SCATTER.get_partial_mie_phase(0.8))
+
+	# --- 月亮 / 星空：颜色全黑。
+	#     moon_size 不能设 0：那时 moon_normal = normalize(0) 会出 NaN，
+	#     NaN 乘 0 还是 NaN，会把整片天空染坏。moon_matrix 给单位阵同理（避免 atan(0,0)）。
+	m.set_shader_parameter("moon_texture", SKY3D_MOON_TEX)
+	m.set_shader_parameter("moon_matrix", Basis.IDENTITY)
+	m.set_shader_parameter("moon_size", 0.07)
+	m.set_shader_parameter("moon_color", Color(0.0, 0.0, 0.0))
+	m.set_shader_parameter("atm_moon_mie_tint", Color(0.0, 0.0, 0.0))
+	m.set_shader_parameter("atm_moon_mie_intensity", 0.0)
+	m.set_shader_parameter("atm_moon_partial_mie_phase", SKY3D_SCATTER.get_partial_mie_phase(0.8))
+	m.set_shader_parameter("starmap_texture", SKY3D_STARMAP_TEX)
+	m.set_shader_parameter("starmap_color", Color(0.0, 0.0, 0.0, 1.0))
+	m.set_shader_parameter("star_field_texture", SKY3D_STARFIELD_TEX)
+	m.set_shader_parameter("star_field_color", Color(0.0, 0.0, 0.0))
+	m.set_shader_parameter("star_scintillation", 0.0)
+	m.set_shader_parameter("noise_tex", SKY3D_NOISE_TEX)
+
+	# --- 云 ---
+	m.set_shader_parameter("cirrus_texture", SKY3D_CIRRUS_TEX)
+	m.set_shader_parameter("cirrus_visible", bool(env_cfg.get("cirrus_visible", true)))
+	m.set_shader_parameter("cirrus_coverage", float(env_cfg.get("cirrus_coverage", 0.5)))
+	m.set_shader_parameter("cirrus_intensity", float(env_cfg.get("cirrus_intensity", 2.0)))
+	m.set_shader_parameter("cirrus_thickness", 1.7)
+	m.set_shader_parameter("cirrus_absorption", 2.0)
+	m.set_shader_parameter("cirrus_sky_tint_fade", 0.5)
+	m.set_shader_parameter("cirrus_size", 1.0)
+	m.set_shader_parameter("cirrus_uv", Vector2(0.16, 0.11))
+	m.set_shader_parameter("cumulus_texture", SKY3D_CUMULUS_TEX)
+	m.set_shader_parameter("cumulus_visible", bool(env_cfg.get("cumulus_visible", true)))
+	m.set_shader_parameter("cumulus_coverage", float(env_cfg.get("cumulus_coverage", 0.55)))
+	m.set_shader_parameter("cumulus_intensity", float(env_cfg.get("cumulus_intensity", 0.6)))
+	m.set_shader_parameter("cumulus_thickness", 0.0243)
+	m.set_shader_parameter("cumulus_absorption", 2.0)
+	m.set_shader_parameter("cumulus_noise_freq", 2.7)
+	m.set_shader_parameter("cumulus_sky_tint_fade", 0.0)
+	m.set_shader_parameter("cumulus_size", 0.5)
+	m.set_shader_parameter("cumulus_partial_mie_phase", SKY3D_SCATTER.get_partial_mie_phase(0.206))
+	m.set_shader_parameter("cumulus_mie_intensity", 1.0)
+	m.set_shader_parameter("clouds_night_color", Color(0.09, 0.094, 0.129))
+	m.set_shader_parameter("cumulus_position", _cumulus_pos)
+	m.set_shader_parameter("cirrus_position1", _cirrus_pos1)
+	m.set_shader_parameter("cirrus_position2", _cirrus_pos2)
+
+	# --- 风：照 SkyDome 的换算（m/s → 着色器单位，方向零度 = 北，着色器 +X 为零）---
+	var wind_speed := float(env_cfg.get("wind_speed", 1.0))
+	_cloud_velocity = Vector2.from_angle(deg_to_rad(float(env_cfg.get("wind_direction", 0.0)) - 90.0)) \
+		* wind_speed * SKY3D_WIND_FACTOR
+
+	_sky3d_mat = m
+	return m
+
+
 ## 把图形设置套到渲染管线上。
 ##
 ## 视口级的（抗锯齿 / 渲染分辨率 / 帧率上限）任何时候都能生效；
@@ -1282,6 +1410,25 @@ func _start_race() -> void:
 
 
 # ---------------------------------------------------------------- 运行时
+
+func _process(delta: float) -> void:
+	# Sky3D 的云飘动。按固定间隔批量推一次，别每帧改天空材质（radiance 会跟着重算）。
+	if _sky3d_mat == null:
+		return
+	_cloud_tick += delta
+	if _cloud_tick < SKY3D_CLOUD_TICK:
+		return
+	var step := _cloud_tick
+	_cloud_tick = 0.0
+	_cumulus_pos += _cloud_velocity * step
+	# 卷云比积云慢（SkyDome 的 cirrus_speed_reduction = 0.2），并按 1.0 回绕
+	var cirrus_step := _cloud_velocity * step * 0.2
+	_cirrus_pos1 = (_cirrus_pos1 + cirrus_step).posmod(1.0)
+	_cirrus_pos2 = (_cirrus_pos2 + cirrus_step).posmod(1.0)
+	_sky3d_mat.set_shader_parameter("cumulus_position", _cumulus_pos)
+	_sky3d_mat.set_shader_parameter("cirrus_position1", _cirrus_pos1)
+	_sky3d_mat.set_shader_parameter("cirrus_position2", _cirrus_pos2)
+
 
 func _physics_process(delta: float) -> void:
 	if race == null or player == null:

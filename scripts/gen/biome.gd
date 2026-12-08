@@ -37,6 +37,8 @@ const MEADOW := "meadow"   ## 草原：草地 + 松林 + 湿润的绿调
 ##   props            这片地上撒什么（见 PropFactory.prop_types）
 ##   terrain          地形起伏幅度（见 TerrainField）
 ##   env              天空、雾、太阳（见 MainGame._build_environment）
+##                    sky_top / sky_horizon / sky_curve / ground_* 只给 --procsky 的程序化天空用；
+##                    atm_* / sky_ground / cumulus_coverage / cirrus_coverage 给 Sky3D 天空着色器用。
 const THEMES := {
 	DESERT: {
 		"id": DESERT,
@@ -55,6 +57,10 @@ const THEMES := {
 			"sun_angle": Vector3(-46.0, -128.0, 0.0), "ambient": 0.95,
 			"fog_color": Color(0.87, 0.79, 0.64), "fog_density": 0.0013, "fog_scatter": 0.4,
 			"vol_albedo": Color(0.90, 0.82, 0.68), "vol_density": 0.004,
+			"atm_day_tint": Color(0.88, 0.93, 1.0), "atm_horizon_light_tint": Color(1.0, 0.80, 0.58),
+			"atm_thickness": 0.9, "atm_turbidity": 0.0012, "atm_darkness": 0.45,
+			"sky_ground": Color(0.84, 0.72, 0.54),
+			"cumulus_coverage": 0.35, "cirrus_coverage": 0.35,
 		},
 	},
 	MESA: {
@@ -75,6 +81,10 @@ const THEMES := {
 			"sun_angle": Vector3(-52.0, -104.0, 0.0), "ambient": 0.90,
 			"fog_color": Color(0.86, 0.66, 0.52), "fog_density": 0.0016, "fog_scatter": 0.45,
 			"vol_albedo": Color(0.90, 0.70, 0.55), "vol_density": 0.005,
+			"atm_day_tint": Color(0.92, 0.93, 0.98), "atm_horizon_light_tint": Color(1.0, 0.72, 0.50),
+			"atm_thickness": 0.8, "atm_turbidity": 0.002, "atm_darkness": 0.45,
+			"sky_ground": Color(0.78, 0.48, 0.34),
+			"cumulus_coverage": 0.30, "cirrus_coverage": 0.40,
 		},
 	},
 	SNOW: {
@@ -94,6 +104,10 @@ const THEMES := {
 			"sun_angle": Vector3(-40.0, -142.0, 0.0), "ambient": 1.05,
 			"fog_color": Color(0.86, 0.91, 0.98), "fog_density": 0.0022, "fog_scatter": 0.50,
 			"vol_albedo": Color(0.92, 0.95, 1.00), "vol_density": 0.008,
+			"atm_day_tint": Color(0.82, 0.90, 1.0), "atm_horizon_light_tint": Color(0.90, 0.94, 1.0),
+			"atm_thickness": 0.7, "atm_turbidity": 0.0008, "atm_darkness": 0.5,
+			"sky_ground": Color(0.86, 0.90, 0.96),
+			"cumulus_coverage": 0.55, "cirrus_coverage": 0.30,
 		},
 	},
 	MEADOW: {
@@ -113,6 +127,10 @@ const THEMES := {
 			"sun_angle": Vector3(-48.0, -118.0, 0.0), "ambient": 0.95,
 			"fog_color": Color(0.80, 0.86, 0.74), "fog_density": 0.0015, "fog_scatter": 0.35,
 			"vol_albedo": Color(0.86, 0.90, 0.78), "vol_density": 0.005,
+			"atm_day_tint": Color(0.84, 0.93, 0.98), "atm_horizon_light_tint": Color(0.88, 0.95, 0.86),
+			"atm_thickness": 0.7, "atm_turbidity": 0.0012, "atm_darkness": 0.5,
+			"sky_ground": Color(0.62, 0.70, 0.48),
+			"cumulus_coverage": 0.50, "cirrus_coverage": 0.50,
 		},
 	},
 }
