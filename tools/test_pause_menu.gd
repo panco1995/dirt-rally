@@ -252,7 +252,11 @@ func _check_settings() -> void:
 	_ok("设置页进出正常，Esc 逐层退回，最后关掉菜单")
 
 
-## 结算页：两个选项 + 说明文字；Esc 不关它（终点，只能重开或走人）
+## 结算页：两个选项的文案 + 点「重新开始」发 RESTART
+##
+## 这里只留「菜单模块自己的契约」。结算页的布局、成绩格数、Esc 行为
+## 由 test_pause_flow.gd 在**真实比赛跑完**的路径上查 ——
+## 结算页本来就是被真实流程弹出来的，在那边查更贴近玩家看到的东西。
 func _check_result() -> void:
 	var btns: Array = _menu._buttons[GameMenu.Page.RESULT]
 	if btns.size() != EXPECT_RESULT_TEXT.size():
@@ -263,38 +267,7 @@ func _check_result() -> void:
 		if t != EXPECT_RESULT_TEXT[i]:
 			_fail("结算页第 %d 个选项是「%s」，应为「%s」" % [i, t, EXPECT_RESULT_TEXT[i]])
 			return
-
-	_menu.show_result([["Total", "1:23.45"], ["Best", "0:27.10"], ["Pos", "P2 / 4"]])
-	if not _menu.visible:
-		_fail("show_result() 之后结算页应该显示")
-		return
-	if not paused:
-		_fail("结算页是模态的：游戏应该被暂停")
-		return
-	if _menu.current_page() != GameMenu.Page.RESULT:
-		_fail("结算页应该停在结算页")
-		return
 	_ok("结算页有两个选项：重新开始 / 返回主菜单")
-
-	# 成绩要真的填进去：三行、每行两格（标签 + 值）
-	var box := _menu._info_items[GameMenu.Page.RESULT] as VBoxContainer
-	var labels := 0
-	for c in box.get_children():
-		if c is GridContainer:
-			labels += c.get_child_count()
-	if labels != 6:
-		_fail("结算页应该是三行成绩（每行两格），实际 %d 格" % labels)
-		return
-
-	# Esc 不关结算页：这是终点，只有「重新开始 / 返回主菜单」
-	_press_escape()
-	if not _menu.visible:
-		_fail("Esc 不该关掉结算页")
-		return
-	if _menu.current_page() != GameMenu.Page.RESULT:
-		_fail("Esc 不该把结算页换掉")
-		return
-	_ok("Esc 关不掉结算页（终点只有两个选择）")
 
 	# 点「重新开始」发的是 RESTART
 	_got_action = -1

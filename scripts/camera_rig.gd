@@ -20,7 +20,7 @@ class_name CameraRig
 ##     看着像「镜头自己往后跑」，其实是滞后。
 ##   现在改成：**平滑方向、用车当前的位置重建机位**。
 ##   方向有滞后 → 转向时镜头还是会甩到车后面；距离恒定 → 跟速度无关。
-##   判据钉在 tools/test_camera_distance.gd 里（距离必须等于视角表写的值）。
+##   判据钉在 tools/test_camera.gd 里（距离必须等于视角表写的值）。
 ##
 ## 三种机位类型（kind）：
 ##   follow   跟在车后：平滑方向、用车的当前位置重建机位，镜头不跟车的侧倾
@@ -84,7 +84,7 @@ func view_id() -> String:
 
 ## 镜头到车的水平距离（米）—— 实测值，机位实际变换算出来的。
 ##
-## 门禁靠它钉死「距离不随速度变」（见 tools/test_camera_distance.gd）。
+## 门禁靠它钉死「距离不随速度变」（见 tools/test_camera.gd）。
 ## 取的是**机位实际的变换**，不是按公式反推的，所以能验出真实的行为。
 func focus_distance_h() -> float:
 	return _focus_dist_h

@@ -17,7 +17,7 @@ extends RefCounted
 ## test_track.gd 有自己更宽的一份用例表：它只量几何、不建世界，
 ## 所以扫得起「盆地 × 长度」的组合，比这里便宜一个数量级。
 
-## 额外的随机组合：复用三张图的几何参数，只换种子。
+## 额外的随机组合：复用四张图的几何参数，只换种子。
 ## 旧门禁的做法是「10 个种子 × 固定半径」；现在几何参数跟着地图走，
 ## 换种子就是换一条完全不同的赛道（腿的摆法 / 发卡弯位置 / 跳板位置全变）。
 const EXTRA_SEEDS := {
@@ -45,7 +45,7 @@ static func _expand(m: Dictionary, tag: String, is_menu: bool) -> Dictionary:
 	}
 
 
-## 菜单里的三张图
+## 菜单里的四张图
 static func menu_cases() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	for m: Dictionary in GameMenu.MAPS:
@@ -61,7 +61,7 @@ static func menu_case(id: String) -> Dictionary:
 	return {}
 
 
-## 全部用例：3 张菜单图 + 7 张换种子的图 = 10 张（旧门禁的「10 个种子」口径）
+## 全部用例：4 张菜单图 + 8 张换种子的图 = 12 张
 static func all() -> Array[Dictionary]:
 	var out: Array[Dictionary] = menu_cases()
 	for m: Dictionary in GameMenu.MAPS:
@@ -73,10 +73,10 @@ static func all() -> Array[Dictionary]:
 	return out
 
 
-## AI 门禁的用例：每种几何各取 2 张（菜单图 + 1 张换种子的），共 6 张，
+## AI 门禁的用例：每种几何各取 2 张（菜单图 + 1 张换种子的），共 8 张，
 ## 一半走主线、一半走全部分叉 —— 两条路都要有车跑过。
-## （AI 跑一整圈要一两分钟，10 张图跑不完；test_spawn_fit / test_countdown_hold
-##   这类只跑几秒的脚本用 all() 的 10 张。）
+## （AI 跑一整圈要一两分钟，12 张图跑不完；test_spawn
+##   这类只跑几秒的脚本用 all() 的 12 张。）
 static func ai_cases() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	var i := 0
@@ -100,7 +100,7 @@ static func ai_cases() -> Array[Dictionary]:
 
 ## 由赛道参数（不含地图字段）推出一张完整的用例：
 ## 山脊起点 = 盆地 + 18 m，山脊宽 45 m，
-## 世界边长 = 2 ×（山脊起点 + 山脊半宽 + 15 m）—— 和菜单里三张图的比例一致
+## 世界边长 = 2 ×（山脊起点 + 山脊半宽 + 15 m）—— 和菜单里那套图的比例一致
 ## （盆地 175 → 山脊起点 193 / 山脊宽 45 / 世界 460）。
 ## 用来扫「盆地 × 长度」这种菜单里没有的组合。
 static func from_spec(spec: Dictionary, tag: String) -> Dictionary:

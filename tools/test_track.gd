@@ -15,6 +15,11 @@ extends SceneTree
 ##   菜单里的每张图至少要有 1 条分叉、1 个跳板
 ##   生成器不许退回「简单环形」兜底
 ##
+## 菜单里的每张图还额外做一遍「地图配置体检」（原 test_maps.gd 的内容）：
+##   配置字段齐不齐、群系 id 有效、盆地 < 山脊起点 < 世界半宽、山脊有一半落在世界里、
+##   赛道最远点没出盆地 / 没贴边界 / 没顶到山脊、世界尺寸是整数、
+##   以及一条独立算法算出来的纵坡（按相邻采样点的真实高差，不是剖面里的目标值）。
+##
 ## 跑法: godot --headless --path . -s res://tools/test_track.gd
 ##
 ## 物理依据
@@ -50,6 +55,19 @@ const MIN_FORK_RADIUS := 18.5    ## 分叉最紧弯下限（= TrackPath.FORK_MIN
 const MIN_FORK_SAVING := 12.0    ## 分叉至少比主线那一段短这么多
 const JUMP_PLANAR_TOL := 0.002   ## 坡道底下路面偏离平面的容差（m）
 
+# --- 地图配置体检（原 test_maps.gd 的判据）---
+const EDGE_MARGIN := 8.0       ## 赛道离世界边界至少留多少米
+## 盆地最多能比世界半宽小多少：赛道 + 护栏 + 路面过渡带都得落在世界方形里。
+const BASIN_MARGIN := 2.0
+## 山脊至少要有一半落在世界里面，否则盆地外面是一圈平地 ——
+## 开放赛道的车能直接开出世界。
+const MIN_RIM_INSIDE := 0.5
+## 地图配置里必须有的字段：缺一个就会在运行时变成 0 / 空串，生成一张退化的图。
+const REQUIRED_KEYS := [
+	"seed", "world_size", "basin", "rim_start", "rim_width",
+	"length", "layout", "laps", "jumps", "forks", "theme",
+]
+
 ## 菜单里的四张图（必须每张都合格，而且都要有分叉和跳板）
 const MENU_CASES := ["desert", "canyon", "snow", "forest"]
 ## 额外的随机组合：生成器换种子 / 换盆地 / 换长度都不能退化
@@ -83,16 +101,22 @@ func _initialize() -> void:
 	for id: String in MENU_CASES:
 		var m := _menu_map(id)
 		var spec := TrackPath.spec_of(m)
-		var r := _analyze(str(m["id"]), spec, float(m["basin"]), true)
+		# 地形参数按地图配置来，起伏幅度按群系给 ——
+		# 门禁必须用**玩家实际会用的那份地形**，
+		# 否则「雪原图在门禁里是平地、在游戏里是坡地」，测的就不是那张图了。
+		var r := _analyze(str(m["id"]), spec, float(m["basin"]), true, _menu_field(m))
 		total += 1
 		var fails := _check(r)
+		fails.append_array(_check_config(m, r))
 		if not fails.is_empty():
 			bad += 1
 		_print_row(r, fails)
 	for c: Dictionary in EXTRA_CASES:
 		var spec := TrackPath.spec_of(c)
 		var tag := "%d %s %.0f/%.0f" % [int(c["seed"]), str(c["layout"]), float(c["basin"]), float(c["length"])]
-		var r := _analyze(tag, spec, float(c["basin"]), false)
+		# 随机组合没有地图配置，山脊参数按生成器的约定推（和 gate_cases.from_spec 一致）
+		var field := TerrainField.new(int(c["seed"]), float(c["basin"]) + 18.0, 45.0)
+		var r := _analyze(tag, spec, float(c["basin"]), false, field)
 		total += 1
 		var fails := _check(r)
 		if not fails.is_empty():
@@ -120,6 +144,77 @@ func _menu_map(id: String) -> Dictionary:
 		if str(m["id"]) == id:
 			return m
 	return {}
+
+
+## 菜单图的地形场：山脊参数取地图配置，起伏幅度取群系的。
+##
+## 为什么不能用统一值：门禁测的必须是**玩家实际会用的那份地形**，
+## 否则「雪原图在门禁里是平地、在游戏里是坡地」，测的就不是那张图了。
+func _menu_field(m: Dictionary) -> TerrainField:
+	var theme := str(m.get("theme", Biome.DESERT))
+	return TerrainField.new(int(m["seed"]), float(m["rim_start"]), float(m["rim_width"]),
+		Biome.terrain_of(theme))
+
+
+## 地图配置体检（原 test_maps.gd 的内容）：配置完整性 + 参数耦合 + 赛道边界。
+## 返回未达标项列表（空 = 通过）。
+func _check_config(m: Dictionary, r: Dictionary) -> Array[String]:
+	var fails: Array[String] = []
+	for key: String in REQUIRED_KEYS:
+		if not m.has(key):
+			fails.append("缺少参数 %s" % key)
+			return fails
+	if str(m["name"]).is_empty():
+		fails.append("缺少 i18n key（name）")
+		return fails
+	var layout := str(m["layout"])
+	if layout != "loop" and layout != "sprint":
+		fails.append("layout 只能是 loop / sprint（现在 %s）" % layout)
+		return fails
+	if layout == "sprint" and int(m["laps"]) != 1:
+		fails.append("单圈图的 laps 必须是 1（现在 %d）" % int(m["laps"]))
+
+	# 群系：写错 id 会静默回落到沙漠，这张图就长成了另一张图
+	var theme := str(m.get("theme", Biome.DESERT))
+	if not Biome.THEMES.has(theme):
+		fails.append("未知群系 %s（会静默回落到沙漠）" % theme)
+
+	# 参数耦合：盆地 < 山脊起点 < 世界半宽
+	var ws := float(m["world_size"])
+	var basin := float(m["basin"])
+	var rim_start := float(m["rim_start"])
+	var rim_width := float(m["rim_width"])
+	var half := ws * 0.5
+	if basin >= rim_start:
+		fails.append("盆地 %.1f m ≥ 山脊起点 %.1f m —— 赛道会插进山体" % [basin, rim_start])
+	if rim_start >= half:
+		fails.append("山脊起点 %.1f m ≥ 世界半宽 %.1f m —— 山脊完全在地图外" % [rim_start, half])
+	if rim_start + rim_width * MIN_RIM_INSIDE >= half:
+		fails.append("山脊只有 %.0f%% 落在世界里 —— 盆地外面是一圈平地" % [
+			(half - rim_start) / rim_width * 100.0])
+
+	# 赛道边界：最远点不能出盆地、不能贴边界、不能顶到山脊
+	var reach := float(r["reach"])
+	if reach > basin + BASIN_MARGIN:
+		fails.append("赛道最远点 %.1f m 出了盆地（%.1f m）" % [reach, basin])
+	if reach > half - EDGE_MARGIN:
+		fails.append("赛道最远点 %.1f m 离边界太近（半宽 %.1f m，需留 %.0f m）" % [
+			reach, half, EDGE_MARGIN])
+	if reach > rim_start:
+		fails.append("赛道最远点 %.1f m ≥ 山脊起点 %.1f m —— 路面会被山脊顶歪" % [reach, rim_start])
+
+	# 世界尺寸与网格分辨率的一致性：
+	# 地形网格是 world_size + 1 个顶点（1 m 一格）。非整数尺寸会让
+	# HeightMapShape3D 的 map_width 取整，导致物理面和渲染面错位。
+	if absf(ws - roundf(ws)) > 0.001:
+		fails.append("world_size %.2f 不是整数 —— 高度场分辨率会取整，物理面与渲染面错位" % ws)
+
+	# 独立算一遍纵坡：按相邻采样点的真实高差，不是剖面里的目标值。
+	# 剖面是生成器的目标，纵坡是赛道实际的样子 —— 两者不一致就是生成器说谎了。
+	var worst_g := float(r["worst_grade"])
+	if worst_g > MAX_GRADE:
+		fails.append("实测纵坡 %.1f%% 超过门禁上限 %.1f%%" % [worst_g * 100.0, MAX_GRADE * 100.0])
+	return fails
 
 
 ## 硬约束检查，返回未达标项列表（空 = 通过）
@@ -165,9 +260,7 @@ func _check(r: Dictionary) -> Array[String]:
 ##   坡度一律用 WorldGen.height_at() 取「真实地形高度」再差分，间距 1 m
 ##   —— 和世界生成的网格分辨率（world_size + 1，即 1 m 一格）对齐，
 ##   量到的就是车真正压着的那个面，而不是解析公式的纸面值。
-func _analyze(tag: String, spec: Dictionary, basin: float, is_menu: bool) -> Dictionary:
-	var seed_v := int(spec["seed"])
-	var field := TerrainField.new(seed_v, basin + 18.0, 45.0)
+func _analyze(tag: String, spec: Dictionary, basin: float, is_menu: bool, field: TerrainField) -> Dictionary:
 	var path := TrackPath.generate(field, spec)
 	var n := path.sample_count
 	var ds := path.spacing()
@@ -257,6 +350,24 @@ func _analyze(tag: String, spec: Dictionary, basin: float, is_menu: bool) -> Dic
 				for d in range(1, 5):
 					road_kink = maxf(road_kink, absf(s[d] - (s[d - 1] + s[d + 1]) * 0.5))
 
+	# ---------- 6) 赛道最远点 + 实测纵坡（按相邻采样点的真实高差）----------
+	# 最远点：赛道能不能塞进盆地 / 离世界边界够不够远。
+	# 实测纵坡：主线和每条分叉都要量 —— 分叉的高度是单独一套逻辑，
+	# 出问题只会出在分叉上。和剖面里的目标坡度是两种算法，互为交叉验证。
+	var reach := 0.0
+	var worst_g := 0.0
+	for e in path.edge_count():
+		var pts := path.edge_points(e)
+		for p in pts:
+			reach = maxf(reach, maxf(absf(p.x), absf(p.z)))
+		var pn := pts.size()
+		var closed_edge := e == 0 and path.closed
+		var eds := path.spacing() if e == 0 else path.branches[e - 1].length / float(maxi(pn - 1, 1))
+		for i in pn if closed_edge else pn - 1:
+			var a := pts[i]
+			var b := pts[(i + 1) % pn]
+			worst_g = maxf(worst_g, absf(b.y - a.y) / maxf(eds, 0.001))
+
 	return {
 		"tag": tag,
 		"menu": is_menu,
@@ -275,6 +386,8 @@ func _analyze(tag: String, spec: Dictionary, basin: float, is_menu: bool) -> Dic
 		"min_sep": _min_separation(path),
 		"forks": path.branches.size(),
 		"jumps": path.jumps.size(),
+		"reach": reach,
+		"worst_grade": worst_g,
 		"fork_fails": _check_forks(path, basin),
 		"jump_fails": _check_jumps(path),
 	}

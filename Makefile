@@ -32,14 +32,16 @@ LOG_DIR := build/logs
 # 门禁清单
 # ─────────────────────────────────────────────────────────────
 
-# 快速门禁：CI 的 gate job 每次 push / PR 都跑其中 18 个，
-# 下面这 5 个（test_maps / test_camera_views / test_previews /
-# test_minimap / test_checkpoints）CI 没跑，只有本地跑。
+# 快速门禁：CI 的 gate job 每次 push / PR 都跑其中 17 个，
+# 下面这 3 个（test_previews / test_minimap / test_checkpoints）CI 没跑，只有本地跑。
+#
+# 合并过的门禁（覆盖不减，跑得更快）：
+#   test_spawn   = 原 test_spawn_fit + test_countdown_hold（一次世界生成，测两件事）
+#   test_track  = 原 test_track + test_maps（菜单图的配置体检并进赛道校验）
+#   test_camera = 原 test_camera_views + test_camera_distance（视角面 + 距离面）
 GATES := \
-	test_spawn_fit \
-	test_countdown_hold \
+	test_spawn \
 	test_track \
-	test_maps \
 	test_road_uv \
 	test_mesh_winding \
 	test_jump_ballistic \
@@ -53,8 +55,7 @@ GATES := \
 	test_pause_menu \
 	test_pause_flow \
 	test_i18n \
-	test_camera_views \
-	test_camera_distance \
+	test_camera \
 	test_previews \
 	test_minimap \
 	test_checkpoints \
@@ -131,15 +132,15 @@ help:
 	@echo ""
 	@echo "门禁（失败会返回非零退出码）："
 	@echo "  make check         跑全部门禁（快速 + 完整），相当于本地跑一遍 CI"
-	@echo "  make gate          跑快速门禁（24 个；CI 的 gate job 只跑其中 18 个）"
+	@echo "  make gate          跑快速门禁（20 个；CI 的 gate job 只跑其中 17 个）"
 	@echo "  make gate-full     跑完整门禁（多地图 / 硬赛道 / 安全系数 + AI 长跑；CI 不跑 AI 长跑）"
 	@echo "  make headless      无头全量运行，检查 0 脚本错误"
 	@echo ""
 	@echo "  单个门禁（名字见 make gates-list）："
-	@echo "    make test_spawn_fit / test_countdown_hold / test_track / test_maps / test_road_uv"
+	@echo "    make test_spawn / test_track / test_road_uv"
 	@echo "    make test_mesh_winding / test_jump_ballistic / test_stability / test_race / test_prop_collision / test_prop_slope / test_audio"
 	@echo "    make test_menu / test_menu_flow"
-	@echo "    make test_pause_menu / test_pause_flow / test_i18n / test_camera_views / test_camera_distance / test_previews"
+	@echo "    make test_pause_menu / test_pause_flow / test_i18n / test_camera / test_previews"
 	@echo "    make test_minimap / test_checkpoints / test_time_trial"
 	@echo "    make test_ai_long_run / test_ai_seeds / test_ai_hard_track / test_ai_safety"
 	@echo ""
@@ -196,21 +197,16 @@ headless:
 		echo "✓ 无头全量 0 错误"
 
 # ─────────────────────────────────────────────────────────────
-# 单个门禁：make test_spawn_fit
+# 单个门禁：make test_spawn
 # ─────────────────────────────────────────────────────────────
 
-test_spawn_fit:
-	@$(call RUN_GATE,test_spawn_fit,--fixed-fps 60)
+# 出生 + 驻车门禁：车辆放置贴合 + 倒计时期间原地不动（一次世界生成，测两件事）。
+test_spawn:
+	@$(call RUN_GATE,test_spawn,--fixed-fps 60)
 
-test_countdown_hold:
-	@$(call RUN_GATE,test_countdown_hold,--fixed-fps 60)
-
+# 赛道校验门禁：菜单图的配置体检 + 几何剖面 / 速度剖面 / 路基形态 / 分叉 / 跳板。
 test_track:
 	@$(call RUN_GATE,test_track,)
-
-# 多地图门禁：菜单里每张可选地图的几何参数都要能生成出可跑的世界。
-test_maps:
-	@$(call RUN_GATE,test_maps,)
 
 test_road_uv:
 	@$(call RUN_GATE,test_road_uv,)
@@ -257,13 +253,9 @@ test_pause_flow:
 test_i18n:
 	@$(call RUN_GATE,test_i18n,--fixed-fps 60)
 
-# 视角门禁：两个视角切得到、FOV 不随速度变、第一人称藏车身。
-test_camera_views:
-	@$(call RUN_GATE,test_camera_views,--fixed-fps 60)
-
-# 机位距离门禁：镜头离车的距离恒定，不随车速越拉越远。
-test_camera_distance:
-	@$(call RUN_GATE,test_camera_distance,--fixed-fps 60)
+# 相机门禁：视角切得到、FOV 不随速度变、第一人称藏车身 + 机位距离恒定。
+test_camera:
+	@$(call RUN_GATE,test_camera,--fixed-fps 60)
 
 # 选车预览门禁：预览面板跟着焦点换车。
 test_previews:
