@@ -1,0 +1,10 @@
+[asset]
+
+id="8509166a-5cd9-4a32-9208-a6789540ddf7"
+assetBaseId="7701f4be-16c6-4278-a8d2-66998f5c8d8f"
+files={
+"car-006-audi-rs6-avant-2020_gltf_godot.glb": "gltf_godot"
+}
+versions={
+"car-006-audi-rs6-avant-2020_gltf_godot.glb": "8509166a-5cd9-4a32-9208-a6789540ddf7"
+}

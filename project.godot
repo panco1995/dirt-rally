@@ -19,6 +19,10 @@ config/icon="res://icon.svg"
 
 GameInput="*res://scripts/game_input.gd"
 
+[blendkit]
+
+downloads/model_format="gltf_godot"
+
 [display]
 
 window/size/viewport_width=1280
@@ -28,7 +32,7 @@ window/stretch/aspect="expand"
 
 [editor_plugins]
 
-enabled=PackedStringArray("res://addons/sky_3d/plugin.cfg", "res://addons/terrain_3d/plugin.cfg")
+enabled=PackedStringArray("res://addons/blendkit/plugin.cfg", "res://addons/sky_3d/plugin.cfg", "res://addons/terrain_3d/plugin.cfg")
 
 [physics]
 

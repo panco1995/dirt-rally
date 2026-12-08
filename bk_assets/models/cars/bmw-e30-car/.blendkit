@@ -1,0 +1,10 @@
+[asset]
+
+id="24f409eb-569a-4ac0-9675-9ebd3d90f92d"
+assetBaseId="cd91cd75-be50-4e2a-a58f-4b497c93328a"
+files={
+"bmw-e30-car_gltf_godot.glb": "gltf_godot"
+}
+versions={
+"bmw-e30-car_gltf_godot.glb": "24f409eb-569a-4ac0-9675-9ebd3d90f92d"
+}
