@@ -59,7 +59,9 @@ GATES := \
 	test_previews \
 	test_minimap \
 	test_checkpoints \
-	test_time_trial
+	test_time_trial \
+	test_vehicle_tuning \
+	test_ai_rubber_band
 
 # 完整门禁：CI 的 gate-full job 跑 test_ai_seeds / test_ai_hard_track / test_ai_safety
 # （打 tag 时跑），test_ai_long_run CI 没跑，只有本地跑。
@@ -78,6 +80,7 @@ DIAGS := \
 	diag_track_plan \
 	diag_track_profile \
 	diag_props \
+	diag_rubber_band_effect \
 	tune_ai_tier
 
 # ─────────────────────────────────────────────────────────────
@@ -275,6 +278,14 @@ test_checkpoints:
 test_time_trial:
 	@$(call RUN_GATE,test_time_trial,--fixed-fps 60)
 
+# 引擎调教门禁：四套调教的参数、齿比折算、难度倍率、菜单接线。
+test_vehicle_tuning:
+	@$(call RUN_GATE,test_vehicle_tuning,--fixed-fps 60)
+
+# AI 橡皮筋门禁：进度差 → 速度系数的映射 + 物理上限封顶。
+test_ai_rubber_band:
+	@$(call RUN_GATE,test_ai_rubber_band,--fixed-fps 60)
+
 # AI 长跑门禁：整场 200 秒不能有车永久卡死。
 # 短跑门禁抓不到「多圈后车头横在赛道上」那类死锁，见脚本头部说明。
 test_ai_long_run:
@@ -331,6 +342,11 @@ diag_track_plan:
 diag_props:
 	@mkdir -p $(LOG_DIR)
 	@$(GODOT) --headless --fixed-fps 60 --path . -s res://tools/diag_props.gd 2>&1 | tee $(LOG_DIR)/diag_props.log
+
+# 橡皮筋端到端效果：AI 在「玩家领先」与「玩家同步」两种设定下差多少。
+diag_rubber_band_effect:
+	@mkdir -p $(LOG_DIR)
+	@$(GODOT) --headless --fixed-fps 60 --path . -s res://tools/diag_rubber_band_effect.gd 2>&1 | tee $(LOG_DIR)/diag_rubber_band_effect.log
 
 # AI 难度档位调参：扫 (安全系数 × 轮胎 grip)，输出圈速 / 峰值侧滑角 / 救援次数。
 # 改 scripts/game_difficulty.gd 的档位表之前先跑这个扫表。

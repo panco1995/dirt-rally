@@ -31,6 +31,13 @@ const SURFACE_DIRT := "Dirt"
 ## 泥土路面的基准摩擦系数。grip 是它的**倍率**。
 const DIRT_FRICTION := 2.4
 
+## 实际生效的泥土基准摩擦。
+##
+## 默认就是 DIRT_FRICTION；引擎调教可以改它（simcade 预设用的是上游的 1.4，
+## 比本项目的 2.4 滑得多）。grip 仍然是在这个基准上的**倍率**，
+## 所以难度档换胎（grip）与换调教（base_friction）是两件独立的事。
+var base_friction := DIRT_FRICTION
+
 const DUST_SPEED_THRESHOLD := 5.0
 const IMPACT_COOLDOWN := 0.22  ## 两次撞击音效的最小间隔（秒）
 const IMPACT_H_SPEED := 6.0    ## 单帧水平速度突变量超过此值(m/s)才判定为撞上障碍
@@ -180,7 +187,7 @@ func read_player_input() -> void:
 ## GEVP 在初始化时把字典**复制**给四个轮子，所以改了车的字典还不够，
 ## 轮子那份也要一起改 —— 否则换胎之后实际抓地没变。
 func _apply_grip() -> void:
-	var scaled := DIRT_FRICTION * _grip
+	var scaled := base_friction * _grip
 	coefficient_of_friction = {SURFACE_DIRT: scaled}
 	for w in wheel_array:
 		w.coefficient_of_friction = coefficient_of_friction

@@ -117,5 +117,14 @@
   "graphics.size_1280x720": "1280×720",
   "graphics.size_1600x900": "1600×900",
   "graphics.size_1920x1080": "1920×1080",
-  "graphics.size_2560x1440": "2560×1440"
+  "graphics.size_2560x1440": "2560×1440",
+  "menu.tuning": "エンジンチューニング",
+  "tuning.drift": "ドリフト",
+  "tuning.drift.desc": "大きな舵角と強い補助 — 滑走させやすい",
+  "tuning.arcade": "アーケード",
+  "tuning.arcade.desc": "安定で扱いやすい — 一番走りやすい",
+  "tuning.simcade": "シムケード",
+  "tuning.simcade.desc": "半シミュレーション：グリップが低く、ブレーキが効く",
+  "tuning.monster_truck": "モンスタートラック",
+  "tuning.monster_truck.desc": "長ストロークの柔らかな足回り・大きなトルク・2速"
 }

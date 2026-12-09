@@ -146,6 +146,7 @@ var _cirrus_pos1 := Vector2.ZERO
 var _cirrus_pos2 := Vector2.ZERO
 var _cloud_velocity := Vector2.ZERO
 var car_id := "bmw_e30"    ## 玩家开的车（GameMenu.CARS 的 id）
+var _tuning_id := "drift"  ## 引擎调教（VehicleTuning 的 id）。玩家车和 AI 车用同一套。
 var _car_model: CarModel = null  ## 玩家车模（AI 的车模在 _build_cars 里现取）
 var _car_path := ""              ## 玩家车模路径（_apply_car 填）
 var _car_yaw := 0.0              ## 车模的朝向修正（度：绕 Y 轴转多少度把车头摆到 -Z）
@@ -268,6 +269,36 @@ func _apply_car(id: String) -> void:
 	_car_yaw = float(chosen.get("yaw", 0.0))
 
 
+## 选定引擎调教。
+##
+## 玩家车和 AI 车用**同一套**调教 —— 两边的车能力天然同量级，
+## 比赛才有可比性（AI 另有橡皮筋机制按与玩家的进度差微调，见 AIDriver）。
+## 未知 id 回落到默认调教。
+func _apply_tuning(id: String) -> void:
+	var v := id
+	if not VehicleTuning.ids().has(v):
+		v = VehicleTuning.default_id()
+	_tuning_id = v
+
+
+## 把「这套调教实测出来的车辆能力」写到车上。
+##
+## AI 的限速模型直接吃这些数字（v = safety × √(a_lat × r)），
+## 写错了 AI 就会按错的车能力限速 —— 越野调教里狂打滑、
+## 街机调教里慢得像在爬。
+func _apply_capability(car: RallyCar, cap: Dictionary) -> void:
+	car.top_speed = float(cap["top_speed"])
+	car.max_lateral_accel = float(cap["lat_accel"])
+	car.max_brake_decel = float(cap["brake_decel"])
+	car.max_accel = float(cap["max_accel"])
+
+
+## 玩家的赛道进度（圈数 + 圈内比例），跟名次口径完全一致。
+## AI 的橡皮筋靠它算「离玩家还有多远」。
+func _player_race_progress() -> float:
+	return _player_progress + float(race.completed_laps)
+
+
 ## AI 拿第几台车（避开玩家那台，从下一台开始轮着取）
 func _ai_car_spec(i: int) -> Dictionary:
 	var n := GameMenu.CARS.size()
@@ -306,6 +337,7 @@ func _build_world() -> void:
 	prop_types_seen.clear()
 	_apply_map(_selection.get("map", "") as String)
 	_apply_car(_selection.get("car", "") as String)
+	_apply_tuning(str(_selection.get("tuning", GameSettings.get_tuning())))
 	# 加载页两种路径都要有：从主菜单进来时它盖在主菜单上面，
 	# 直接起（--nomenu）时它就是唯一的界面。
 	_setup_loading()
@@ -547,6 +579,11 @@ func _parse_cmdline() -> void:
 			# 直接指定车型 id（跳过菜单）。配合 --nomenu 用来单独验证某台车。
 			# 未知 id 会在 _apply_car 里回落到第一台。
 			_selection["car"] = args[i + 1]
+			i += 1
+		elif args[i] == "--tuning" and i + 1 < args.size():
+			# 直接指定引擎调教 id（跳过菜单）：drift / arcade / simcade / monster_truck。
+			# 配合 --nomenu 用来逐套调教跑门禁。未知 id 会回落到默认调教。
+			_selection["tuning"] = args[i + 1]
 			i += 1
 		elif args[i] == "--mode" and i + 1 < args.size():
 			# 直接指定游戏模式（跳过菜单）：race = 竞速赛，time = 时间赛。
@@ -1032,6 +1069,11 @@ func _build_cars() -> void:
 	if _difficulty < 0 or _difficulty >= GameDifficulty.count():
 		_difficulty = GameDifficulty.Level.NORMAL
 
+	# 这套调教实测出来的车辆能力（极速 / 横向极限 / 制动极限）。
+	# 玩家车和 AI 车用同一套调教，所以两边能力同量级；
+	# 难度档只在这之上再叠一层倍率（见 _apply_capability 的调用处）。
+	var cap := VehicleTuning.capability(_tuning_id)
+
 	# 胎痕收集器：所有车共用一个 MultiMesh（整个场景一个 draw call）。
 	# 先清空 —— 换图 / 重开比赛时上一场的痕不能留着。
 	if tire_marks == null:
@@ -1044,10 +1086,11 @@ func _build_cars() -> void:
 	tire_marks.set_tint(lib.tire_tint)
 	tire_marks.clear_marks()
 
-	player = CarFactory.build_car(lib, _car_model, "PlayerCar") as RallyCar
+	player = CarFactory.build_car(lib, _car_model, "PlayerCar", _tuning_id) as RallyCar
 	player.is_player = true
 	player.tire_marks = tire_marks
 	player.grip = RallyCar.DEFAULT_GRIP
+	_apply_capability(player, cap)
 	var start_idx := path.start_index
 	var sp := path.points[start_idx]
 	var stan := path.tangent_at(start_idx)
@@ -1066,6 +1109,9 @@ func _build_cars() -> void:
 		# 演示 / 截图用的是一套保守参数，真实玩家可以用 R 键复位。
 		demo.max_speed = 24.0
 		demo.safety_factor = 0.80
+		# 演示车开的就是玩家车 —— 橡皮筋会拿「玩家进度」跟「自己进度」比，
+		# 等于自己追自己，必须关掉。
+		demo.rubber_band_enabled = false
 		add_child(demo)
 		_demo_driver = demo
 
@@ -1080,22 +1126,31 @@ func _build_cars() -> void:
 		var spec := _ai_car_spec(i)
 		var model := CarModel.get_model(str(spec["model"]),
 			float(spec.get("yaw", 0.0)))
-		var car := CarFactory.build_car(lib, model, "AICar%d" % i) as RallyCar
+		var car := CarFactory.build_car(lib, model, "AICar%d" % i, _tuning_id) as RallyCar
 		car.is_player = false
 		car.tire_marks = tire_marks
 		# 轮胎按难度给：grip 和横向能力 / 制动能力必须同步改，
 		# 否则 AI 会按旧能力限速，在新能力下显得过于保守（见 GameDifficulty）。
 		car.grip = GameDifficulty.ai_grip(_difficulty)
-		car.max_lateral_accel = GameDifficulty.ai_lat_accel(_difficulty)
-		car.max_brake_decel = GameDifficulty.ai_brake_decel(_difficulty)
+		# 能力先取这套调教的实测值，再乘难度档的**倍率**：
+		# 难度档存的是绝对值（按漂移调教标的），直接用会在别的调教里限错速。
+		_apply_capability(car, cap)
+		car.max_lateral_accel *= GameDifficulty.ai_lat_accel_ratio(_difficulty)
+		car.max_brake_decel *= GameDifficulty.ai_brake_decel_ratio(_difficulty)
 		car.place_on_ground(Vector3(ap.x, 0, ap.z), _place_y(ap.x, ap.z), atan2(-atan.x, -atan.z),
 			path.surface_normal(idx))
 		add_child(car)
 		var drv := AIDriver.new()
 		drv.setup(car, path.build_route(_ai_take(i)))
-		drv.max_speed = GameDifficulty.ai_max_speed(_difficulty) \
-			+ float(i) * GameDifficulty.ai_spread(_difficulty)
+		# 直线极速上限按**这套调教自己的极速**给（难度档只给倍率）：
+		# 越野调教的车极速跟街机调教差很远，写死绝对值就会一头快一头慢。
+		drv.max_speed = float(cap["top_speed"]) * GameDifficulty.ai_max_speed_ratio(_difficulty) \
+			+ float(i) * float(cap["top_speed"]) * GameDifficulty.ai_spread_ratio(_difficulty)
 		drv.safety_factor = GameDifficulty.ai_safety(_difficulty)
+		# 橡皮筋：AI 按与玩家的赛道进度差微调速度，把圈速差收窄。
+		# 进度口径跟名次一致（圈数 + 圈内比例）。
+		drv.player_progress_provider = Callable(self, "_player_race_progress")
+		drv.progress_length = path.total_length
 		add_child(drv)
 		ai_cars.append(car)
 		ai_drivers.append(drv)

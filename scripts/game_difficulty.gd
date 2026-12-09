@@ -3,13 +3,14 @@ extends RefCounted
 ## 难度档位表：每一档 = AI 的驾驶参数（直线极速上限 + 弯道安全系数 + 轮胎）。
 ##
 ## 为什么难度只动 AI、不动玩家车：
-##   玩家车极速 47 m/s，AI 默认上限 26 m/s —— 玩家车本来就占优，
+##   默认调教下玩家车极速 36.5 m/s，AI 中等档上限 20.2 m/s —— 玩家车本来就占优，
 ##   「自己开得爽」是这个游戏的核心。难度天然就是「对手强度」这条轴。
 ##   要动玩家车的话，出生贴合 / 车辆稳定性 / AI 限速模型三套物理门禁
 ##   全得跟着重新校准，代价和收益不成比例。
 ##
 ## 三档的圈速（沙漠图实测，走全部分叉，见 tools/test_ai_safety.gd 的「难度档位验收」）：
-##   简单 ≈ 55 s   中等 ≈ 44 s   困难 ≈ 42 s
+##   简单 ≈ 67 s   中等 ≈ 52 s   困难 ≈ 48 s
+##   （这是**默认调教（街机）**下的数；换调教会整体平移 —— AI 的能力跟着车的能力走）
 ##
 ## 调参是量出来的，不是拍的。扫描表在 tools/tune_ai_tier.gd
 ## （make tune_ai_tier 跑：极速上限 × 安全系数 × grip 的全表）。
@@ -35,6 +36,21 @@ extends RefCounted
 ## 基准值（grip = 1.0 实测）：a_lat = 16.0 m/s²，a_brake = 10.0 m/s²。
 
 enum Level { EASY, NORMAL, HARD }
+
+## 难度档的数值是**相对量**：这里写的是「漂移调教那台车」的绝对值，
+## 实际生效时按**玩家选的那套引擎调教**的实测能力等比缩放
+## （见 ai_max_speed_ratio / ai_lat_accel_ratio / ai_brake_decel_ratio）。
+##
+## 为什么不能继续写死绝对值：玩家可以选任何一套调教，车的能力差很远
+## （街机调教极速高一截，越野调教车重 4536 kg、横向极限低得多）。
+## AI 拿漂移调教的旧数字去限速，就会「按错的车能力开」——
+## 要么在越野调教里狂打滑，要么在街机调教里慢得像在爬。
+##
+## 基准（漂移调教实测值）：
+##   极速 47.0 m/s、横向 16.0 m/s²、制动 10.0 m/s²
+const REFERENCE_TOP_SPEED := 47.0
+const REFERENCE_LAT_ACCEL := 16.0
+const REFERENCE_BRAKE_DECEL := 10.0
 
 ## 每档：
 ##   label           菜单里显示的名字（i18n key）
@@ -107,3 +123,26 @@ static func ai_lat_accel(level: int) -> float:
 ## AI 车的制动减速度上限 (m/s²)。跟 ai_grip 配套，别单独改。
 static func ai_brake_decel(level: int) -> float:
 	return float(tier(level)["ai_brake_decel"])
+
+
+## AI 直线极速上限相对**这套调教**自身极速的倍率。
+##
+## 调教换了（街机 / 越野…）车的能力差很远，绝对值不能照抄，
+## 所以难度只给倍率，绝对值由调教自己的实测能力决定。
+static func ai_max_speed_ratio(level: int) -> float:
+	return float(tier(level)["ai_max_speed"]) / REFERENCE_TOP_SPEED
+
+
+## AI 横向能力相对这套调教实测横向极限的倍率
+static func ai_lat_accel_ratio(level: int) -> float:
+	return float(tier(level)["ai_lat_accel"]) / REFERENCE_LAT_ACCEL
+
+
+## AI 制动能力相对这套调教实测制动极限的倍率
+static func ai_brake_decel_ratio(level: int) -> float:
+	return float(tier(level)["ai_brake_decel"]) / REFERENCE_BRAKE_DECEL
+
+
+## 同一档里 AI 之间的速度差（相对这套调教的极速）
+static func ai_spread_ratio(level: int) -> float:
+	return float(tier(level)["ai_spread"]) / REFERENCE_TOP_SPEED

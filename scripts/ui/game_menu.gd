@@ -193,11 +193,16 @@ var _control_buttons: Dictionary = {}
 var _graphics_value_buttons: Array[Button] = []
 ## 图形页：左边那列设置项名字
 var _graphics_name_labels: Array[Label] = []
+## 分组小标题（选车页预览面板底部的「引擎调教」那行）：语言切换时要跟着刷文字
+var _group_labels: Array[Label] = []
+## 引擎调教的按钮（排在选车页右侧预览面板的底部一行，不在 _buttons 表里）
+var _tuning_buttons: Array[Button] = []
 
 ## 当前选择结果
 var _mode_id := "race"
 var _car_id := str(CARS[0]["id"])
 var _map_id := "desert"
+var _tuning_id := VehicleTuning.default_id()   ## 引擎调教（VehicleTuning 的 id）
 var _car_preview: CarPreview = null   ## 选车页右侧的车模预览
 var _map_preview: MapPreview = null   ## 选地图页右侧的路线预览
 
@@ -213,6 +218,8 @@ func _ready() -> void:
 		# 不设 ALWAYS 就再也收不到 Esc —— 开了就关不掉，只能靠鼠标点「继续」。
 		process_mode = Node.PROCESS_MODE_ALWAYS
 	_gi = _find_input()
+	# 上次选的引擎调教（写盘了）：开菜单就带着上次那套
+	_tuning_id = GameSettings.get_tuning()
 	_build_theme()
 	_build_ui()
 	if mode == Mode.PAUSE:
@@ -306,6 +313,8 @@ func _build_ui() -> void:
 	_car_preview.name = "CarPreview"
 	_car_preview.confirm_pressed.connect(func() -> void: _push(Page.MAP))
 	_car_preview.back_pressed.connect(func() -> void: _pop())
+	# 引擎调教排在预览面板的底部一行（原来「返回 / 确定」的位置）
+	_car_preview.set_footer(_build_tuning_row())
 	_build_page(Page.CAR, "menu.car", _car_items(), false, false, false, _car_preview)
 	_map_preview = MapPreview.new()
 	_map_preview.name = "MapPreview"
@@ -421,6 +430,9 @@ func _build_page(page: int, page_title: String, options: Array, big: bool = fals
 		host.add_child(row)
 		var col := VBoxContainer.new()
 		col.add_theme_constant_override("separation", 8)
+		# 列表竖着居中：右边的预览面板比列表高很多（470），
+		# 列表顶对齐的话底下会空一大块，看着像没做完。
+		col.alignment = BoxContainer.ALIGNMENT_CENTER
 		row.add_child(col)
 		row.add_child(side_panel)
 		side_host = col
@@ -739,6 +751,10 @@ func _refresh_texts() -> void:
 	for p in _page_titles.keys():
 		var lbl := _page_titles[p] as Label
 		lbl.text = I18n.t(str(lbl.get_meta("i18n_key", "")))
+	for lbl in _group_labels:
+		var key := str(lbl.get_meta("i18n_key", ""))
+		if not key.is_empty():
+			lbl.text = I18n.t(key)
 	if _title:
 		_title.text = I18n.t(str(_title.get_meta("i18n_key", "game.title")))
 	if _subtitle:
@@ -750,6 +766,9 @@ func _refresh_texts() -> void:
 		_car_preview.refresh_texts()
 	if _map_preview != null:
 		_map_preview.refresh_texts()
+	# 引擎调教的按钮也在预览面板里，同样不在 _buttons 表里
+	for b in _tuning_buttons:
+		b.text = I18n.t(str(b.get_meta("i18n_key", "")))
 	# 动态页（控制 / 难度 / 语言）自己重建一遍
 	_refresh_dynamic(_stack[_stack.size() - 1])
 	# 选车 / 选地图页的勾是拼在文字里的，刷完文字要重新拼一次
@@ -872,6 +891,51 @@ func _car_items() -> Array:
 	return out
 
 
+## 引擎调教那一行：预览面板底部的一排四个 toggle 按钮。
+##
+## 摆在那儿（而不是车列表底下竖着四行）的理由：
+##   跟着车模看 —— 选完车顺手就换一套调教，不用在两列之间来回找；
+##   排成一行 —— 竖着四行会把车列表往下挤，右边的预览面板也跟着长高。
+##
+## 按钮宽度**跟着文字走**（宽度传 0，让它按文字算最小宽度）：
+##   日文那套最长（「モンスタートラック」16 号字 144 px），
+##   四个等宽的按钮放不下就会截字（Godot 的 Button 默认 clip_text = true）。
+##   宽度跟着文字走之后：中文行 200 px、英文 331 px、日文 440 px，
+##   面板 480 px 一律放得下。
+func _build_tuning_row() -> Control:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 4)
+	box.alignment = BoxContainer.ALIGNMENT_CENTER
+
+	# 小标题：不然「街机 / 漂移 / 拟真 / 越野」四个名字不知道是干什么的
+	var cap := Label.new()
+	cap.set_meta("i18n_key", "menu.tuning")
+	cap.text = I18n.t("menu.tuning")
+	cap.add_theme_font_size_override("font_size", 15)
+	cap.add_theme_color_override("font_color", TEXT_DIM)
+	cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(cap)
+	_group_labels.append(cap)
+
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	box.add_child(row)
+
+	_tuning_buttons.clear()
+	for id: String in VehicleTuning.ids():
+		var tid := id
+		var key := VehicleTuning.label_key(tid)
+		var b := MenuTheme.make_option_button(I18n.t(key), 0.0, 16, 34, 6)
+		b.set_meta("i18n_key", key)
+		# 「选中」用按钮自己的按下样式表示（跟车一样）
+		b.toggle_mode = true
+		b.pressed.connect(func() -> void: _select_tuning(tid))
+		row.add_child(b)
+		_tuning_buttons.append(b)
+	return box
+
+
 ## 选中一台车：打勾 + 预览切过去。**不翻页**。
 func _select_car(id: String) -> void:
 	_car_id = id
@@ -890,6 +954,13 @@ func _preview_car(id: String) -> void:
 			return
 
 
+## 选中一套引擎调教：立刻写盘，下次开赛直接用。
+func _select_tuning(id: String) -> void:
+	GameSettings.set_tuning(id)
+	_tuning_id = id
+	_refresh_car_page()
+
+
 ## 刷新选车页的「选中」标记：选中的那台按下去
 ##
 ## 用按钮自己的按下样式（强调色底 + 橙边）表示选中，
@@ -899,6 +970,10 @@ func _refresh_car_page() -> void:
 	for i in mini(btns.size(), CARS.size()):
 		var b := btns[i] as Button
 		b.button_pressed = str(CARS[i]["id"]) == _car_id
+	# 引擎调教的按钮在预览面板底部（不进 _buttons 表），单独刷按下态
+	var ids := VehicleTuning.ids()
+	for j in mini(ids.size(), _tuning_buttons.size()):
+		(_tuning_buttons[j] as Button).button_pressed = ids[j] == _tuning_id
 
 
 func _launch() -> void:
@@ -907,6 +982,7 @@ func _launch() -> void:
 		"car": _car_id,
 		"map": _map_id,
 		"difficulty": GameSettings.get_difficulty(),
+		"tuning": _tuning_id,
 	})
 
 

@@ -128,8 +128,12 @@ func _check_difficulty_applied() -> void:
 		_fail("没有 AI 驱动，难度无从验证")
 		return
 	var level := GameDifficulty.Level.HARD
-	var base := GameDifficulty.ai_max_speed(level)
-	var spread := GameDifficulty.ai_spread(level)
+	# AI 的极速上限是「这套调教的实测极速 × 难度倍率」（难度档存的是倍率），
+	# 所以期望值必须跟着这局实际用的调教算，不能写死漂移调教的绝对值。
+	var cap := VehicleTuning.capability(_main._tuning_id)
+	var top := float(cap["top_speed"])
+	var base := top * GameDifficulty.ai_max_speed_ratio(level)
+	var spread := top * GameDifficulty.ai_spread_ratio(level)
 	var safety := GameDifficulty.ai_safety(level)
 	var grip := GameDifficulty.ai_grip(level)
 	for i in _main.ai_drivers.size():

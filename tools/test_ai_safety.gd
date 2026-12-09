@@ -98,11 +98,14 @@ func _start_case() -> void:
 	var a_lat := 11.7
 	var a_brake := 11.7
 	if _phase == 1:
+		# 难度档给的是**倍率**，绝对值来自这套调教自己的实测能力
+		# （见 VehicleTuning.capability 与 GameDifficulty 的倍率换算）
+		var cap := VehicleTuning.capability(VehicleTuning.default_id())
 		sf = GameDifficulty.ai_safety(_tier)
-		ms = GameDifficulty.ai_max_speed(_tier)
+		ms = float(cap["top_speed"]) * GameDifficulty.ai_max_speed_ratio(_tier)
 		grip = GameDifficulty.ai_grip(_tier)
-		a_lat = GameDifficulty.ai_lat_accel(_tier)
-		a_brake = GameDifficulty.ai_brake_decel(_tier)
+		a_lat = float(cap["lat_accel"]) * GameDifficulty.ai_lat_accel_ratio(_tier)
+		a_brake = float(cap["brake_decel"]) * GameDifficulty.ai_brake_decel_ratio(_tier)
 
 	_car = CarFactory.build_default(_lib, "T")
 	_car.grip = grip
@@ -272,9 +275,14 @@ func _process(_delta: float) -> bool:
 			# 难度档位：每档都要能跑完、不打滑、不救援
 			_tier_laps.append(lap_time)
 			var names := ["简单", "中等", "困难"]
+			# 横向 g 那一列要印**这台车实际拿到的**横向能力
+			# （调教实测值 × 难度倍率），不是难度档里那个基准绝对值。
+			var cap := VehicleTuning.capability(VehicleTuning.default_id())
 			print("  %-4s   %6.1f   %5.2f   %5.2f   %5.2f   %7.1f s   %8.1f°   %3d   %s" % [
-				names[_tier], GameDifficulty.ai_max_speed(_tier), GameDifficulty.ai_safety(_tier),
-				GameDifficulty.ai_grip(_tier), GameDifficulty.ai_lat_accel(_tier) / G,
+				names[_tier], float(cap["top_speed"]) \
+					* GameDifficulty.ai_max_speed_ratio(_tier), GameDifficulty.ai_safety(_tier),
+				GameDifficulty.ai_grip(_tier), float(cap["lat_accel"]) \
+					* GameDifficulty.ai_lat_accel_ratio(_tier) / G,
 				lap_time, _slip_max, rescues, "✓ 安全" if ok else "✗ 打滑/救援"])
 			if not ok:
 				_bad += 1

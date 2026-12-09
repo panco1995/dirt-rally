@@ -14,6 +14,9 @@ class_name MapPreview
 ## 「确定」按钮的摆放理由跟车模预览一样：放在预览面板里，选完视线不用挪窝。
 ## 「返回」跟它并排（见 CarPreview 里的说明）：左边的地图列表没有放「返回」的位置，
 ## 两个按钮也都不进菜单的 _buttons 表，免得把「第几个按钮 = 第几张图」弄错位。
+##
+## 面板结构跟车模预览一致：顶部「返回 / 确定」→ 中间路线 → 底部路线长度。
+## 两个面板保持同样的宽度（480），选车页和选地图页来回切的时候右边不会跳。
 
 ## 展台底板跟菜单其它面板一个风格
 const BACKDROP := Color(0.05, 0.06, 0.08, 0.72)
@@ -28,9 +31,13 @@ const FINISH_MARK := Color(0.35, 0.92, 0.48)
 ## 路线线的粗细
 const EDGE_WIDTH := 11.0
 const ROAD_WIDTH := 6.0
-## 底部操作行的宽度：140 + 10（间距）+ 270 = 面板宽度 420
-const BACK_WIDTH := 140.0
-const CONFIRM_WIDTH := 270.0
+## 面板宽度：跟车模预览一致（480），两个页面来回切右边不跳
+const PANEL_WIDTH := 480.0
+## 面板高度：跟车模预览一致
+const PANEL_HEIGHT := 470.0
+## 顶部操作行的宽度：150 + 10（间距）+ 320 = 面板宽度 480
+const BACK_WIDTH := 150.0
+const CONFIRM_WIDTH := 320.0
 
 ## 点了「确定」——菜单接上这个信号去开赛
 signal confirm_pressed
@@ -53,7 +60,7 @@ var _canvas: Control = null
 
 
 func _ready() -> void:
-	custom_minimum_size = Vector2(420, 300)
+	custom_minimum_size = Vector2(PANEL_WIDTH, PANEL_HEIGHT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	var back := ColorRect.new()
@@ -62,7 +69,7 @@ func _ready() -> void:
 	back.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(back)
 
-	# 上图下按钮：路线 + 「返回 / 确定」
+	# 三段式：顶部「返回 / 确定」→ 中间路线 → 底部路线长度
 	var stack := VBoxContainer.new()
 	stack.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	# 底部留 8 px：按钮的样式本身带一点外扩，贴死底边会溢出展台底板
@@ -70,6 +77,23 @@ func _ready() -> void:
 	stack.add_theme_constant_override("separation", 10)
 	stack.alignment = BoxContainer.ALIGNMENT_CENTER
 	add_child(stack)
+
+	# 顶部操作行：「返回」+「确定」并排
+	var actions := HBoxContainer.new()
+	actions.add_theme_constant_override("separation", 10)
+	stack.add_child(actions)
+
+	var back_btn := MenuTheme.make_option_button(I18n.t("menu.back"), BACK_WIDTH, 24, 46)
+	back_btn.set_meta("i18n_key", "menu.back")
+	back_btn.pressed.connect(func() -> void: back_pressed.emit())
+	actions.add_child(back_btn)
+	back_button = back_btn
+
+	var confirm := MenuTheme.make_option_button(I18n.t("menu.confirm"), CONFIRM_WIDTH, 24, 46)
+	confirm.set_meta("i18n_key", "menu.confirm")
+	confirm.pressed.connect(func() -> void: confirm_pressed.emit())
+	actions.add_child(confirm)
+	confirm_button = confirm
 
 	# 路线画在这层上（自己 draw），不占布局
 	var canvas := Control.new()
@@ -87,23 +111,6 @@ func _ready() -> void:
 	_label.add_theme_font_size_override("font_size", 18)
 	_label.add_theme_color_override("font_color", Color(0.78, 0.84, 0.9))
 	stack.add_child(_label)
-
-	# 底部操作行：「返回」+「确定」并排
-	var actions := HBoxContainer.new()
-	actions.add_theme_constant_override("separation", 10)
-	stack.add_child(actions)
-
-	var back_btn := MenuTheme.make_option_button(I18n.t("menu.back"), BACK_WIDTH, 24, 46)
-	back_btn.set_meta("i18n_key", "menu.back")
-	back_btn.pressed.connect(func() -> void: back_pressed.emit())
-	actions.add_child(back_btn)
-	back_button = back_btn
-
-	var confirm := MenuTheme.make_option_button(I18n.t("menu.confirm"), CONFIRM_WIDTH, 24, 46)
-	confirm.set_meta("i18n_key", "menu.confirm")
-	confirm.pressed.connect(func() -> void: confirm_pressed.emit())
-	actions.add_child(confirm)
-	confirm_button = confirm
 
 
 ## 语言换了：把两个按钮的文字按新语言重刷一遍。

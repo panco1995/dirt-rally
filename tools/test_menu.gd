@@ -218,6 +218,7 @@ func _run_checks() -> void:
 	_check_reset_persistence()
 	_check_default_bindings()
 	_check_difficulty()
+	_check_tuning()
 	_check_graphics()
 
 
@@ -257,7 +258,7 @@ func _check_option_labels() -> void:
 func _check_pages_exist() -> void:
 	var expect := [GameMenu.Page.MAIN, GameMenu.Page.MODE, GameMenu.Page.CAR, GameMenu.Page.MAP,
 		GameMenu.Page.SETTINGS, GameMenu.Page.CONTROLS, GameMenu.Page.DIFFICULTY,
-		GameMenu.Page.GRAPHICS, GameMenu.Page.LANGUAGE]
+			GameMenu.Page.GRAPHICS, GameMenu.Page.LANGUAGE]
 	var missing: Array[int] = []
 	for p in expect:
 		if not _menu._pages.has(p):
@@ -282,11 +283,14 @@ func _check_button_counts() -> void:
 			_fail("页面 %d 应有 %d 个按钮，实际 %d" % [page, want, got])
 			return
 
-	# 选车页单独比：期望值直接来自 CARS 表，加一辆车不用改门禁
+	# 选车页单独比：期望值直接来自 CARS 表，加一辆车不用改门禁。
+	# 引擎调教的那四个按钮不在列表里（排在右侧预览面板的底部一行），
+	# 所以这里仍然只是 CARS 的条目数。
 	var car_want := GameMenu.CARS.size()
 	var car_got := _btns(GameMenu.Page.CAR).size()
 	if car_got != car_want:
-		_fail("选车页应有 %d 个按钮（= CARS 的条目数），实际 %d" % [car_want, car_got])
+		_fail("选车页应有 %d 个按钮（= CARS 的条目数 + 调教数），实际 %d" % [
+			car_want, car_got])
 		return
 	# 地图页单独比：期望值直接来自 MAPS 表，加一张图不用改门禁
 	var map_want := GameMenu.MAPS.size()
@@ -710,6 +714,61 @@ func _check_difficulty() -> void:
 ## 最后一条是重点：设置写进盘了但没套到 Environment / 太阳光 / 视口上，
 ## 是这类功能最容易出的错 —— 菜单上的数字在变，画面一点没变，
 ## 玩家完全看不出来（门禁要是只查「存进去了」，这种错会一路漏到发布）。
+## 引擎调教：四套调教都能存能读，未知 id 要回落到默认。
+##
+## 这条门禁守的是「玩家选的那套调教真的会传到车上」这条链路的前半段：
+## 选了不写盘 / 写盘了读不回来，玩家下次开赛就开的是另一台车。
+func _check_tuning() -> void:
+	var ids := VehicleTuning.ids()
+	if ids.size() < 2:
+		_fail("引擎调教表只有 %d 项" % ids.size())
+		return
+	for id in ids:
+		GameSettings.set_tuning(id)
+		if GameSettings.get_tuning() != id:
+			_fail("调教 %s 保存 / 读取不对" % id)
+			return
+	_ok("%d 套引擎调教都能持久化" % ids.size())
+
+	# 存了不认识的 id，必须回落到默认调教，不能让车建不出来
+	GameSettings.set_tuning("__not_a_tuning__")
+	if GameSettings.get_tuning() != VehicleTuning.default_id():
+		_fail("不认识的调教 id 没有回落到默认调教")
+		return
+	_ok("不认识的调教 id 会回落到默认调教")
+
+	# 菜单上的调教按钮（预览面板底部那一行）点了要真的选中 + 写盘
+	#
+	# 按钮不在 _buttons 表里（跟「返回 / 确定」一样住在预览面板里），
+	# 接线接错了的话界面看上去就是「点了没反应」，没门禁盯着就会一路漏出去。
+	_menu.goto_page("car")
+	var btns: Array = _menu._tuning_buttons
+	if btns.size() != ids.size():
+		_fail("预览面板底部的调教按钮应有 %d 个，实际 %d" % [ids.size(), btns.size()])
+		return
+	var pick := ids[ids.size() - 1]
+	var idx := ids.find(pick)
+	(btns[idx] as Button).pressed.emit()
+	if _menu._tuning_id != pick:
+		_fail("点了调教按钮 %s，选中的却是 %s" % [pick, _menu._tuning_id])
+		return
+	if GameSettings.get_tuning() != pick:
+		_fail("点了调教按钮 %s，盘上存的却是 %s" % [pick, GameSettings.get_tuning()])
+		return
+	if not (btns[idx] as Button).button_pressed:
+		_fail("选中的调教 %s 按钮没有按下态" % pick)
+		return
+	for i in btns.size():
+		if i == idx:
+			continue
+		if (btns[i] as Button).button_pressed:
+			_fail("只有一套调教该是选中态，但第 %d 个按钮也是按下的" % i)
+			return
+	_ok("点预览面板底部的调教按钮 = 选中它 + 写盘（%s）" % pick)
+	GameSettings.set_tuning(VehicleTuning.default_id())
+	_menu._refresh_car_page()
+
+
 func _check_graphics() -> void:
 	_menu.goto_page("graphics")
 	var n := GraphicsSettings.count()

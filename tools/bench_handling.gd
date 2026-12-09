@@ -23,6 +23,11 @@ const TOP_SPEED_FRAMES := 900      ## 极速用例的加速时长（900 帧 = 15
 const REVERSE_FRAMES := 600        ## 倒车用例的时长（600 帧 = 10 s，足够退到稳态）
 const KMH_100 := 27.7778           ## 100 km/h 的 m/s
 const KMH_20 := 5.5556             ## 20 km/h 的 m/s（倒车加速用时按它量）
+## 横向极限只认车还跟得住的档位：侧滑角超过这个数就是已经打滑了，那档不算。
+const MAX_TRACK_SLIP := 12.0
+## 横向极限还要车**真的跑到了**目标速度：没跑到的那档（车太慢，
+## 还在加速）测出来的是「加速中的转弯」，不是稳态过弯，不算数。
+const REACHED_SPEED_RATIO := 0.9
 
 const TESTS := [
 	{"mode": "极速"},
@@ -74,6 +79,12 @@ func _initialize() -> void:
 	# 不设就用默认车型。各台车的轮距 / 轮半径不一样，抓地力也会不一样，
 	# AI 的限速常数得按最差的那台来。
 	var car_path := OS.get_environment("BENCH_CAR")
+	# BENCH_TUNING 环境变量指定测哪套引擎调教（VehicleTuning 的 id）。
+	# 不设就用默认调教。调教换了车的能力就变了，
+	# AI 的限速常数（GameDifficulty 的参考值）得重新量。
+	var tuning := OS.get_environment("BENCH_TUNING")
+	if tuning.is_empty():
+		tuning = VehicleTuning.default_id()
 	var car_model: CarModel = null
 	if not car_path.is_empty():
 		# 朝向靠 yaw 转正（各家车模的车头朝向不一样）
@@ -84,11 +95,12 @@ func _initialize() -> void:
 			yaw = -90.0
 		car_model = CarModel.get_model(car_path, yaw)
 	if car_model == null:
-		_car = CarFactory.build_default(lib, "H")
+		_car = CarFactory.build_default(lib, "H", tuning)
 	else:
-		_car = CarFactory.build_car(lib, car_model, "H")
+		_car = CarFactory.build_car(lib, car_model, "H", tuning)
 	_car.place_on_ground(Vector3.ZERO, 0.0, 0.0)
 	root.add_child(_car)
+	print("调教：%s   车模：%s" % [tuning, car_path if not car_path.is_empty() else "默认"])
 
 
 func _cur() -> Dictionary:
@@ -255,7 +267,13 @@ func _begin_case() -> void:
 	_car.reset_to(Vector3(0, -RallyCar.REST_SAG, 0), 0.0)
 	_car.linear_velocity = Vector3.ZERO
 	_car.grip = _opt("grip", DEFAULT_GRIP)
-	_car.max_steering_angle = _opt("steer_max", DEFAULT_STEER_MAX)
+	# 转角上限：只有用例**显式给了**才覆盖。
+	#
+	# 之前这里无条件写死 1.2（漂移调教的转角），于是测别的调教时
+	# 把人家自己的转角上限顶掉了 —— 怪物卡车（0.5 rad）被当成 1.2 rad 来测，
+	# 转得过多、轮胎早就打滑了，测出来的横向 g 是假的。
+	if _cur().has("steer_max"):
+		_car.max_steering_angle = float(_cur()["steer_max"])
 	_path = 0.0
 	_last_pos = _car.global_position
 	_y0 = _car.global_position.y
@@ -332,4 +350,46 @@ func _report() -> void:
 			continue
 		print("  %7.0f N   %6.1f m/s²   %7.2f m   %+6.3f m" % [
 			float(r["brake_force"]), float(r["decel"]), float(r["path"]), float(r["launch"])])
+
+	_capability()
 	quit()
+
+
+## 引擎调教能力汇总 —— AI 限速模型的四个输入。
+##
+## 横向极限**只认车还跟得住的档位**（侧滑角 ≤ MAX_TRACK_SLIP）：
+## 车已经在打滑的时候，横向 g 是虚的（怪物卡车在 22 m/s 能报出 2.69 g，
+## 那是车横着在转，侧滑角 42°，不是过弯）。
+## 拿这种数去算 AI 的弯道限速，AI 每一弯都在打转。
+##
+## 制动取实测值 × 0.7：AI 的刹车输入封顶就是 0.7（见 AIDriver.BRAKE_CAP），
+## 那是它真正能用上的减速度。
+func _capability() -> void:
+	var top := 0.0
+	var accel := 0.0
+	var decel := 0.0
+	var lat := 0.0
+	var lat_slip := 0.0
+	for r in _results:
+		var mode := String(r["mode"])
+		if mode == "极速":
+			top = float(r["top_speed"])
+			accel = float(r["max_accel"])
+		elif mode == "刹车":
+			decel = float(r["decel"])
+		elif mode == "转向" and absf(float(r["grip"]) - 1.0) < 0.001:
+			# grip 1.0 才是基准胎（grip 1.2 那一档是「更好的胎」，不算）
+			var reached := float(r["speed"]) >= REACHED_SPEED_RATIO * float(r["target"])
+			if reached and float(r["slip"]) <= MAX_TRACK_SLIP and float(r["lat_g"]) > lat:
+				lat = float(r["lat_g"])
+				lat_slip = float(r["slip"])
+	var brake := decel * 0.7
+	print("")
+	print("=== 引擎调教能力（AI 限速模型的输入）===")
+	print("  极速            %6.1f m/s (%.0f km/h)" % [top, top * 3.6])
+	print("  峰值加速度      %6.1f m/s²" % accel)
+	print("  稳态横向极限    %6.1f m/s² (%.2f g)   侧滑角 %.1f° 时" % [
+		lat * G, lat, lat_slip])
+	print("  制动极限        %6.1f m/s²   (实测 %.1f × 0.7 刹车封顶)" % [brake, decel])
+	print("  → capability: top_speed %.1f, lat_accel %.1f, brake_decel %.1f, max_accel %.1f" % [
+		top, lat * G, brake, accel])

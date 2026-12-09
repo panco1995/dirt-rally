@@ -18,8 +18,15 @@ const G := 9.8
 
 ## 基准能力（grip = 1.0 时实测）：横向 16.0 m/s²、制动 10.0 m/s²。
 ## grip 提高 → 轮胎摩擦系数等比提高 → 能力也等比提高，所以这两项都按 grip 缩放。
-const BASE_LAT_ACCEL := 16.0
-const BASE_BRAKE_DECEL := 10.0
+##
+## 这两个数**跟着当前默认调教走**（见 VehicleTuning.capability）：
+## 调教换了，车的横向 / 制动能力差很远，写死绝对值就扫出来一张没用的表。
+static func base_lat_accel() -> float:
+	return float(VehicleTuning.capability(VehicleTuning.default_id())["lat_accel"])
+
+
+static func base_brake_decel() -> float:
+	return float(VehicleTuning.capability(VehicleTuning.default_id())["brake_decel"])
 
 ## 扫描网格
 ##
@@ -73,7 +80,7 @@ func _initialize() -> void:
 
 	print("=== AI 难度档位调参扫描（沙漠图，走全部分叉）===")
 	print("  极速上限 × 安全系数 × grip；a_lat = %.1f×grip，a_brake = %.1f×grip" % [
-		BASE_LAT_ACCEL, BASE_BRAKE_DECEL])
+		base_lat_accel(), base_brake_decel()])
 	print("")
 	print("  极速    安全系数    grip    整圈用时   峰值侧滑角   最低速   救援   判定")
 	print("  " + "─".repeat(76))
@@ -84,7 +91,10 @@ func _start_case() -> void:
 	var n_sf := SAFETIES.size()
 	var n_ms := MAX_SPEEDS.size()
 	var sf: float = SAFETIES[i % n_sf]
-	var ms: float = MAX_SPEEDS[(i / n_sf) % n_ms]
+	# 极速上限按这套调教自己的极速缩放（基准调教 = 漂移，极速 47 m/s）
+	var speed_scale := float(VehicleTuning.capability(VehicleTuning.default_id())["top_speed"]) \
+		/ GameDifficulty.REFERENCE_TOP_SPEED
+	var ms: float = MAX_SPEEDS[(i / n_sf) % n_ms] * speed_scale
 	var grip: float = GRIPS[i / (n_sf * n_ms)]
 	_cur_sf = sf
 	_cur_grip = grip
@@ -98,8 +108,8 @@ func _start_case() -> void:
 
 	_car = CarFactory.build_default(_lib, "T")
 	_car.grip = grip
-	_car.max_lateral_accel = BASE_LAT_ACCEL * grip
-	_car.max_brake_decel = BASE_BRAKE_DECEL * grip
+	_car.max_lateral_accel = base_lat_accel() * grip
+	_car.max_brake_decel = base_brake_decel() * grip
 	_car.place_on_ground(Vector3(p.x, 0, p.z), gy, atan2(-tan.x, -tan.z), _path.surface_normal(idx))
 	root.add_child(_car)
 

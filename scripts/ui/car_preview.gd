@@ -10,25 +10,37 @@ class_name CarPreview
 ## 换车不卡：单台车模的加载和拆分只要 8~11 ms（当时实测七台共 62 ms），
 ## 所以切焦点时直接换，不用预加载也不用转圈。
 ##
-## 「确定」按钮放在预览面板里（车下方），不在列表末尾：
-##   鼠标：点列表里的车 = 选中它（打勾），点车下方的「确定」= 下一步。
+## 「确定 / 返回」放在预览面板里，不在左边的列表末尾：
+##   鼠标：点列表里的车 = 选中它（打勾），点面板上的「确定」= 下一步。
 ##   列表末尾放确定按钮的话，鼠标要点完列表再移到右边才找得到；
-##   放预览下面，选完车视线不用挪窝就能点。
+##   放预览这边，选完车视线不用挪窝就能点。
 ##   键盘：列表里按 Tab 一下就到「返回 / 确定」，不用按 9 次下方向键。
-##
-## 「返回」也放在这一行（跟「确定」并排），不在左边的列表末尾：
-##   列表已经顶到屏幕底了（9 辆车），再塞一个按钮会把最后一项挤出去。
+##   列表顶到屏幕底的时候（车多的时候），再往列表里塞按钮会把最后一项挤出去。
 ##   这两个按钮都不在菜单的 _buttons 表里 —— 那张表是「下标 = CARS / MAPS 的下标」，
 ##   往里追加按钮会把「点第几个按钮 = 第几台车」的对应关系弄错位。
+##
+## 面板从上到下三段：
+##   顶部   「返回 / 确定」并排
+##   中间   3D 视口（车模展台）
+##   底部   插槽：菜单把「引擎调教」那一排四个按钮塞进来
+## 「返回 / 确定」挪到顶部，是因为底部那一行让给调教了
+## （调教跟着车模看，选完车顺手就换一套）。
 
 ## 展台转速（弧度 / 秒）。慢一点，看得清细节。
 const SPIN_SPEED := 0.5
-## 底部操作行的宽度：140 + 10（间距）+ 270 = 面板宽度 420
-const BACK_WIDTH := 140.0
-const CONFIRM_WIDTH := 270.0
-## 视口分辨率（会被 SubViewportContainer 缩放到实际大小）
-const VIEW_SIZE := Vector2i(420, 300)
-
+## 面板宽度。左边是车列表（440），右边是这个面板，中间 30 的间距 —— 440+30+480=950，
+## 1280 的窗口放得下（左右各留 140）。
+## 480 是量出来的：四套调教排一行，日文最长（「モンスタートラック」16 号字 144 px，
+## 加上内边距整行 440 px），480 放得下还有富余。
+const PANEL_WIDTH := 480.0
+## 面板高度：中间的 3D 视口留 ~330 px（顶部操作行 46 + 底部调教行 ~58 + 间距）
+const PANEL_HEIGHT := 470.0
+## 顶部操作行的宽度：150 + 10（间距）+ 320 = 面板宽度 480
+const BACK_WIDTH := 150.0
+const CONFIRM_WIDTH := 320.0
+## 视口分辨率：SubViewportContainer 的 stretch = true 会自动把视口尺寸
+## 对齐成容器的尺寸（1:1 显示，车不会被拉扁拉长），这里给的是初始值。
+const VIEW_SIZE := Vector2i(480, 330)
 ## 点了「确定」——菜单接上这个信号去翻下一页
 signal confirm_pressed
 ## 点了「返回」——菜单接上这个信号退回上一层
@@ -40,13 +52,15 @@ var confirm_button: Button = null
 var back_button: Button = null
 
 var _viewport: SubViewport
+var _footer: VBoxContainer           ## 底部插槽：引擎调教那一行塞在这
+var _pending_footer: Control = null ## 还没进树就先塞进来的内容（_ready 之后再挂）
 var _pivot: Node3D            ## 旋转支点：车挂在它下面，它绕 Y 转
 var _car: Node3D = null
 var _model: CarModel = null
 
 
 func _ready() -> void:
-	custom_minimum_size = Vector2(420, 300)
+	custom_minimum_size = Vector2(PANEL_WIDTH, PANEL_HEIGHT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	# 展台底板：半透明深色 + 细边框，跟菜单其它面板一个风格。
@@ -57,7 +71,7 @@ func _ready() -> void:
 	back.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(back)
 
-	# 上车下按钮：视口 + 「返回 / 确定」
+	# 三段式：顶部「返回 / 确定」→ 中间 3D 视口 → 底部插槽（引擎调教那一行）
 	var stack := VBoxContainer.new()
 	stack.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	# 底部留 8 px：按钮的样式本身带一点外扩，贴死底边会溢出展台底板
@@ -65,6 +79,24 @@ func _ready() -> void:
 	stack.add_theme_constant_override("separation", 10)
 	stack.alignment = BoxContainer.ALIGNMENT_CENTER
 	add_child(stack)
+
+	# 顶部操作行：「返回」+「确定」并排
+	var actions := HBoxContainer.new()
+	actions.add_theme_constant_override("separation", 10)
+	stack.add_child(actions)
+
+	var back_btn := MenuTheme.make_option_button(I18n.t("menu.back"), BACK_WIDTH, 24, 46)
+	back_btn.set_meta("i18n_key", "menu.back")
+	back_btn.pressed.connect(func() -> void: back_pressed.emit())
+	actions.add_child(back_btn)
+	back_button = back_btn
+
+	# 「确定」按钮：选完车按它才进下一页
+	var confirm := MenuTheme.make_option_button(I18n.t("menu.confirm"), CONFIRM_WIDTH, 24, 46)
+	confirm.set_meta("i18n_key", "menu.confirm")
+	confirm.pressed.connect(func() -> void: confirm_pressed.emit())
+	actions.add_child(confirm)
+	confirm_button = confirm
 
 	# 视口容器：把视口纹理铺满本控件
 	var holder := SubViewportContainer.new()
@@ -135,23 +167,27 @@ func _ready() -> void:
 	_pivot.rotation.y = deg_to_rad(140.0)
 	_viewport.add_child(_pivot)
 
-	# 底部操作行：「返回」+「确定」并排
-	var actions := HBoxContainer.new()
-	actions.add_theme_constant_override("separation", 10)
-	stack.add_child(actions)
+	# 底部插槽：菜单把「引擎调教」那一排按钮塞进来
+	# （GameMenu._build_tuning_row）。空着也不影响 —— 面板只是矮一截。
+	_footer = VBoxContainer.new()
+	_footer.add_theme_constant_override("separation", 4)
+	_footer.alignment = BoxContainer.ALIGNMENT_CENTER
+	stack.add_child(_footer)
+	# 面板还没进树的时候菜单就把内容塞过来了（set_footer 先存着）
+	if _pending_footer != null:
+		_footer.add_child(_pending_footer)
+		_pending_footer = null
 
-	var back_btn := MenuTheme.make_option_button(I18n.t("menu.back"), BACK_WIDTH, 24, 46)
-	back_btn.set_meta("i18n_key", "menu.back")
-	back_btn.pressed.connect(func() -> void: back_pressed.emit())
-	actions.add_child(back_btn)
-	back_button = back_btn
 
-	# 「确定」按钮：选完车按它才进下一页
-	var confirm := MenuTheme.make_option_button(I18n.t("menu.confirm"), CONFIRM_WIDTH, 24, 46)
-	confirm.set_meta("i18n_key", "menu.confirm")
-	confirm.pressed.connect(func() -> void: confirm_pressed.emit())
-	actions.add_child(confirm)
-	confirm_button = confirm
+## 菜单把额外内容塞进面板底部那一行。
+func set_footer(control: Control) -> void:
+	if control == null:
+		return
+	if _footer == null:
+		# 面板还没进树（_ready 没跑），先存着，等 _ready 建好插槽再挂
+		_pending_footer = control
+		return
+	_footer.add_child(control)
 
 
 ## 语言换了：把两个按钮的文字按新语言重刷一遍。

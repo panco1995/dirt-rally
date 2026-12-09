@@ -37,6 +37,24 @@ static func set_difficulty(d: int) -> void:
 	save_config(cfg)
 
 
+## 引擎调教（VehicleTuning 的 id）。
+## 读不到 / 认不出来的 id 一律回落到默认调教。
+static func get_tuning() -> String:
+	var cfg := load_config()
+	var v := str(cfg.get_value("tuning", "id", VehicleTuning.default_id()))
+	if not VehicleTuning.ids().has(v):
+		return VehicleTuning.default_id()
+	return v
+
+
+static func set_tuning(id: String) -> void:
+	if not VehicleTuning.ids().has(id):
+		id = VehicleTuning.default_id()
+	var cfg := load_config()
+	cfg.set_value("tuning", "id", id)
+	save_config(cfg)
+
+
 ## 界面语言。默认英文（见 I18n.DEFAULT_LANG）。
 ## 这里只管存，不校验 —— 支持哪些语言由 I18n 说了算（那边不能反过来引用
 ## GameSettings，否则两个脚本会互相引用、编译期成环）。

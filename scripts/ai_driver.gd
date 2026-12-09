@@ -23,6 +23,43 @@ var _stuck_timer := 0.0    ## 低速持续时间，用于触发自动救援
 var _parked := false       ## 车是否已被本驱动驻车（倒计时期间）
 var recoveries := 0        ## 自动救援次数（诊断用）
 var _speed_profile := PackedFloat32Array()   ## 每个赛道采样点的目标速度 (m/s)
+## 物理上限剖面：同一套公式，但安全系数放宽、直线不限速。
+## 橡皮筋最多把目标速度拉到这条线上（不许超过轮胎抓得住的极限）。
+var _limit_profile := PackedFloat32Array()
+
+## ── 橡皮筋（Rubber Banding）──
+##
+## 为什么要有：玩家可以选任何一套引擎调教（街机 / 漂移 / 拟真 / 越野），
+## 车的极限差得远。AI 要是按一套写死的参数跑，就会出现「玩家开越野调教、
+## AI 开漂移调教」这种对不上的比赛 —— 圈速差一大截，比赛就没了意义。
+## 橡皮筋就是用来把这个差收窄的。
+##
+## 做法：目标速度 = 难度基准剖面 × 橡皮筋系数，再用物理上限剖面封顶
+## （不许超过抓地极限，否则 AI 直接滑出去）。
+## 系数由**玩家与 AI 的赛道进度差**决定：
+##   玩家领先 → AI 落后 → 提速（最多 +BAND_UP）
+##   AI 领先   → 玩家落后 → 收油（最多 -BAND_DOWN）
+##   差距在死区内 → 不动（贴身缠斗时来回抖动最难看）
+##
+## 进度口径跟名次完全一致（圈数 + 圈内比例），所以橡皮筋不会把名次算乱。
+var rubber_band_enabled := true
+## 玩家的赛道进度提供者。main.gd 注入（返回圈数 + 圈内比例）。
+var player_progress_provider: Callable = Callable()
+## 一圈多长（米）：把进度差换算成米用。注入的是**主线**长度。
+var progress_length := 1000.0
+var _band := 1.0
+
+## 差距在这个范围内不调整（米）。
+const BAND_DEAD_ZONE := 25.0
+## 差距到这个值时，橡皮筋拉到满。
+const BAND_RANGE := 150.0
+## 落后时最多提速多少（比例）。
+const BAND_UP := 0.22
+## 超前时最多收油多少（比例）。
+const BAND_DOWN := 0.15
+## 橡皮筋拉满时的安全系数倍率（物理上限剖面用）。
+## 不给到 1.0：安全系数 1.0 就是「刚好贴住抓地极限」，再高就滑。
+const BAND_CEILING := 1.2
 
 ## ── 前车避让 ──
 ## AI 之间是会互相碰撞的（都在 layer 1），但寻线逻辑原本完全不知道有车。
@@ -89,28 +126,37 @@ func _ready() -> void:
 
 ## 用「车辆物理能力 + 赛道几何」算整条赛道的目标速度剖面。
 ##
-## 三遍：
+## 算两条：
+##   _speed_profile 难度基准：安全系数 = 难度档的值，直线上限 = 难度档的极速
+##   _limit_profile 物理上限：安全系数放宽一点，直线不限速（车自己的极速）
+## 橡皮筋只能在「难度基准 × 系数」和「物理上限」之间取值，
+## 所以 AI 最多比平时快 BAND_UP，但不会快到抓不住地。
+func _build_speed_profile() -> void:
+	_speed_profile = _make_profile(safety_factor, minf(car.top_speed, max_speed))
+	_limit_profile = _make_profile(minf(1.0, safety_factor * BAND_CEILING), car.top_speed)
+
+
+## 三遍扫出一条剖面：
 ##   1) 逐点弯道限速  v = safety × √(横向极限 × cos(坡度) × 半径)
 ##   2) 反向遍（刹车）保证来得及刹进下一个弯：v[i] ≤ √(v[i+1]² + 2·可用减速度·ds)
 ##   3) 正向遍（加速）保证加速得上去：v[i] ≤ √(v[i-1]² + 2·可用加速度·ds)
-func _build_speed_profile() -> void:
+func _make_profile(safety: float, top: float) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
 	var n := route.sample_count if route != null else 0
-	_speed_profile.clear()
 	if n == 0 or car == null:
-		return
+		return out
 	var ds := route.spacing()
 	var a_lat := car.max_lateral_accel
 	var a_brake := car.max_brake_decel
 	var a_accel := car.max_accel
-	var top := minf(car.top_speed, max_speed)
 
 	# 1) 逐点弯道限速
 	for i in n:
 		var r := maxf(route.radius_profile[i], 1.0)
 		var grade := route.grade_profile[i]
 		var cos_slope := 1.0 / sqrt(1.0 + grade * grade)
-		var v := safety_factor * sqrt(a_lat * cos_slope * r)
-		_speed_profile.append(minf(v, top))
+		var v := safety * sqrt(a_lat * cos_slope * r)
+		out.append(minf(v, top))
 
 	# 2) 反向遍：刹车距离前瞻（上坡时可用减速度更大，下坡更小）
 	#    闭合路线绕回起点扫满 n 段；开放路线只扫 n-1 段（末端没有「下一个点」）
@@ -119,25 +165,70 @@ func _build_speed_profile() -> void:
 		var i := (n - k) % n
 		var j := (i + 1) % n
 		var a_dec := clampf(a_brake + G * route.grade_profile[i], 1.0, 60.0)
-		var cap := sqrt(_speed_profile[j] * _speed_profile[j] + 2.0 * a_dec * ds)
-		if _speed_profile[i] > cap:
-			_speed_profile[i] = cap
+		var cap := sqrt(out[j] * out[j] + 2.0 * a_dec * ds)
+		if out[i] > cap:
+			out[i] = cap
 
 	# 3) 正向遍：加速能力（上坡时更弱）
 	for k in range(1, n):
 		var i := k
 		var j := (i - 1 + n) % n
 		var a_acc := clampf(a_accel - G * route.grade_profile[i], 0.5, 60.0)
-		var cap := sqrt(_speed_profile[j] * _speed_profile[j] + 2.0 * a_acc * ds)
-		if _speed_profile[i] > cap:
-			_speed_profile[i] = cap
+		var cap := sqrt(out[j] * out[j] + 2.0 * a_acc * ds)
+		if out[i] > cap:
+			out[i] = cap
+	return out
 
 
-## 当前目标速度（取速度剖面）
+## 当前目标速度（取难度基准剖面）
 func target_speed_at(index: int) -> float:
 	if _speed_profile.is_empty():
 		return 12.0
 	return _speed_profile[index % _speed_profile.size()]
+
+
+## 物理上限（橡皮筋的上限）
+func limit_speed_at(index: int) -> float:
+	if _limit_profile.is_empty():
+		return target_speed_at(index)
+	return _limit_profile[index % _limit_profile.size()]
+
+
+## 当前橡皮筋系数（1.0 = 不调整）。公开是为了能直接测它。
+func band_factor() -> float:
+	return _band
+
+
+## 当前这一帧的目标速度：难度基准剖面 × 橡皮筋系数，再用物理上限封顶。
+##
+## 橡皮筋**只能在这两条线之间取值**：
+## 慢了是「故意收油等玩家」，快了是「敢贴着抓地极限开」，
+## 不会快到抓不住地。
+func current_target_speed(index: int) -> float:
+	return minf(limit_speed_at(index), target_speed_at(index) * _band)
+
+
+## 橡皮筋系数：按玩家与 AI 的赛道进度差算。
+##
+## 进度口径跟名次一致（圈数 + 圈内比例，见 progress()），
+## 所以 AI 追的是「离玩家还有多远」，不是「离赛道起点还有多远」。
+##
+## 公开是为了能直接测它 —— 系数要是永远算成 1，比赛就变成一边倒，
+## 而这种错肉眼看不出来。
+func update_band() -> void:
+	if not rubber_band_enabled or not player_progress_provider.is_valid():
+		_band = 1.0
+		return
+	var player_p := float(player_progress_provider.call())
+	var gap_m := (player_p - progress()) * progress_length
+	if gap_m > BAND_DEAD_ZONE:
+		# 玩家领先：AI 落后 → 提速
+		_band = 1.0 + BAND_UP * clampf((gap_m - BAND_DEAD_ZONE) / BAND_RANGE, 0.0, 1.0)
+	elif gap_m < -BAND_DEAD_ZONE:
+		# AI 领先：收油，等玩家追上来
+		_band = 1.0 - BAND_DOWN * clampf((-gap_m - BAND_DEAD_ZONE) / BAND_RANGE, 0.0, 1.0)
+	else:
+		_band = 1.0
 
 
 func _physics_process(delta: float) -> void:
@@ -159,6 +250,8 @@ func _physics_process(delta: float) -> void:
 	if _parked:
 		car.unpark()
 		_parked = false
+
+	update_band()
 
 	_timer -= delta
 	if _timer <= 0.0:
@@ -235,6 +328,9 @@ func _physics_process(delta: float) -> void:
 
 	# 目标速度直接取速度剖面：剖面里已经包含弯道限速、刹车前瞻与坡度修正
 	var target_speed := target_speed_at(target_index)
+
+	# 橡皮筋：落后就提速、超前就收油，但不许超过物理上限（超了就滑出去）
+	target_speed = current_target_speed(target_index)
 
 	# 车头歪了就限速：转向需要速度余量，但满舵 + 高速只会推头。
 	# 这一段必须放在 target_speed 定义之后。

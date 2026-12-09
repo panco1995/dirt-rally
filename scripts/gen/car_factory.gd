@@ -35,18 +35,13 @@ const CHASSIS_CLEARANCE := 0.38
 ## 路面类型。整张图只有泥土一种路面。
 const SURFACE_DIRT := "Dirt"
 
-## 漂移预设的基准值（见 addons/gevp/README.md 与上游的 drift_car.tscn）。
-## 齿比要按轮径折算时，用它们当基准。
-const PRESET_TIRE_RADIUS := 0.38
-## 最终传动比。上游漂移预设是 4.1 —— 那个数字配 0.38 m 的轮子能跑 345 km/h，
-## 本项目的车是泥土路面拉力赛，取 3.0（折算到本车轮径后极速 ~45 m/s）。
-const FINAL_DRIVE := 3.0
-## 倒挡比。与最终传动比同比例缩放（上游是 3.28 : 4.1）。
-const REVERSE_RATIO := 2.4
-
 
 ## 组装一台完整的车
-static func build_car(lib: MaterialLib, model: CarModel, car_name: String = "Car") -> RallyCar:
+##
+## tuning_id：引擎调教（见 VehicleTuning）。玩家车和 AI 车用同一套调教，
+## 所以两边的车能力天然同量级（难度档只在这之上再叠一层）。
+static func build_car(lib: MaterialLib, model: CarModel, car_name: String = "Car",
+		tuning_id: String = VehicleTuning.default_id()) -> RallyCar:
 	if model == null:
 		push_error("CarFactory.build_car：车模为空")
 		return null
@@ -64,7 +59,7 @@ static func build_car(lib: MaterialLib, model: CarModel, car_name: String = "Car
 	car.linear_damp = 0.0
 	car.angular_damp = 0.0
 
-	_apply_drift_preset(car, model)
+	VehicleTuning.apply(car, model, tuning_id)
 
 	# 碰撞盒：按车身的实际尺寸生成，但底面抬到固定的离地间隙（见 CHASSIS_CLEARANCE）
 	var bb := model.body_aabb
@@ -166,8 +161,9 @@ static func build_car(lib: MaterialLib, model: CarModel, car_name: String = "Car
 
 
 ## 用默认车型建一台车（测试 / 基准脚本用）
-static func build_default(lib: MaterialLib, car_name: String = "Car") -> RallyCar:
-	return build_car(lib, CarModel.get_model(DEFAULT_MODEL, DEFAULT_YAW), car_name)
+static func build_default(lib: MaterialLib, car_name: String = "Car",
+		tuning_id: String = VehicleTuning.default_id()) -> RallyCar:
+	return build_car(lib, CarModel.get_model(DEFAULT_MODEL, DEFAULT_YAW), car_name, tuning_id)
 
 
 ## 轮子节点名：GEVP 自己不关心名字，但调试时能一眼看出是哪个轮子。
@@ -175,128 +171,3 @@ static func _wheel_name(spec: CarModel.WheelSpec) -> String:
 	var axle := "F" if spec.front else "R"
 	var side := "L" if spec.left else "R"
 	return "Wheel%s%s" % [axle, side]
-
-
-## 把 GEVP 的参数铺到车上。
-##
-## 手感基准取 GEVP 的 **drift 预设**（见 addons/gevp/README.md）：
-## 转向辅助强、大转角、四驱可变扭矩分配 —— 甩尾容易、救得回来。
-##
-## 参数分三类：
-##   · 直接照抄预设的（变速箱、电机、稳定辅助…）
-##   · 按车模尺寸算的（轮胎半径、迎风面积）
-##   · 本项目特有的（路面只有泥土、重量分布按车模的轴距）
-static func _apply_drift_preset(car: RallyCar, model: CarModel) -> void:
-	# 轮胎半径按车模来（前后轴各算一个平均）
-	var front_r := _axle_radius(model, true)
-	var rear_r := _axle_radius(model, false)
-
-	# ── 转向 ──
-	car.steering_slip_assist = 0.5
-	car.countersteer_assist = 0.75
-	car.max_steering_angle = 1.2      ## 68°：漂移预设的大转角
-
-	# ── 稳定辅助（GEVP 自带的「车身姿态回正」）──
-	car.enable_stability = true
-	car.stability_yaw_engage_angle = 0.1
-	car.stability_yaw_strength = 2.0
-	car.stability_yaw_ground_multiplier = 4.0
-
-	# ── 电机与变速箱 ──
-	#
-	# 扭矩不是照抄预设的 800 N·m：那个数字配 0.38 m 的轮子能跑 345 km/h，
-	# 越野拉力赛里没有这个数。按本项目的车（1400 kg、0.23 m 轮径、泥土路面）
-	# 折算到极速 ~45 m/s（162 km/h）、起步 7 m/s² 左右 ——
-	# 和旧版街机车（38.5 m/s / 7.1 m/s²）同一量级，比赛平衡才不变。
-	car.max_torque = 400.0
-	car.max_rpm = 8000.0
-	car.idle_rpm = 700.0
-	car.motor_moment = 0.3
-	car.torque_curve = _torque_curve()
-	var ratios: Array[float] = [3.01, 2.07, 1.43, 1.0, 0.84, 0.5]
-	car.gear_ratios = ratios
-	# 齿比要按**轮径**折算。
-	#
-	# 漂移预设是按 0.38 m 的轮子调的（它的 demo 车就是那个尺寸），
-	# 本项目的车模轮径只有 0.23 m —— 同样一套齿比，等效传动比被拉长 1.65 倍，
-	# 实测极速跑到 267 km/h（越野车没这个数）。
-	#
-	# 折算依据：转速 ∝ v·k/r，驱动力 ∝ T·k/r。
-	# 把 k 按 r 的比例缩掉，这两条式子里的 k/r 都不变 ——
-	# 也就是说**转速曲线和驱动力曲线都跟预设一模一样**，
-	# 加速能力和极速回到预设本来的水平（实测 74 → 45 m/s）。
-	var scale := ((front_r + rear_r) * 0.5) / PRESET_TIRE_RADIUS
-	car.final_drive = FINAL_DRIVE * scale
-	car.reverse_ratio = REVERSE_RATIO * scale
-	car.shift_time = 0.25
-	car.automatic_transmission = true
-
-	# ── 传动：可变扭矩分配（弯道内外轮分开给油）──
-	car.front_torque_split = 0.0
-	car.variable_torque_split = true
-	car.front_variable_split = 0.5
-
-	# ── 悬挂 ──
-	car.vehicle_mass = 1400.0
-	car.front_weight_distribution = 0.526
-	car.center_of_gravity_height_offset = -0.14
-	car.front_spring_length = 0.15
-	car.rear_spring_length = 0.20
-	car.front_resting_ratio = 0.6
-	car.rear_resting_ratio = 0.6
-	car.front_damping_ratio = 0.8
-	car.rear_damping_ratio = 0.8
-	car.front_arb_ratio = 0.5
-	car.rear_arb_ratio = 0.5
-	car.front_camber = 0.034
-	car.rear_camber = 0.034
-	car.front_toe = 0.005
-	car.rear_toe = 0.005
-
-	# ── 轮胎：半径按车模来，宽度/质量照抄预设 ──
-	car.front_tire_radius = front_r
-	car.rear_tire_radius = rear_r
-	car.front_tire_width = 275.0
-	car.rear_tire_width = 275.0
-	car.front_wheel_mass = 15.0
-	car.rear_wheel_mass = 15.0
-
-	# ── 路面：整张图只有泥土 ──
-	car.tire_stiffnesses = {SURFACE_DIRT: 0.5}
-	car.coefficient_of_friction = {SURFACE_DIRT: RallyCar.DIRT_FRICTION}
-	car.rolling_resistance = {SURFACE_DIRT: 2.0}
-	car.lateral_grip_assist = {SURFACE_DIRT: 0.0}
-	car.longitudinal_grip_ratio = {SURFACE_DIRT: 0.5}
-
-	# ── 空气阻力：照抄预设（迎风面积 2.19 m²，跟本项目的车差不多大）──
-	car.coefficient_of_drag = 0.35
-	car.frontal_area = 2.19
-
-
-## 扭矩曲线（漂移预设的三点曲线：低转有劲，中段最猛，红区回落）
-static func _torque_curve() -> Curve:
-	var c := Curve.new()
-	c.min_value = 0.0
-	c.max_value = 1.0
-	c.add_point(Vector2(0.0, 0.4945))
-	c.add_point(Vector2(0.618, 1.0))
-	c.add_point(Vector2(1.0, 0.6923))
-	# GEVP 用 sample_baked 取值，曲线必须先烘过
-	if c.has_method("bake"):
-		c.bake()
-	return c
-
-
-## 某个轴的平均轮胎半径（米）
-static func _axle_radius(model: CarModel, front: bool) -> float:
-	var sum := 0.0
-	var cnt := 0
-	for w in model.wheels:
-		var spec := w as CarModel.WheelSpec
-		if spec.front != front:
-			continue
-		sum += spec.radius
-		cnt += 1
-	if cnt == 0:
-		return 0.32
-	return sum / float(cnt)

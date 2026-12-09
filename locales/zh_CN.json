@@ -117,5 +117,14 @@
   "graphics.size_1280x720": "1280×720",
   "graphics.size_1600x900": "1600×900",
   "graphics.size_1920x1080": "1920×1080",
-  "graphics.size_2560x1440": "2560×1440"
+  "graphics.size_2560x1440": "2560×1440",
+  "menu.tuning": "引擎调教",
+  "tuning.drift": "漂移",
+  "tuning.drift.desc": "大转角 · 转向辅助强 —— 甩尾容易，救得回来",
+  "tuning.arcade": "街机",
+  "tuning.arcade.desc": "稳、不挑操作 —— 最容易开的一台",
+  "tuning.simcade": "拟真",
+  "tuning.simcade.desc": "半拟真：抓地更滑，刹车更狠",
+  "tuning.monster_truck": "越野",
+  "tuning.monster_truck.desc": "长行程软悬挂 · 大扭矩 · 两挡"
 }
