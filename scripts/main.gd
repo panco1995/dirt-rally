@@ -283,7 +283,9 @@ func _apply_car(id: String) -> void:
 	car_id = str(chosen["id"])
 	_car_path = str(chosen["model"])
 	_car_yaw = float(chosen.get("yaw", 0.0))
-	_car_paint = chosen.get("paint", {})
+	# 车漆：车型表的漆面 + 玩家在选车页选的漆色（没选过用这台车的默认漆色）
+	_car_paint = CarPaint.build_spec(chosen,
+		GameSettings.get_paint(car_id))
 
 
 ## 选定引擎调教。
@@ -1153,8 +1155,12 @@ func _build_cars() -> void:
 		var spec := _ai_car_spec(i)
 		var model := CarModel.get_model(str(spec["model"]),
 			float(spec.get("yaw", 0.0)))
+		# AI 开的同款车用**同一个漆色**（漆色是按车型存的）：
+		# 场上两台 911 一个黄一个白，看着就像两台不同的车。
+		var paint := CarPaint.build_spec(spec,
+			GameSettings.get_paint(str(spec["id"])))
 		var car := CarFactory.build_car(lib, model, "AICar%d" % i, _tuning_id,
-			spec.get("paint", {})) as RallyCar
+			paint) as RallyCar
 		car.is_player = false
 		car.tire_marks = tire_marks
 		car.set_headlights(lights_on)

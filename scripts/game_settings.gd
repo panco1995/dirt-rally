@@ -74,6 +74,33 @@ static func set_time_of_day(idx: int) -> void:
 	save_config(cfg)
 
 
+## 某台车的漆色（CarPaint 调色板里的 id）。
+##
+## **按车型分别存**：三台车各记各的颜色（键 = "paint_" + 车型 id）。
+## 存 id 不存颜色值：调色板改了颜色，老存档指的还是同一个「迈阿密黄」。
+##
+## 没存过返回空串 —— 默认漆色由车型表自己定（见 CarPaint.paint_id_for），
+## 这里不猜，也就不需要认识车型表（GameSettings 不能反过来引用 GameMenu，
+## 否则两个脚本会互相引用、编译期成环）。
+static func get_paint(car_id: String) -> String:
+	if car_id.is_empty():
+		return ""
+	var cfg := load_config()
+	return str(cfg.get_value("cars", "paint_" + car_id, ""))
+
+
+static func set_paint(car_id: String, paint_id: String) -> void:
+	if car_id.is_empty():
+		return
+	var cfg := load_config()
+	if paint_id.is_empty():
+		# 空 = 没选过：把键删掉，别在文件里留一行空值
+		cfg.erase_section_key("cars", "paint_" + car_id)
+	else:
+		cfg.set_value("cars", "paint_" + car_id, paint_id)
+	save_config(cfg)
+
+
 ## 界面语言。默认英文（见 I18n.DEFAULT_LANG）。
 ## 这里只管存，不校验 —— 支持哪些语言由 I18n 说了算（那边不能反过来引用
 ## GameSettings，否则两个脚本会互相引用、编译期成环）。

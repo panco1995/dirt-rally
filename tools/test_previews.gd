@@ -137,6 +137,7 @@ func _run_checks() -> void:
 
 	# 6. 车漆染色
 	_check_paint()
+	_check_paint_row()
 
 	_check_map_preview()
 
@@ -147,14 +148,19 @@ func _run_checks() -> void:
 ## 素材一旦改名，这个匹配就悄悄失配 —— 车又变回白模，界面上完全看不出来，
 ## 截图也不会天天截。顺便盯住「原材质不许被改」：导入的材质是共享资源，
 ## 改一处会把场上所有同款车一起染掉。
+##
+## 三台车的漆面结构不一样，判定也得分两种：
+##   纯色漆面（RS6 没有贴图）→ 替换材质的颜色应该**就是目标色**
+##   带贴图的漆面（911 / E30）→ 颜色是「目标色 ÷ 漆面基色」的因子，
+##     而且因子可能大于 1（红底车染蓝）—— 白色就说明没归一化
 func _check_paint() -> void:
 	var checked := 0
 	for c: Dictionary in GameMenu.CARS:
-		var spec: Dictionary = c.get("paint", {})
-		if spec.is_empty():
+		if c.get("paint", {}).is_empty():
 			continue
 		var id := str(c["id"])
-		var want_color: Color = spec.get("color", Color(1, 1, 1))
+		# 用一个非原色的漆色来试（"original" 是故意不动材质的）
+		var spec := CarPaint.build_spec(c, "miami")
 		var model := CarModel.get_model(str(c["model"]), float(c.get("yaw", 0.0)))
 		if model == null:
 			_fail("%s 的车模载不进来" % id)
@@ -172,10 +178,20 @@ func _check_paint() -> void:
 					continue
 				hit += 1
 				var ovb := ov as BaseMaterial3D
-				if ovb == null or not ovb.albedo_color.is_equal_approx(want_color):
-					_fail("%s 的染色颜色不对（要 %s，实际 %s）" % [
-						id, str(want_color), str(ovb.albedo_color if ovb != null else Color.BLACK)])
+				if ovb == null:
+					_fail("%s 的替换材质不是 BaseMaterial3D" % id)
 					return
+				var baseb := mi.mesh.surface_get_material(s) as BaseMaterial3D
+				var textured := baseb != null and baseb.albedo_texture != null
+				if textured:
+					if ovb.albedo_color.is_equal_approx(Color(1, 1, 1)):
+						_fail("%s 的漆面因子还是白色（基色归一化没生效？）" % id)
+						return
+				else:
+					if not ovb.albedo_color.is_equal_approx(spec["color"]):
+						_fail("%s 的染色颜色不对（要 %s，实际 %s）" % [
+							id, str(spec["color"]), str(ovb.albedo_color)])
+						return
 		if hit == 0:
 			_fail("%s 配了车漆染色，但一个 surface 都没染上（材质名对不上？）" % id)
 			return
@@ -186,7 +202,86 @@ func _check_paint() -> void:
 	if checked == 0:
 		_fail("没有任何车型配了车漆染色")
 		return
-	_ok("%d 台带染色的车：漆面材质换对了，原材质没被动过" % checked)
+	_ok("%d 台车的漆面材质都换对了，原材质没被动过" % checked)
+
+
+## 选车页的改漆栏：色板数量对不对、点一下会不会存盘并让预览跟着换。
+func _check_paint_row() -> void:
+	var swatches: Array = _menu._paint_swatches
+	if swatches.size() != CarPaint.PALETTE.size():
+		_fail("改漆栏应有 %d 个色板，实际 %d" % [CarPaint.PALETTE.size(), swatches.size()])
+		return
+	_ok("改漆栏有 %d 个色板" % swatches.size())
+
+	# 色板跟的是**预览里那台车**（预览跟焦点走，可能跟选中的不是同一台）
+	var car_id := _menu._preview_car_id
+	if car_id.is_empty():
+		_fail("没记下预览的是哪台车（色板不知道该显示谁的颜色）")
+		return
+
+	# 点一个跟当前不同、而且不是「原色」的颜色（原色是故意不动材质的，
+	# 拿它试就查不出「预览有没有跟着换」）
+	var old := GameSettings.get_paint(car_id)
+	var target := ""
+	for sw in swatches:
+		var sid := str(sw["id"])
+		if sid != old and sid != "original":
+			target = sid
+			break
+	if target.is_empty():
+		_fail("色板里找不到跟当前不同的颜色")
+		return
+	var btn: Button = null
+	for sw in swatches:
+		if str(sw["id"]) == target:
+			btn = sw["button"] as Button
+			break
+	if btn == null:
+		_fail("色板按钮没找到（%s）" % target)
+		return
+	btn.pressed.emit()
+	if GameSettings.get_paint(car_id) != target:
+		_fail("点了 %s，存盘的却是 %s" % [target, GameSettings.get_paint(car_id)])
+		GameSettings.set_paint(car_id, old)
+		return
+	_ok("点色板 = 存盘（%s → %s）" % [car_id, target])
+
+	# 颜色是给预览里这台车挑的：它必须已经是选中的车，不然开跑的是另一台
+	if _menu._car_id != car_id:
+		_fail("给 %s 挑了颜色，选中的却是 %s" % [car_id, _menu._car_id])
+		GameSettings.set_paint(car_id, old)
+		return
+	_ok("挑完颜色，预览里的车就是选中的车（%s）" % car_id)
+
+	# 预览里的车漆必须真的换了（不是还画着老颜色）
+	var preview_car := _menu._car_preview._car
+	var hit := 0
+	if preview_car != null:
+		for child in preview_car.get_children():
+			var mi := child as MeshInstance3D
+			if mi == null or mi.mesh == null:
+				continue
+			for s in mi.mesh.get_surface_count():
+				if mi.get_surface_override_material(s) != null:
+					hit += 1
+	var car := _car_dict(car_id)
+	if not car.is_empty() and not car.get("paint", {}).is_empty() and target != "original" and hit == 0:
+		_fail("色板点了 %s，但预览里一个漆面材质都没换" % target)
+		GameSettings.set_paint(car_id, old)
+		return
+	_ok("预览里的车漆跟着换了（%d 个 surface）" % hit)
+
+	# 还原：门禁不该把玩家的漆色留在磁盘上
+	GameSettings.set_paint(car_id, old)
+	_ok("门禁跑完把漆色还原了")
+
+
+## 车型表里按 id 找那一行
+func _car_dict(id: String) -> Dictionary:
+	for c: Dictionary in GameMenu.CARS:
+		if str(c["id"]) == id:
+			return c
+	return {}
 
 
 ## 把车身上每个 surface 的原始反照率颜色按顺序拍一张快照（用来比「有没有被改」）

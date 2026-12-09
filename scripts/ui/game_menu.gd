@@ -88,22 +88,50 @@ const MODES := [
 ##
 ## 车模的轮子位置、轮半径、车身尺寸由 CarModel 从模型里算出来，
 ## 所以这里只需要给 id 和显示名，不用手写任何物理参数。
+##
+## paint：漆面规格（见 CarPaint）。三台车的漆面结构完全不一样，各写各的：
+##   materials —— 要上漆的材质名（全等匹配）
+##   base      —— 这台车漆面贴图自己的底色（上色时当除数用）
+##   default   —— 玩家没选过时的默认漆色（"original" = 保留素材原色）
 const CARS := [
 	{"id": "bmw_e30", "name": "car.bmw_e30", "desc": "car.bmw_e30.desc", "enabled": true,
 		"model": "res://bk_assets/models/cars/bmw-e30-car/bmw-e30-car_gltf_godot.glb",
-		"yaw": 180.0},
+		"yaw": 180.0,
+		# 漆面：E30 的红是**烘焙在 12 块面板贴图里**的，每块底色的明暗不一样
+		# （0.24 ~ 0.45），但**色相完全一致**（G/R ≈ 0.43、B/R ≈ 0.45）——
+		# 所以除掉一个平均底色就能得到整台车颜色一致的漆面，
+		# 而各块之间原有的明暗差（引擎盖比侧板暗）会保留下来。
+		# Body.013 是黑色塑料件、Plane.054 是橙色贴纸，都不在名单里。
+		"paint": {
+			"default": "original",
+			"base": Color(0.377, 0.163, 0.171),
+			"materials": ["Body.001_Baked", "Body.004_Baked", "Body.005_Baked",
+				"Body.007_Baked", "Body.011_Baked", "Body.012_Baked",
+				"Door_Baked", "Front Wheel Arc_Baked", "Hood_Baked",
+				"Plane.004_Baked", "Plane.048_Baked", "Rear Wheel Arc_Baked"],
+		}},
 	{"id": "porsche_911", "name": "car.porsche_911", "desc": "car.porsche_911.desc", "enabled": true,
 		"model": "res://bk_assets/models/cars/car-004-pourche-911-3d-model/car-004-pourche-911-3d-model_gltf_godot.glb",
 		"yaw": 0.0,
-		# 车漆染色：这台车的漆面贴图自带的是白漆（BODY 贴图 96.6% 是纯白），
-		# 不染就是一台白模。只点名车漆的三个材质：车身、尾翼、镜壳。
-		# 镜壳的贴图也是整块空白白 —— 真车的镜壳跟车身同色，染上才不违和。
-		# 车牌、刹车盘、玻璃不碰（它们不是车漆）。见 CarPaint。
-		"paint": {"materials": ["bODY_Baked", "Spoiler_Baked", "Mirror_Baked"],
-			"color": Color(1.0, 0.78, 0.05)}},
+		# 漆面：这张车的漆面贴图自带的是白漆（BODY 贴图 96.6% 是纯白），
+		# 不染就是一台白模。三个材质：车身、尾翼、镜壳（镜壳贴图也是整块空白白，
+		# 真车的镜壳跟车身同色）。车牌、刹车盘、玻璃不碰 —— 它们不是车漆。
+		"paint": {
+			# 白漆当默认太像「白模」，默认给迈阿密黄
+			"default": "miami",
+			"base": Color(0.939, 0.935, 0.939),
+			"materials": ["bODY_Baked", "Spoiler_Baked", "Mirror_Baked"],
+		}},
 	{"id": "audi_rs6", "name": "car.audi_rs6", "desc": "car.audi_rs6.desc", "enabled": true,
 		"model": "res://bk_assets/models/cars/car-006-audi-rs6-avant-2020/car-006-audi-rs6-avant-2020_gltf_godot.glb",
-		"yaw": -90.0},
+		"yaw": -90.0,
+		# 漆面：RS6 的漆面材质**没有贴图**，颜色直接存在 albedo_color 里，
+		# 所以上色就是直接写颜色，不用除基色（base 留白）。
+		"paint": {
+			"default": "original",
+			"base": Color(1, 1, 1),
+			"materials": ["Carpaint", "Carpaint_unique_WholeBody"],
+		}},
 ]
 
 ## 可选地图。
@@ -205,10 +233,16 @@ var _group_labels: Array[Label] = []
 var _tuning_buttons: Array[Button] = []
 ## 时间档位的按钮（排在选地图页右侧预览面板的底部一行，不在 _buttons 表里）
 var _time_buttons: Array[Button] = []
+## 车漆色板（排在选车页右侧预览面板的底部一行，不在 _buttons 表里）。
+## 每一项是 {"button": Button, "boxes": {样式名: StyleBoxFlat}, "id": String} ——
+## boxes 留着是为了能改「原色」那个方块的颜色（它要显示这台车自己的原色）。
+var _paint_swatches: Array = []
 
 ## 当前选择结果
 var _mode_id := "race"
 var _car_id := str(CARS[0]["id"])
+## 当前**预览**里是哪台车（预览跟焦点走，可能跟选中的不是同一台）
+var _preview_car_id := ""
 var _map_id := "desert"
 var _tuning_id := VehicleTuning.default_id()   ## 引擎调教（VehicleTuning 的 id）
 var _time_index := 1                          ## 时间档位（Daylight 的下标）
@@ -325,6 +359,8 @@ func _build_ui() -> void:
 	_car_preview.confirm_pressed.connect(func() -> void: _push(Page.MAP))
 	_car_preview.back_pressed.connect(func() -> void: _pop())
 	# 引擎调教排在预览面板的底部一行（原来「返回 / 确定」的位置）
+	# 车漆色板排在调教**上面**：先挑颜色再挑调教，顺序跟玩家的操作顺序一致
+	_car_preview.set_footer(_build_paint_row())
 	_car_preview.set_footer(_build_tuning_row())
 	_build_page(Page.CAR, "menu.car", _car_items(), false, false, false, _car_preview)
 	_map_preview = MapPreview.new()
@@ -1016,19 +1052,160 @@ func _refresh_time_row() -> void:
 ## 选中一台车：打勾 + 预览切过去。**不翻页**。
 func _select_car(id: String) -> void:
 	_car_id = id
-	_refresh_car_page()
+	# 先换预览（色板跟的是**预览里那台车**），再刷列表
 	_preview_car(id)
+	_refresh_car_page()
 
 
 ## 把预览面板换成指定车型的车模
+##
+## 预览跟的是**焦点**（键盘方向键也能逛），所以这里记下当前预览的是哪台车：
+## 色板要跟预览里的车走，否则「预览是 911、色板却是 E30 的颜色」会让人点错。
 func _preview_car(id: String) -> void:
 	if _car_preview == null:
 		return
+	_preview_car_id = id
+	_refresh_paint_row()
 	for c: Dictionary in CARS:
 		if str(c["id"]) == id:
 			_car_preview.show_car(CarModel.get_model(str(c["model"]),
-				float(c.get("yaw", 0.0))), c.get("paint", {}))
+				float(c.get("yaw", 0.0))), _paint_spec(c))
 			return
+
+
+## 这台车的上漆规格：车型表里的漆面 + 玩家选的漆色（没选过用这台车的默认漆色）。
+func _paint_spec(car: Dictionary) -> Dictionary:
+	return CarPaint.build_spec(car, GameSettings.get_paint(str(car["id"])))
+
+
+## 车型表里按 id 找那一行。找不到返回空字典。
+func _car_dict(id: String) -> Dictionary:
+	for c: Dictionary in CARS:
+		if str(c["id"]) == id:
+			return c
+	return {}
+
+
+## 车漆那一行：预览面板底部的一排色板按钮。
+##
+## 摆在那儿（而不是车列表底下竖着八行）的理由跟引擎调教一样：
+##   跟着车模看 —— 选完车顺手换个颜色，预览里立刻能看见；
+##   排成一行 —— 竖着摆会把车列表往下挤，右边的预览面板也跟着长高。
+##
+## 按钮宽度**跟着文字走**的规矩在这儿不适用：色板是纯色方块，没有文字，
+## 固定 28×28，八个摆开 280 px，面板 480 px 放得下。
+func _build_paint_row() -> Control:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 4)
+	box.alignment = BoxContainer.ALIGNMENT_CENTER
+
+	# 小标题：不然一排小方块不知道是干什么的
+	var cap := Label.new()
+	cap.set_meta("i18n_key", "menu.paint")
+	cap.text = I18n.t("menu.paint")
+	cap.add_theme_font_size_override("font_size", 15)
+	cap.add_theme_color_override("font_color", TEXT_DIM)
+	cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(cap)
+	_group_labels.append(cap)
+
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	box.add_child(row)
+
+	_paint_swatches.clear()
+	var group := ButtonGroup.new()
+	for p: Dictionary in CarPaint.PALETTE:
+		var sw := _make_swatch(p, group)
+		var pid := str(p["id"])
+		(sw["button"] as Button).pressed.connect(func() -> void: _select_paint(pid))
+		row.add_child(sw["button"])
+		_paint_swatches.append(sw)
+	return box
+
+
+## 做一个色板小方块。
+##
+## 方块里就是那个颜色本身（不用文字，文字反而看不清），
+## 选中的那个描一圈强调色边。hover / focus 也描边，
+## 免得「鼠标在上面」和「已选中」分不清。
+func _make_swatch(p: Dictionary, group: ButtonGroup) -> Dictionary:
+	var col: Color = p["color"]
+	var pid := str(p["id"])
+	var b := Button.new()
+	b.custom_minimum_size = Vector2(28, 28)
+	b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	b.focus_mode = Control.FOCUS_ALL
+	b.toggle_mode = true
+	b.button_group = group
+	b.tooltip_text = I18n.t(CarPaint.label_key(pid))
+	b.set_meta("i18n_key", CarPaint.label_key(pid))
+
+	var boxes := {}
+	var normal := StyleBoxFlat.new()
+	normal.bg_color = col
+	normal.set_corner_radius_all(4)
+	normal.set_content_margin_all(2)
+	normal.border_width_bottom = 2
+	normal.border_color = Color(0, 0, 0, 0.35)
+	boxes["normal"] = normal
+
+	var hover := normal.duplicate() as StyleBoxFlat
+	hover.set_border_width_all(2)
+	hover.border_color = MenuTheme.ACCENT
+	boxes["hover"] = hover
+
+	var pressed := normal.duplicate() as StyleBoxFlat
+	pressed.set_border_width_all(3)
+	pressed.border_color = MenuTheme.ACCENT
+	boxes["pressed"] = pressed
+
+	var focus := normal.duplicate() as StyleBoxFlat
+	focus.set_border_width_all(2)
+	focus.border_color = MenuTheme.ACCENT
+	boxes["focus"] = focus
+
+	for key in boxes.keys():
+		b.add_theme_stylebox_override(str(key), boxes[key])
+	return {"button": b, "boxes": boxes, "id": pid}
+
+
+## 换一个漆色：存盘 + 预览立刻重画。
+##
+## 颜色是给**预览里那台车**挑的（色板跟预览走）。它如果还不是选中的车，
+## 顺手把它选上 —— 不然「我明明给 911 换了颜色，开跑的却是 E30」。
+func _select_paint(paint_id: String) -> void:
+	if not CarPaint.ids().has(paint_id):
+		return
+	var target := _preview_car_id if not _preview_car_id.is_empty() else _car_id
+	GameSettings.set_paint(target, paint_id)
+	if target != _car_id:
+		_car_id = target
+		_refresh_car_page()
+	_preview_car(target)
+
+
+## 刷新色板：标出**预览里这台车**选中的漆色，
+## 并把「原色」那个方块改成这台车自己的原色（E30 红 / RS6 灰蓝 / 911 白）。
+## 顺便刷 tooltip —— 语言切换时整份文字都要重刷。
+func _refresh_paint_row() -> void:
+	var car := _car_dict(_preview_car_id if not _preview_car_id.is_empty() else _car_id)
+	var cur := ""
+	if not car.is_empty():
+		cur = CarPaint.paint_id_for(car, GameSettings.get_paint(str(car["id"])))
+	for sw in _paint_swatches:
+		var b := sw["button"] as Button
+		b.button_pressed = str(sw["id"]) == cur
+		b.tooltip_text = I18n.t(CarPaint.label_key(str(sw["id"])))
+	if _paint_swatches.is_empty() or car.is_empty():
+		return
+	var spec: Dictionary = car.get("paint", {})
+	var model := CarModel.get_model(str(car["model"]), float(car.get("yaw", 0.0)))
+	var native := CarPaint.native_color(model, spec)
+	var boxes: Dictionary = _paint_swatches[0]["boxes"]
+	for key in boxes.keys():
+		(boxes[key] as StyleBoxFlat).bg_color = native
 
 
 ## 选中一套引擎调教：立刻写盘，下次开赛直接用。

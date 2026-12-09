@@ -33,8 +33,9 @@ const SPIN_SPEED := 0.5
 ## 480 是量出来的：四套调教排一行，日文最长（「モンスタートラック」16 号字 144 px，
 ## 加上内边距整行 440 px），480 放得下还有富余。
 const PANEL_WIDTH := 480.0
-## 面板高度：中间的 3D 视口留 ~330 px（顶部操作行 46 + 底部调教行 ~58 + 间距）
-const PANEL_HEIGHT := 470.0
+## 面板高度：中间的 3D 视口留 ~280 px（顶部操作行 46 + 底部两行选项 ~110 + 间距）
+## 底部现在有两行：车漆色板 + 引擎调教。
+const PANEL_HEIGHT := 525.0
 ## 顶部操作行的宽度：150 + 10（间距）+ 320 = 面板宽度 480
 const BACK_WIDTH := 150.0
 const CONFIRM_WIDTH := 320.0
@@ -52,8 +53,8 @@ var confirm_button: Button = null
 var back_button: Button = null
 
 var _viewport: SubViewport
-var _footer: VBoxContainer           ## 底部插槽：引擎调教那一行塞在这
-var _pending_footer: Control = null ## 还没进树就先塞进来的内容（_ready 之后再挂）
+var _footer: VBoxContainer           ## 底部插槽：车漆色板 + 引擎调教塞在这
+var _pending_footers: Array = []    ## 还没进树就先塞进来的内容（_ready 之后再挂）
 var _pivot: Node3D            ## 旋转支点：车挂在它下面，它绕 Y 转
 var _car: Node3D = null
 var _model: CarModel = null
@@ -175,9 +176,9 @@ func _ready() -> void:
 	_footer.alignment = BoxContainer.ALIGNMENT_CENTER
 	stack.add_child(_footer)
 	# 面板还没进树的时候菜单就把内容塞过来了（set_footer 先存着）
-	if _pending_footer != null:
-		_footer.add_child(_pending_footer)
-		_pending_footer = null
+	for c in _pending_footers:
+		_footer.add_child(c)
+	_pending_footers.clear()
 
 
 ## 菜单把额外内容塞进面板底部那一行。
@@ -186,7 +187,7 @@ func set_footer(control: Control) -> void:
 		return
 	if _footer == null:
 		# 面板还没进树（_ready 没跑），先存着，等 _ready 建好插槽再挂
-		_pending_footer = control
+		_pending_footers.append(control)
 		return
 	_footer.add_child(control)
 
