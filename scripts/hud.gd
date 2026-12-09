@@ -389,12 +389,16 @@ func _draw_speedometer(vp: Vector2) -> void:
 	draw_string(_font_italic, center + Vector2(-40, 68), "KM/H",
 		HORIZONTAL_ALIGNMENT_CENTER, 80, 16, Color(0.80, 0.85, 0.92))
 
-	# 挡位：跟引擎音的换挡点一致（每 8.5 m/s 一档），玩家听到的和看到的是同一个
-	var gear := clampi(int(spd / 8.5) + 1, 1, 6)
+	# 挡位：GEVP 的真实挡位（-1 倒挡 / 0 空挡 / 1~6），
+	# 跟引擎音的换挡音用的是同一个挡位，玩家听到的和看到的是同一个
+	var gear_txt := "N"
+	if player != null:
+		var g := player.current_gear
+		gear_txt = "R" if g < 0 else ("N" if g == 0 else str(g))
 	var gsz := Vector2(38.0, 30.0)
 	var gp := center + Vector2(0.0, 96.0)
 	draw_style_box(_gear_box, Rect2(gp - gsz * 0.5, gsz))
-	draw_string(_font_num, gp - Vector2(19, -11), str(gear), HORIZONTAL_ALIGNMENT_CENTER, 38, 24, TEXT_COL)
+	draw_string(_font_num, gp - Vector2(19, -11), gear_txt, HORIZONTAL_ALIGNMENT_CENTER, 38, 24, TEXT_COL)
 
 
 ## 世界 (x,z) → 小地图的**相对像素**（车头朝上）。

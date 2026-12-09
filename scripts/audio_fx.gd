@@ -161,13 +161,13 @@ func update_vehicle(car: RallyCar) -> void:
 	var spd := car.speed
 	var slipping := car.slip_angle > 2.0 and spd > MIN_SKID_SPEED
 	# 胎噪也要让路给引擎（跟路面音同一套逻辑）
-	_skid_db = skid_db_with_duck(car.slip_angle, spd, car.throttle) if slipping else -60.0
+	_skid_db = skid_db_with_duck(car.slip_angle, spd, car.throttle_amount) if slipping else -60.0
 	# 胎噪的亮度随车速上升（噪声变尖），滑得越狠越"毛"
 	# 涨幅收窄了一点：胎噪本来就比路面音亮，再往上推就糊到引擎谐波上去了
 	_skid_pitch = clampf(0.85 + spd * 0.018 + car.slip_angle * 0.004, 0.8, 1.6)
 	# 砂砾滚动音：只在着地且在动时响
 	if car.grounded and spd > 0.8:
-		_gravel_db = gravel_db_with_duck(spd, car.throttle)
+		_gravel_db = gravel_db_with_duck(spd, car.throttle_amount)
 	else:
 		_gravel_db = -60.0
 	_gravel_pitch = clampf(0.80 + spd * 0.010, 0.8, 1.25)

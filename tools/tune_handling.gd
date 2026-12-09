@@ -1,9 +1,17 @@
 extends SceneTree
-## 临时调参脚本（不是门禁）：扫描转向 / 手刹的参数空间，把每个组合的
+## 临时调参脚本（不是门禁）：扫描 GEVP 的调校参数空间，把每个组合的
 ## 稳态横摆率、转弯半径、**欠转向比**（实测半径 ÷ 转向几何半径）、
 ## 车身侧滑角、手刹后的速度保持与是否自旋打印出来，用数据定参数。
 ##
 ## 跑法: godot --headless --fixed-fps 60 --path . -s res://tools/tune_handling.gd
+##
+## 可扫的旋钮（都是 GEVP 的参数）：
+##   grip       轮胎摩擦倍率（1.0 = 泥土基准）
+##   steer_max  最大转向角 (rad)
+##   assist     转向辅助强度（GEVP 的 countersteer_assist）
+##   slip_assist 侧滑 assist（GEVP 的 steering_slip_assist）
+##   torque     电机最大扭矩 (N·m)
+##   stability  稳定辅助强度（GEVP 的 stability_yaw_strength）
 
 const G := 9.8
 const SETTLE_FRAMES := 40      ## 直线稳定帧
@@ -38,15 +46,16 @@ func _initialize() -> void:
 	_car.place_on_ground(Vector3.ZERO, 0.0, 0.0)
 	root.add_child(_car)
 
-	# 轮距（前后轴 z 差）用来算「转向几何半径」：R_geo = L / tan(δ)
+	# 轴距（前后轴 z 差）用来算「转向几何半径」：R_geo = L / tan(δ)
+	# GEVP 的轮子是射线节点，位置就是悬挂上支点。
 	var front_z := 0.0
 	var rear_z := 0.0
 	for w in _car.get_children():
-		if w is VehicleWheel3D:
-			if (w as VehicleWheel3D).use_as_steering:
-				front_z = (w as VehicleWheel3D).position.z
+		if w is Wheel:
+			if (w as Wheel).position.z < 0.0:
+				front_z = (w as Wheel).position.z
 			else:
-				rear_z = (w as VehicleWheel3D).position.z
+				rear_z = (w as Wheel).position.z
 	_wheelbase = absf(front_z - rear_z)
 	print("轴距 L = %.3f m" % _wheelbase)
 
@@ -54,30 +63,26 @@ func _initialize() -> void:
 func _cases() -> Array:
 	var out: Array = []
 	# 预热用例：第一个用例会带上初始化瞬态（物理还没稳定），结果不可信，直接丢弃
-	out.append({"kind": "WARM", "grip": 1.0, "steer_max": 0.42, "adamp": 0.6,
+	out.append({"kind": "WARM", "grip": 1.0, "steer_max": 1.2, "assist": 0.75,
 		"speed": 10.0, "steer": 0.5})
-	# A) 转向：扫抓地与角阻尼（转向角上限已改成按轮胎能力反推，不再单独扫）
-	for grip in [1.0, 1.2, 1.35, 1.5]:
-		for adamp in [0.6, 0.3]:
-			out.append({"kind": "TURN", "grip": grip, "steer_max": 0.42,
-				"adamp": adamp, "speed": 22.0, "steer": 1.0})
+	# A) 转向：扫抓地倍率与转向辅助强度
+	for grip in [0.9, 1.0, 1.1, 1.2]:
+		for assist in [0.0, 0.75]:
+			out.append({"kind": "TURN", "grip": grip, "steer_max": 1.2, "assist": assist,
+				"speed": 22.0, "steer": 1.0})
 	# B) 转向：在候选参数下扫速度
 	for spd in [10.0, 16.0, 22.0, 28.0]:
-		out.append({"kind": "TURN", "grip": 1.35, "steer_max": 0.42,
-			"adamp": 0.3, "speed": spd, "steer": 1.0})
-	# C) 手刹：细扫 PD 参数与后轮抓地
-	for hbgrip in [0.85, 0.75, 0.65, 0.55]:
-		for kp in [260.0, 200.0, 140.0]:
-			for kd in [140.0, 60.0]:
-				out.append({"kind": "HB", "grip": 1.35, "steer_max": 0.42, "adamp": 0.3,
-					"speed": 22.0, "steer": 1.0, "hb_grip": hbgrip, "hb_kp": kp,
-					"hb_kd": kd, "hb_brake": 1.6})
-	# D) 手刹：不同速度下的表现（含转向量与恢复帧数的影响）
-	for spd in [14.0, 18.0, 22.0, 26.0, 30.0]:
+		out.append({"kind": "TURN", "grip": 1.0, "steer_max": 1.2, "assist": 0.75,
+			"speed": spd, "steer": 1.0})
+	# C) 手刹：不同抓地与转向量下手刹的表现
+	for grip in [0.9, 1.0, 1.2]:
 		for steer in [1.0, 0.6]:
-			out.append({"kind": "HB", "grip": 1.35, "steer_max": 0.42, "adamp": 0.3,
-				"speed": spd, "steer": steer, "hb_grip": 0.85, "hb_kp": 140.0,
-				"hb_kd": 140.0, "hb_brake": 1.6})
+			out.append({"kind": "HB", "grip": grip, "steer_max": 1.2, "assist": 0.75,
+				"speed": 22.0, "steer": steer})
+	# D) 手刹：不同速度下的表现
+	for spd in [14.0, 18.0, 22.0, 26.0, 30.0]:
+		out.append({"kind": "HB", "grip": 1.0, "steer_max": 1.2, "assist": 0.75,
+			"speed": spd, "steer": 1.0})
 	return out
 
 
@@ -98,10 +103,10 @@ func _process(_delta: float) -> bool:
 
 	if _phase == 1:
 		# 直线稳定：保持速度，不打方向
-		_car.throttle = 0.0
+		_car.throttle_input = 0.0
 		_car.brake_input = 0.0
-		_car.steer = 0.0
-		_car.handbrake = false
+		_car.steering_input = 0.0
+		_car.handbrake_input = 0.0
 		_car.linear_velocity = Vector3(0, 0, -float(_cfg["speed"]))
 		if _phase_frames >= SETTLE_FRAMES:
 			_phase = 2
@@ -111,19 +116,19 @@ func _process(_delta: float) -> bool:
 		return false
 
 	if _phase == 2:
-		_car.steer = float(_cfg["steer"])
+		_car.steering_input = float(_cfg["steer"])
 		if String(_cfg["kind"]) == "HB":
-			_car.throttle = 0.5
-			_car.handbrake = true
+			_car.throttle_input = 0.5
+			_car.handbrake_input = 1.0
 		else:
-			_car.throttle = clampf((float(_cfg["speed"]) - _car.speed) * 0.4, 0.0, 1.0)
-			_car.handbrake = false
+			_car.throttle_input = clampf((float(_cfg["speed"]) - _car.speed) * 0.4, 0.0, 1.0)
+			_car.handbrake_input = 0.0
 		_car.brake_input = 0.0
 		_samples.append({
 			"yaw": _yaw(),
 			"speed": _car.speed,
 			"slip": _car.slip_angle,
-			"steer_cur": _car._steer_cur,
+			"steer_cur": _car.steering_amount * _car.max_steering_angle,
 		})
 		if _phase_frames >= MEASURE_FRAMES:
 			_phase = 3
@@ -133,10 +138,10 @@ func _process(_delta: float) -> bool:
 
 	if _phase == 3:
 		# 松手刹 / 松方向，看车能不能自己回正（漂移可控性）
-		_car.handbrake = false
+		_car.handbrake_input = 0.0
 		# 反打救车：跟漂移方向相反的转向
-		_car.steer = -signf(_car.slip_angle) * 0.5 if _car.slip_angle > 1.0 else 0.0
-		_car.throttle = 0.35
+		_car.steering_input = -signf(_car.slip_angle) * 0.5 if _car.slip_angle > 1.0 else 0.0
+		_car.throttle_input = 0.35
 		_recover_samples.append({"slip": _car.slip_angle, "speed": _car.speed})
 		if _phase_frames >= RECOVER_FRAMES:
 			_measure()
@@ -156,12 +161,8 @@ func _begin() -> void:
 	_car.linear_velocity = Vector3.ZERO
 	_car.angular_velocity = Vector3.ZERO
 	_car.grip = float(_cfg["grip"])
-	_car.max_steer_angle = float(_cfg["steer_max"])
-	_car.angular_damp = float(_cfg["adamp"])
-	_car.handbrake_grip = float(_cfg.get("hb_grip", 1.0))
-	_car.handbrake_brake = float(_cfg.get("hb_brake", 1.6))
-	_car.handbrake_kp = float(_cfg.get("hb_kp", 260.0))
-	_car.handbrake_kd = float(_cfg.get("hb_kd", 140.0))
+	_car.max_steering_angle = float(_cfg["steer_max"])
+	_car.countersteer_assist = float(_cfg.get("assist", 0.75))
 	_phase = 1
 	_phase_frames = 0
 
@@ -210,13 +211,13 @@ func _measure() -> void:
 	if kind == "WARM":
 		pass
 	elif kind == "TURN":
-		_lines.append("TURN grip=%.2f smax=%.2f adamp=%.2f v=%.0f | rate=%.3f R=%.1f Rgeo=%.1f under=%.2f latg=%.2f slip=%.1f dcur=%.3f" % [
-			float(_cfg["grip"]), float(_cfg["steer_max"]), float(_cfg["adamp"]), float(_cfg["speed"]),
+		_lines.append("TURN grip=%.2f smax=%.2f assist=%.2f v=%.0f | rate=%.3f R=%.1f Rgeo=%.1f under=%.2f latg=%.2f slip=%.1f dcur=%.3f" % [
+			float(_cfg["grip"]), float(_cfg["steer_max"]), float(_cfg.get("assist", 0.75)),
+			float(_cfg["speed"]),
 			rate, radius, r_geo, under, lat_g, slip, dcur])
 	else:
-		_lines.append("HB   g=%.2f hbgrip=%.2f kp=%.0f kd=%.0f | rate=%.3f R=%.1f latg=%.2f slipavg=%.1f slipmax=%.1f v %.1f->%.1f recslip=%.1f" % [
-			float(_cfg["grip"]), float(_cfg.get("hb_grip", 1.0)), float(_cfg.get("hb_kp", 260.0)),
-			float(_cfg.get("hb_kd", 140.0)),
+		_lines.append("HB   g=%.2f steer=%.2f | rate=%.3f R=%.1f latg=%.2f slipavg=%.1f slipmax=%.1f v %.1f->%.1f recslip=%.1f" % [
+			float(_cfg["grip"]), float(_cfg["steer"]),
 			rate, radius, lat_g, slip, max_slip, entry, min_spd, rec_slip])
 
 

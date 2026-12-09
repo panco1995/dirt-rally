@@ -55,7 +55,7 @@ func _report(t: float) -> void:
 		print("  ai%d  速度=%5.1f m/s  进度=%6.1f  救援=%d  倒挡=%s  转向=%+.2f  油门=%.2f  刹车=%.2f  目标速=%5.1f  前车限速=%5.1f  偏离=%4.1f  车头朝上=%+.2f  接地=%s  撞击=%d" % [
 			i, c.speed, d.target_index, d.recoveries,
 			"是" if d._reverse_timer > 0.0 else "否",
-			c.steer, c.throttle, c.brake_input,
+			c.steering_input, c.throttle_input, c.brake_input,
 			d.target_speed_at(d.target_index),
 			d._probe_blocker(),
 			_offset(c),

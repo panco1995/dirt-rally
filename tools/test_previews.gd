@@ -130,10 +130,10 @@ func _run_checks() -> void:
 		_fail("预览里没有车")
 		return
 	for c in car.get_children():
-		if c is VehicleBody3D:
+		if c is RigidBody3D:
 			_fail("预览里挂了带物理的车（%s）—— 预览不该建物理车" % c.get_class())
 			return
-	_ok("预览里挂的是纯显示节点（没有 VehicleBody3D）")
+	_ok("预览里挂的是纯显示节点（没有 RigidBody3D）")
 
 	_check_map_preview()
 

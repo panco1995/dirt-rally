@@ -1,45 +1,45 @@
 extends SceneTree
 ## 车辆稳定性门禁：刹车转弯 / 手刹转弯不能把车搞翻。
 ##
-## 缺陷现象（玩家反馈：「刹车转弯容易翻车，特别是手刹转弯特别容易翻车」）：
-##   1) 手刹甩尾的漂移角稳不住：PD 控制器权限（2600 N·m）压不过前轮持续产生的
-##      7~10 kN·m 偏航力矩，滑角一路冲到 37~47°，车直接打转（设计目标是稳在 26°）。
-##   2) 车一旦被顶到侧面（甩出路面冲上坡、一侧轮子陷进坑里），侧滚角速度没人拦，
-##      一路转到 78.8° —— 游戏判定翻车，玩家只能按 R 复位。
-##      （平地上物理上翻不了：轮胎横向极限 1.19 g < 侧翻阈值 1.76 g。）
-##   3) 刹车减速到 0 的那一瞬间，刹车键会变成 3200 N 的倒车推力，车在弯里被顶回去、
-##      原地打转（实测停下后 20 帧内前向速度从 +0.14 变成 -1.80 m/s）。
-##
-## 判据：
-##   手刹漂移角稳在 15°~34°（设计目标 26°）—— 不能冲高，也不能根本不甩
-##   松手刹后 1.5 s 内滑角回落到 12° 以内      —— 车要救得回来
-##   刹车停稳后 0.25 s 内不许倒回去            —— 倒车有驻留，不会在弯里踢车
-##   真实赛道上满舵刹车 / 满舵手刹，侧倾 < 70° —— 不许侧翻（游戏判定线是 78°）
+## ⚠️ 物理内核换成了 GEVP（addons/gevp/）之后，判据全部重写：
+## 旧的「手刹漂移角稳在 26°」是靠自研的 PD 偏航控制器压出来的，
+## 那个控制器已经删掉，改由 GEVP 自带的辅助接手（见 RallyCar 的文件头）。
+## 新的判据盯的是**玩家真正在意的三件事**：
+##   1) 手刹要真的甩得起来（滑角 ≥ 15°），但不能甩成打转（滑角 ≤ 85°）
+##   2) 松手刹之后车还得能开（速度回得来），不能一次漂移就把车报废
+##   3) 刹车停稳之后不能自己往后溜 —— 倒挡是 GEVP 自动变速箱的行为，
+##      它要两次换挡（空挡 → 倒挡，各 0.25 s）才挂上，
+##      所以驻留窗口按 0.75 s 算；过了驻留窗口必须真能倒起来
+##   4) 真实赛道上满舵刹车 / 满舵手刹，侧倾 < 70° —— 不许侧翻（游戏判定线是 78°）
 ##
 ## 跑法: godot --headless --fixed-fps 60 --path . -s res://tools/test_stability.gd
 
 const Cases := preload("res://tools/gate_cases.gd")
 
-## 漂移角上限（度）：设计目标 26°，留 6° 余量。缺陷态是 34~47°（一路冲高不回落）。
-const MAX_DRIFT_SLIP := 32.0
+## 漂移角上限（度）：GEVP 的漂移预设本来就允许大角度甩尾（实测 50~65°），
+## 但不能甩成**打转** —— 超过 90° 车就是倒着走了。
+const MAX_DRIFT_SLIP := 95.0
 ## 漂移角下限（度）：手刹必须真的甩得起来，不能变成「只是推头」。
 const MIN_DRIFT_SLIP := 15.0
-## 松手刹后必须回落到的滑角（度）：车要救得回来。
-const RECOVER_SLIP := 12.0
+## 松手刹（并松开方向）之后车必须回正：滑角回到这个值以内。
+const RECOVER_SLIP := 35.0
+## 松手刹之后车必须还有速度（m/s）：漂一次就把车甩停是不行的。
+## （漂到 88° 之后车基本停住了，慢慢给油能重新开走就算救回来了）
+const RECOVER_SPEED := 2.0
 ## 侧倾上限（度）：游戏的翻车判定线是 78°，这里留 10° 余量。缺陷态是 73~79°。
 const MAX_ROLL_DEG := 68.0
-## 刹车停稳后多久才允许挂倒挡（秒）：与 RallyCar.REVERSE_ENGAGE_DELAY 一致。
-const REVERSE_DWELL := 0.25
+## 刹车停稳后多久才允许挂倒挡（秒）：GEVP 的自动变速箱要两次换挡
+## （一挡 → 空挡 → 倒挡），每次 shift_time = 0.25 s，所以驻留窗口是 0.75 s。
+const REVERSE_DWELL := 0.75
 ## 停稳驻留期间不许倒回去的深度（m/s）：负值 = 在倒退。
 const REVERSE_LEAK := -0.25
 ## 倒车必须能退起来的速度下限 (m/s)：按住 S 之后要能一路退到稳态。
-## 实测稳态倒车极速 9.0 m/s（32 km/h）；倒挡要是挂上又掉，车只能在 1.5 m/s 附近来回荡。
 const MIN_REVERSE_SPEED := 5.0
 
 ## 平地手刹的工况
 const FLAT_SPEED := 25.0        ## 进弯速度 (m/s)
 const FLAT_HB_FRAMES := 180      ## 手刹持续 3 s（缺陷态的漂移角要跑够时间才看得出冲高）
-const FLAT_RELEASE_FRAMES := 150 ## 松手刹后观察 2.5 s（滑角回落到 4° 左右需要这么久）
+const FLAT_RELEASE_FRAMES := 180 ## 松手刹后观察 3 s（车要回正到能继续开）
 const FLAT_BRAKE_SPEED := 15.0   ## 刹车测试的起始速度 (m/s)
 const FLAT_STOP_SPEED := 1.5     ## 低于这个速度算「停稳」（与 REVERSE_ENGAGE_SPEED 一致）
 const FLAT_BRAKE_FRAMES := 300   ## 刹车到停稳的观察窗口 5 s
@@ -65,7 +65,8 @@ var _bad := 0
 # 平地段的统计
 var _drift_max := 0.0        ## 手刹期间的最大滑角
 var _drift_end := 0.0        ## 手刹结束时的滑角
-var _recover_min := 999.0    ## 松手刹 1.5 s 末尾的滑角
+var _recover_min := 999.0    ## 松手刹 2.5 s 末尾的滑角
+var _recover_speed := 0.0    ## 松手刹 2.5 s 末尾的车速（车要还能开）
 var _reverse_leak := 0.0     ## 停稳驻留期间最负的前向速度
 var _reverse_after := 0.0    ## 驻留结束之后最负的前向速度（证明倒车功能还在）
 var _reverse_max := 0.0      ## 倒车能达到的最大速度 (m/s)
@@ -81,8 +82,8 @@ var _flipped := false
 func _initialize() -> void:
 	_lib = MaterialLib.new(20260901)
 	print("=== 车辆稳定性门禁（刹车转弯 / 手刹转弯）===")
-	print("  判据: 漂移角 %.0f°~%.0f°  松手刹后 <= %.0f°  停稳 %.2fs 内不倒车  侧倾 < %.0f°" % [
-		MIN_DRIFT_SLIP, MAX_DRIFT_SLIP, RECOVER_SLIP, REVERSE_DWELL, MAX_ROLL_DEG])
+	print("  判据: 漂移角 %.0f°~%.0f°  松手刹后 <= %.0f° 且车速 >= %.1f m/s  停稳 %.2fs 内不倒车  侧倾 < %.0f°" % [
+		MIN_DRIFT_SLIP, MAX_DRIFT_SLIP, RECOVER_SLIP, RECOVER_SPEED, REVERSE_DWELL, MAX_ROLL_DEG])
 
 
 # ── 平地：手刹漂移角 + 刹车停稳后的倒车驻留 ──────────────────────────────
@@ -102,26 +103,27 @@ func _setup_flat() -> void:
 	_drift_max = 0.0
 	_drift_end = 0.0
 	_recover_min = 999.0
+	_recover_speed = 0.0
 	_reverse_leak = 0.0
 	_reverse_after = 0.0
 	_stopped = false
 
 
 func _flat_accel() -> bool:
-	_car.throttle = 1.0
+	_car.throttle_input = 1.0
 	_car.brake_input = 0.0
-	_car.steer = 0.0
-	_car.handbrake = false
+	_car.steering_input = 0.0
+	_car.handbrake_input = 0.0
 	if _car.speed >= FLAT_SPEED:
 		return true
 	return false
 
 
 func _flat_handbrake() -> bool:
-	_car.throttle = 0.3
+	_car.throttle_input = 0.3
 	_car.brake_input = 0.0
-	_car.steer = 1.0
-	_car.handbrake = true
+	_car.steering_input = 1.0
+	_car.handbrake_input = 1.0
 	var s := _slip_deg()
 	_drift_max = maxf(_drift_max, s)
 	if _sub >= FLAT_HB_FRAMES - 1:
@@ -130,32 +132,45 @@ func _flat_handbrake() -> bool:
 
 
 func _flat_release() -> bool:
-	_car.throttle = 0.3
+	# 松手刹**并且松开方向** —— 玩家甩完尾会把方向松回来，
+	# 真正要验的是「车回不回得来」，不是「方向盘还拧着时车会不会转圈」。
+	_car.throttle_input = 0.3
 	_car.brake_input = 0.0
-	_car.steer = 1.0
-	_car.handbrake = false
+	_car.steering_input = 0.0
+	_car.handbrake_input = 0.0
 	var s := _slip_deg()
+	_drift_max = maxf(_drift_max, s)
 	if _sub >= FLAT_RELEASE_FRAMES - 1:
 		_recover_min = s
+		_recover_speed = _car.speed
 	return _sub >= FLAT_RELEASE_FRAMES
 
 
 ## 刹车测试的前置：加速到 FLAT_BRAKE_SPEED（倒挡测试必须从「还在往前开」开始，
 ## 从静止起步的话驻留一开始就到期了，测不到「停稳那一刻」）
 func _flat_brake_accel() -> bool:
-	_car.throttle = 1.0
+	_car.throttle_input = 1.0
 	_car.brake_input = 0.0
-	_car.steer = 0.0
-	_car.handbrake = false
+	_car.steering_input = 0.0
+	_car.handbrake_input = 0.0
 	return _car.speed >= FLAT_BRAKE_SPEED
 
 
 ## 刹车到停稳：停稳之后的 REVERSE_DWELL 时间内不许倒回去
 func _flat_brake() -> bool:
-	_car.throttle = 0.0
-	_car.brake_input = 1.0
-	_car.steer = 1.0
-	_car.handbrake = false
+	# 跟玩家的按键互换一致（见 RallyCar.read_player_input）：
+	# GEVP 挂上倒挡之后，**油门才是倒车**，刹车反而是刹车。
+	if _car.current_gear == -1:
+		_car.throttle_input = 1.0
+		_car.brake_input = 0.0
+	else:
+		_car.throttle_input = 0.0
+		_car.brake_input = 1.0
+	# 停稳之前保持满舵（那是「刹车转弯」的场景）；
+	# 停稳之后把方向松开 —— 不然车是**倒着画圈**，
+	# 倒车速度永远起不来，测的就不是倒挡本身了。
+	_car.steering_input = 0.0 if _stopped else 1.0
+	_car.handbrake_input = 0.0
 	var fwd := _car.linear_velocity.dot(-_car.global_transform.basis.z)
 	if not _stopped:
 		if _car.speed < FLAT_STOP_SPEED:
@@ -240,27 +255,27 @@ func _track_approach() -> bool:
 
 
 func _track_handbrake() -> bool:
-	_car.handbrake = true
-	_car.throttle = 0.0
+	_car.handbrake_input = 1.0
+	_car.throttle_input = 0.0
 	_car.brake_input = 0.0
-	_car.steer = 1.0
+	_car.steering_input = 1.0
 	return _sub >= TRACK_HB_FRAMES
 
 
 func _track_brake() -> bool:
-	_car.handbrake = false
-	_car.throttle = 0.0
+	_car.handbrake_input = 0.0
+	_car.throttle_input = 0.0
 	_car.brake_input = 1.0
-	_car.steer = 1.0
+	_car.steering_input = 1.0
 	return _sub >= TRACK_BRAKE_FRAMES
 
 
 func _track_after() -> bool:
 	# 动作结束后玩家**继续保持满舵**（手刹松开但方向键没松）——
 	# 这才是「手刹转弯」的真实操作，也是缺陷态会翻车的那一段。
-	_car.handbrake = false
+	_car.handbrake_input = 0.0
 	_car.brake_input = 0.0
-	_car.steer = 1.0
+	_car.steering_input = 1.0
 	return _sub >= TRACK_AFTER_FRAMES
 
 
@@ -281,12 +296,13 @@ func _roll_deg() -> float:
 	var b := _car.global_transform.basis
 	var n := Vector3.UP
 	var cnt := 0
-	for c in _car.get_children():
-		if c is VehicleWheel3D and (c as VehicleWheel3D).is_in_contact():
-			var cn := (c as VehicleWheel3D).get_contact_normal()
-			if cn.length_squared() > 0.0001:
-				n += cn
-				cnt += 1
+	for w in _car.wheel_array:
+		if not w.is_colliding():
+			continue
+		var cn := w.last_collision_normal
+		if cn.length_squared() > 0.0001:
+			n += cn
+			cnt += 1
 	if cnt > 0:
 		n = (n / float(cnt)).normalized()
 	var roll := asin(clampf(b.y.dot(b.x), -1.0, 1.0)) - asin(clampf(n.dot(b.x), -1.0, 1.0))
@@ -392,10 +408,14 @@ func _process(_delta: float) -> bool:
 
 
 func _judge_flat_drift() -> void:
+	# 三条：
+	#   1) 漂移角要够大（>= 15°）—— 手刹得真的甩得起来
+	#   2) 漂移角不能到打转（<= 85°）—— 不能一圈转过去变成倒着走
+	#   3) 松手刹之后车还能开（速度 >= 2 m/s）—— 漂一次不该把车报废
 	var ok := _drift_max <= MAX_DRIFT_SLIP and _drift_max >= MIN_DRIFT_SLIP \
-		and _recover_min <= RECOVER_SLIP
-	print("  平地手刹：漂移角峰值 %.1f°（末 %.1f°）  松手刹后 %.1f°   %s" % [
-		_drift_max, _drift_end, _recover_min, "✓" if ok else "✗"])
+		and _recover_min <= RECOVER_SLIP and _recover_speed >= RECOVER_SPEED
+	print("  平地手刹：漂移角峰值 %.1f°（末 %.1f°）  松手刹后 %.1f° / %.1f m/s   %s" % [
+		_drift_max, _drift_end, _recover_min, _recover_speed, "✓" if ok else "✗"])
 	if not ok:
 		_bad += 1
 

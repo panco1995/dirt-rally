@@ -29,9 +29,21 @@ var _hud: RaceHUD
 var _path: TrackPath
 
 
+## 只给 HUD 提供一个 transform 的替身车，不要物理。
+##
+## 不能直接用 RallyCar.new()：GEVP 的 Vehicle 在 _ready 里会 initialize()，
+## 硬依赖四个轮子（front_left_wheel 等）。没有轮子 → calculate_center_of_gravity
+## 读 null 的 position 直接报错。门禁要的是投影数学，不是车辆物理，
+## 所以这里覆写 _ready 不调 super，GEVP 就不初始化（is_ready 保持 false，
+## GEVP 的 _physics_process 第一行就 return），车体纯粹当坐标架用。
+class MapCar extends RallyCar:
+	func _ready() -> void:
+		pass
+
+
 func _initialize() -> void:
 	_path = Cases.build_path(Cases.menu_case("desert"))
-	_car = RallyCar.new()
+	_car = MapCar.new()
 	_car.transform = Transform3D(Basis(Vector3.UP, CAR_YAW), CAR_POS)
 	root.add_child(_car)
 	_hud = RaceHUD.new()

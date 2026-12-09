@@ -110,16 +110,16 @@ func _begin_case(c: Dictionary) -> void:
 	_race.state = RaceManager.State.RACING
 	_car.park()
 	_car.unpark()
-	_car.throttle = 1.0
+	_car.throttle_input = 1.0
 	_frames = 0
 
 
 ## 简易寻线：朝下一个检查点方向打方向，让车能自己跑完赛道。
 ## 真实玩家会自己开车，这里只要能让车过完一圈验证计时流程。
 func _drive_along(race: RaceManager, car: RallyCar, path: TrackPath) -> void:
-	car.throttle = 1.0
+	car.throttle_input = 1.0
 	car.brake_input = 0.0
-	car.handbrake = false
+	car.handbrake_input = 0.0
 	var nxt := race.next_gate
 	var target := path.points[mini(nxt * path.sample_count / maxi(race.gate_count, 1), path.sample_count - 1)]
 	var to := target - car.global_position
@@ -133,7 +133,7 @@ func _drive_along(race: RaceManager, car: RallyCar, path: TrackPath) -> void:
 		return
 	fwd = fwd.normalized()
 	var ang := atan2(fwd.cross(to).y, fwd.dot(to))
-	car.steer = clampf(-ang * 2.0, -1.0, 1.0)
+	car.steering_input = clampf(-ang * 2.0, -1.0, 1.0)
 
 
 func _finish_case() -> void:

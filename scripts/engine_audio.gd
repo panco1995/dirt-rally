@@ -49,11 +49,22 @@ func _release() -> void:
 
 
 ## 由车辆状态驱动音高与音量
-func update_engine(speed: float, throttle: float) -> void:
+##
+## gear：GEVP 的真实挡位（1~6，倒挡传 -1）。给了就用真实挡位分段，
+## 换挡音跟 HUD 上显示的挡位一致；不给就退回按车速估算
+## （门禁里的纯函数测试走的是这条路）。
+func update_engine(speed: float, throttle: float, gear: int = -1) -> void:
 	# 模拟变速：分段抬升基频
-	var gear := clampf(speed / 8.5, 0.0, 6.0)
-	var g := int(gear)
-	var frac := gear - float(g)
+	var g := 0
+	var frac := 0.0
+	if gear >= 1:
+		g = clampi(gear - 1, 0, 5)
+		# 挡位内的「进度」：这一挡能跑到的车速约 8.5 m/s 递增
+		frac = clampf(speed / (8.5 * float(gear)), 0.0, 1.0)
+	else:
+		var est := clampf(speed / 8.5, 0.0, 6.0)
+		g = int(est)
+		frac = est - float(g)
 	var base := 0.75 + float(g) * 0.22
 	_target_pitch = clampf(base + frac * 0.20 + throttle * 0.10, 0.6, 3.0)
 	_target_db = db_for(speed, throttle)

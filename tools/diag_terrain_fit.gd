@@ -44,7 +44,7 @@ func _process(_delta: float) -> bool:
 	if _frame < 30:
 		return false
 	# 简单自动驾驶：朝前方路径点打方向
-	car.throttle = 1.0
+	car.throttle_input = 1.0
 	car.brake_input = 0.0
 	var n := path.sample_count
 	var idx := path.nearest_ahead(car.global_position.x, car.global_position.z, 0, 90)
@@ -55,7 +55,7 @@ func _process(_delta: float) -> bool:
 	fwd.y = 0.0
 	if to_aim.length_squared() > 0.01 and fwd.length_squared() > 0.001:
 		var ang := atan2(fwd.cross(to_aim.normalized()).y, fwd.dot(to_aim.normalized()))
-		car.steer = clampf(-ang * 2.0, -1.0, 1.0)
+		car.steering_input = clampf(ang * 2.0, -1.0, 1.0)
 
 	if _frame % 30 == 0:
 		_samples += 1
@@ -63,11 +63,12 @@ func _process(_delta: float) -> bool:
 		var res: int = world["res"]
 		var ws: float = world["world_size"]
 		# 各轮胎底 vs 该处地面
-		for w in car.get_children():
-			if w is VehicleWheel3D:
-				var mi := w.get_child(0) as MeshInstance3D
-				# 用轮子自己的半径：车模每台车的轮子大小不一样
-				var tire_bottom := mi.global_position.y - (w as VehicleWheel3D).wheel_radius
+		for w in car.wheel_array:
+			if w.wheel_node == null:
+				continue
+			var mi := w.wheel_node.get_child(0) as MeshInstance3D
+			# 用轮子自己的半径：车模每台车的轮子大小不一样
+			var tire_bottom := mi.global_position.y - w.tire_radius
 				var ground := WorldGen.sample_height(heights, res, ws, mi.global_position.x, mi.global_position.z)
 				var sink := ground - tire_bottom
 				if sink > _worst_tire:

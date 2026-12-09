@@ -49,16 +49,16 @@ func _process(_delta: float) -> bool:
 		0:
 			_car.reset_to(Vector3(0, -RallyCar.REST_SAG, 0), 0.0)
 			_car.linear_velocity = Vector3.ZERO
-			_car.throttle = 1.0
-			_car.steer = 0.0
-			_car.handbrake = false
+			_car.throttle_input = 1.0
+			_car.steering_input = 0.0
+			_car.handbrake_input = 0.0
 			_phase = 1
 			_phase_frames = 0
 		1:
 			# 加速到 22 m/s
-			_car.throttle = 1.0
-			_car.steer = 0.0
-			_car.handbrake = false
+			_car.throttle_input = 1.0
+			_car.steering_input = 0.0
+			_car.handbrake_input = 0.0
 			if _car.speed >= 22.0:
 				_phase = 2
 				_phase_frames = 0
@@ -66,9 +66,9 @@ func _process(_delta: float) -> bool:
 				_samples.clear()
 		2:
 			# 满舵过弯 1.5 s
-			_car.throttle = 0.6
-			_car.steer = 1.0
-			_car.handbrake = false
+			_car.throttle_input = 0.6
+			_car.steering_input = 1.0
+			_car.handbrake_input = 0.0
 			_push()
 			if _phase_frames >= 90:
 				_emit("满舵过弯")
@@ -77,9 +77,9 @@ func _process(_delta: float) -> bool:
 				_samples.clear()
 		3:
 			# 手刹漂移 1.2 s
-			_car.throttle = 0.5
-			_car.steer = 1.0
-			_car.handbrake = true
+			_car.throttle_input = 0.5
+			_car.steering_input = 1.0
+			_car.handbrake_input = 1.0
 			_push()
 			if _phase_frames >= 72:
 				_emit("手刹漂移")
@@ -88,9 +88,9 @@ func _process(_delta: float) -> bool:
 				_samples.clear()
 		4:
 			# 松手刹 + 反打救车 2 s
-			_car.handbrake = false
-			_car.steer = -0.5
-			_car.throttle = 0.4
+			_car.handbrake_input = 0.0
+			_car.steering_input = -0.5
+			_car.throttle_input = 0.4
 			_push()
 			if _phase_frames >= 120:
 				_emit("反打救车")

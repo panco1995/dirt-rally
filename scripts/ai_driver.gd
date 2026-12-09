@@ -35,6 +35,7 @@ var _speed_profile := PackedFloat32Array()   ## 每个赛道采样点的目标�
 ##   2) 摆脱倒车：自己几乎静止而油门开着却动不了 → 挂倒挡退一段
 ##   3) 救援：以上都不行（翻车 / 卡在坎上）→ 交给 _check_stuck 放回赛道
 var _reverse_timer := 0.0  ## >0 时正在执行「倒车摆脱」
+var _reverse_exit := false ## 倒车结束后还在把挡位挂回前进挡
 var _bump_timer := 0.0     ## 油门开着但速度极低的持续时间（比 _stuck_timer 更敏感）
 ## 前车检测：车身前方这个扇区里有车，就认为被挡
 const AVOID_PROBE_LEN := 9.0    ## 向前探多远（米）
@@ -43,6 +44,19 @@ const AVOID_MIN_SPEED := 0.55   ## 贴近时目标速度 = 前车速度 × 0.55�
 ## 避让时的最低爬行速度。再低就会死锁（详见 _probe_blocker 里的说明）。
 ## 取 4.0 m/s：足够让 AI 绕过停着的车，又不至于撞上去。
 const CRAWL_SPEED := 4.0
+
+## 正常行驶时的刹车上限。
+##
+## 为什么卡在 0.7：GEVP 的自动变速箱在「刹车踩到底（>0.75）+ 几乎停住」时
+## 会自动挂倒挡（换挡 → 空挡 → 倒挡）。AI 平时刹车是为了过弯减速，
+## 一旦被当成「我要倒车」，弯里就会自己往后溜 —— 跟旧版那个
+## 「刹车转弯时车自己翻过去」是同一类事故。
+## 所以日常刹车封顶 0.7；真要倒车时走 _drive_reverse，那条路是**故意**踩到底。
+const BRAKE_CAP := 0.7
+## 倒车摆脱：挂倒挡 + 退一段的总时长（秒）
+const REVERSE_TIME := 1.8
+## 倒车结束前留给「刹停 + 挂回前进挡」的时间（秒）
+const REVERSE_EXIT_TIME := 0.8
 
 ## 车头与目标方向的夹角（弧度）。超过这些阈值就进入「先转向、别急着加速」模式。
 ##
@@ -54,7 +68,6 @@ const TURN_SLOW_ANGLE := 0.52
 const HEAVY_TURN_ANGLE := 1.26
 ## 摆脱倒车：持续这个时长动不了就倒车
 const BUMP_TRIGGER := 1.8
-const REVERSE_TIME := 1.1
 
 
 func setup(p_car: RallyCar, p_route: TrackRoute) -> void:
@@ -132,12 +145,13 @@ func _physics_process(delta: float) -> void:
 		return
 	if not active:
 		# 倒计时 / 未起步：驻车锁住车。
-		# 不能用 brake_input=1.0 —— 低速踩刹车会触发 car.gd 里的「倒车」分支
-		# （engine_force = +800 N/轮），车反而往后挪（实测倒计时 4 s 后退 5.7 m）。
-		# 光靠刹车也锁不住坡道（详见 RallyCar.park 的注释），所以直接物理锁死。
-		car.throttle = 0.0
+		# 不能靠刹车 —— 刹车踩到底会被 GEVP 的自动变速箱当成「要倒车」，
+		# 而轮胎摩擦锁不住坡道（起跑点在 9.9% 的上坡上），车会顺着坡溜。
+		# 所以直接物理锁死（见 RallyCar.park）。
+		car.throttle_input = 0.0
 		car.brake_input = 0.0
-		car.steer = 0.0
+		car.steering_input = 0.0
+		car.handbrake_input = 0.0
 		if not _parked:
 			car.park()
 			_parked = true
@@ -180,13 +194,26 @@ func _physics_process(delta: float) -> void:
 
 	# 带符号的夹角（右手系下为负表示目标在右侧）
 	var ang := atan2(fwd.cross(to_aim).y, fwd.dot(to_aim))
-	car.steer = clampf(-ang * 2.0, -1.0, 1.0)
+	# GEVP 约定：steering_input > 0 = 左转，所以这里跟旧版（>0 = 右转）反号。
+	car.steering_input = clampf(ang * 2.0, -1.0, 1.0)
+
+	# 倒车结束后还在把挡位挂回前进挡：踩住刹车等 GEVP 自动换挡
+	# （倒挡 → 空挡 → 一挡，两次换挡，各 0.25 s）。
+	if _reverse_exit:
+		car.throttle_input = 0.0
+		car.brake_input = 1.0
+		car.steering_input = 0.0
+		car.handbrake_input = 0.0
+		if car.current_gear >= 1:
+			_reverse_exit = false
+		_check_stuck(delta)
+		return
 
 	# ── 车头横死保护 ──
 	#
 	# 现象：AI 冲出去后车头横在赛道上（与赛道切线夹角 >70°），
 	#       对着正侧方的目标点油门全开 + 满舵，但前轮转角不够把车拉回来，
-	#       于是原地僵住 —— 速度 0.03 m/s、throttle 1.0、steer 1.0。
+	#       于是原地僵住 —— 速度 0.03 m/s、油门 1.0、转向 1.0。
 	#       实测三台 AI 会同时这样卡死在同一段弯道前，整场比赛停摆。
 	#
 	# 处理：夹角过大时**先减速**，让车有速度余量转向；夹角更极端时倒车调头。
@@ -196,17 +223,13 @@ func _physics_process(delta: float) -> void:
 		# 太歪了：倒车 + 反打方向，把车头拉回来
 		var rev_speed := maxf(car.speed, 0.0)
 		if rev_speed < 6.0:
-			car.throttle = 0.0
-			car.brake_input = 1.0          ## 低速 + 刹车 = 倒挡（见 car.gd）
-			car.steer = signf(ang)         ## 倒车时方向反过来才对
-			car.handbrake = false
+			_drive_reverse(ang)
 			_check_stuck(delta)
 			return
 		# 速度还高：先大力减速，别急着转
-		car.throttle = 0.0
-		car.brake_input = 1.0
-		car.steer = clampf(-ang * 2.0, -1.0, 1.0)
-		car.handbrake = false
+		car.throttle_input = 0.0
+		car.brake_input = BRAKE_CAP
+		car.handbrake_input = 0.0
 		_check_stuck(delta)
 		return
 
@@ -221,7 +244,7 @@ func _physics_process(delta: float) -> void:
 		target_speed = minf(target_speed, cap_turn)
 
 	# 前车避让：同向前方有慢车就压低目标速度。
-	# 必须在算 throttle 之前生效，否则还是全油门去顶。
+	# 必须在算油门之前生效，否则还是全油门去顶。
 	var blocker_speed := _probe_blocker()
 	if blocker_speed >= 0.0:
 		target_speed = minf(target_speed, blocker_speed)
@@ -233,14 +256,20 @@ func _physics_process(delta: float) -> void:
 	# 只靠「松油门」解决不了 —— 后车推着前车，前车也被地形卡住时谁也不动。
 	if _reverse_timer > 0.0:
 		_reverse_timer -= delta
-		car.throttle = 0.0
-		car.brake_input = 1.0      ## 低速 + 刹车 = car.gd 的倒挡分支
-		car.steer = 0.0
-		car.handbrake = false
+		if _reverse_timer <= REVERSE_EXIT_TIME:
+			# 最后一段：收油刹停，等 GEVP 把挡位挂回前进挡
+			car.throttle_input = 0.0
+			car.brake_input = 1.0
+			car.steering_input = 0.0
+			car.handbrake_input = 0.0
+			if _reverse_timer <= 0.0:
+				_reverse_exit = true
+		else:
+			_drive_reverse(ang)
 		_check_stuck(delta)
 		return
 
-	if spd < 1.0 and car.throttle > 0.5:
+	if spd < 1.0 and car.throttle_amount > 0.5:
 		_bump_timer += delta
 		if _bump_timer > BUMP_TRIGGER:
 			_bump_timer = 0.0
@@ -249,11 +278,31 @@ func _physics_process(delta: float) -> void:
 	else:
 		_bump_timer = maxf(0.0, _bump_timer - delta * 0.5)
 
-	car.throttle = clampf((target_speed - spd) * 0.45, 0.0, 1.0)
-	car.brake_input = clampf((spd - target_speed - 1.5) * 0.30, 0.0, 1.0)
-	car.handbrake = false
+	car.throttle_input = clampf((target_speed - spd) * 0.45, 0.0, 1.0)
+	car.brake_input = clampf((spd - target_speed - 1.5) * 0.30, 0.0, BRAKE_CAP)
+	car.handbrake_input = 0.0
 
 	_check_stuck(delta)
+
+
+## 倒车摆脱：把车倒一段，让出空间。
+##
+## GEVP 的倒挡是**自动变速箱**行为，不是「按 S 就倒」：
+##   · 刹车踩到底（>0.75）+ 几乎停住 → 挂空挡 → 再挂倒挡（两次换挡，各 0.25 s）
+##   · 挂在倒挡上时，**油门才是前进**（也就是让车往后退），刹车反而是刹车
+## 所以这里是两段：先踩死刹车等倒挡挂上，再给油门往后退。
+func _drive_reverse(ang: float) -> void:
+	car.handbrake_input = 0.0
+	if car.current_gear == -1:
+		# 倒挡挂上了：给油门 → 车往后退
+		car.throttle_input = 0.6
+		car.brake_input = 0.0
+	else:
+		# 还在挂倒挡的路上：踩死刹车
+		car.throttle_input = 0.0
+		car.brake_input = 1.0
+	# 倒车时转向要反过来：车尾往目标方向甩，车头才会转回来
+	car.steering_input = clampf(-signf(ang), -1.0, 1.0)
 
 
 ## 探车身前方有没有车（含玩家车），返回建议的目标速度上限；没有车返回 -1。

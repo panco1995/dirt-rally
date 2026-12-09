@@ -205,10 +205,10 @@ func _on_impact(strength: float) -> void:
 ## yaw=0 朝 -Z（撞墙方向），yaw=PI 朝 +Z（甩尾方向，与墙错开）
 func _reset_car(yaw: float = 0.0) -> void:
 	_car.reset_to(Vector3(0, -RallyCar.REST_SAG, 0), yaw)
-	_car.throttle = 0.0
+	_car.throttle_input = 0.0
 	_car.brake_input = 0.0
-	_car.steer = 0.0
-	_car.handbrake = false
+	_car.steering_input = 0.0
+	_car.handbrake_input = 0.0
 
 
 func _process(_delta: float) -> bool:
@@ -224,7 +224,7 @@ func _process(_delta: float) -> bool:
 
 	if _frame < F_DRIFT_START:
 		# 阶段一：直线全油门，测侧滑角应为 0、砂砾音应随速度上升
-		_car.throttle = 1.0
+		_car.throttle_input = 1.0
 		if _frame > 120:
 			_straight_slip += _car.slip_angle
 			_straight_slip_n += 1
@@ -232,14 +232,14 @@ func _process(_delta: float) -> bool:
 			_gravel_samples.append(_fx.gravel_db())
 	elif _frame < F_DRIFT_END:
 		# 阶段二：手刹甩尾（此时车速已到 ~20 m/s）
-		_car.throttle = 0.45
-		_car.steer = 1.0
-		_car.handbrake = true
+		_car.throttle_input = 0.45
+		_car.steering_input = 1.0
+		_car.handbrake_input = 1.0
 		if _frame > F_DRIFT_START + 20:
 			_drift_slip = maxf(_drift_slip, _car.slip_angle)
 			_drift_skid_db = maxf(_drift_skid_db, _fx.skid_db())
 			# 同一帧的引擎音量：胎噪到底有没有盖住引擎，就看这两个数
-			var eng_db := EngineAudio.db_for(_car.speed, _car.throttle)
+			var eng_db := EngineAudio.db_for(_car.speed, _car.throttle_input)
 			var over := _fx.skid_db() - eng_db
 			if over > _drift_over:
 				_drift_over = over
@@ -251,7 +251,7 @@ func _process(_delta: float) -> bool:
 		_reset_car(0.0)
 	else:
 		# 阶段四：全油门撞墙
-		_car.throttle = 1.0
+		_car.throttle_input = 1.0
 		if _frame > F_WALL_END - 60:
 			_report()
 			return true

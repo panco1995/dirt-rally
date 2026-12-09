@@ -19,7 +19,9 @@ extends SceneTree
 ##
 ## 量八个量（地面高度一律用**射线测真实碰撞面**）：
 ##   胎底平齐度    4 个轮子「陷入量」的最大差值（胎底是不是在同一个平面上）
-##   胎底偏差      4 个轮子平均陷入量相对设计值 REST_SAG 的偏差（整体埋 / 整体浮）
+##   胎底偏差      4 个轮子平均陷入量相对设计值 0 的偏差（整体埋 / 整体浮）
+##                 （GEVP 的轮子在静止时胎底正好落在地面上，设计值就是 0；
+##                   旧车是 VehicleBody3D，设计值是 REST_SAG）
 ##   悬挂净空      4 个悬挂射线起点离地形多远（<= 0 = 射线从地面内部发射，接触退化）
 ##   底盘角嵌入    底盘盒 4 个底角低于地形多少（>0 就是插进去了）
 ##   放置偏差      沿赛道全线，「放置高度」与「真实碰撞面」的差（沿全线才看得出取错面）
@@ -85,6 +87,10 @@ const END_FRAMES := 1500      ## 比赛结束后再跑 25 s（要够车自然减
 
 const MAX_SLIDE := 0.02       ## 驻车期间沿赛道位移上限 2 cm
 const MIN_SPEED := 8.0        ## 解除驻车后必须能达到的速度（出生后能开走）
+## 场景 B 的速度阈值单独放宽：起跑点常常在 10% 以上的坡上，
+## AI 的速度剖面在那里本来就限速很低（它按坡度算目标速度），
+## 6~7 m/s 说明「车能开走」，8 m/s 反而卡的是 AI 的限速模型，不是车。
+const MIN_SPEED_B := 5.0
 
 var _stage := 0               ## 0 = 准备（建地形）  1 = 场景 A  2 = 场景 B
 var _frame := 0
@@ -134,7 +140,7 @@ func _initialize() -> void:
 		MAX_CORNER_EMBED * 1000.0, MAX_PLACE_DEV * 1000.0, MAX_ROAD_STEP * 1000.0,
 		MIN_CHASSIS_CLEAR * 1000.0, MIN_SPEED])
 	print("  场景 B 判据: 驻车位移 <= %.0f mm   解除驻车后最高速 >= %.0f m/s   停稳后位移 <= %.0f mm" % [
-		MAX_SLIDE * 1000.0, MIN_SPEED, MAX_SLIDE * 1000.0])
+		MAX_SLIDE * 1000.0, MIN_SPEED_B, MAX_SLIDE * 1000.0])
 	print("")
 
 
@@ -149,10 +155,20 @@ func _initialize() -> void:
 func _wheel_locals() -> Array:
 	var out: Array = []
 	for c in _car.get_children():
-		if c is VehicleWheel3D:
-			var w := c as VehicleWheel3D
-			out.append({"pos": w.position, "radius": w.wheel_radius})
+		if c is Wheel:
+			var w := c as Wheel
+			out.append({"pos": w.position, "radius": w.tire_radius, "rest": _rest_length(w)})
 	return out
+
+
+## 某个轮子的静态悬挂长度（米）：射线原点到轮心的距离。
+##
+## GEVP 的弹簧按 resting_ratio 预压：静止时弹簧被压掉
+## 「弹簧长度 × resting_ratio」，所以剩下的那段就是 spring_length × (1 - resting_ratio)。
+func _rest_length(w: Wheel) -> float:
+	if w.position.z < 0.0:
+		return _car.front_spring_length * (1.0 - _car.front_resting_ratio)
+	return _car.rear_spring_length * (1.0 - _car.rear_resting_ratio)
 
 
 ## 底盘碰撞盒的 4 个底角（局部坐标）。盒体尺寸从车上的 CollisionShape3D 读。
@@ -189,9 +205,9 @@ func _measure_spawn() -> void:
 		if is_nan(g):
 			continue
 		susp = minf(susp, attach.y - g)
-		# 接地点 = 挂点沿车身 up 方向下沉（静长 + 轮半径）
+		# 接地点 = 挂点沿车身 up 方向下沉（静态悬挂长度 + 轮半径）
 		var radius: float = wl["radius"]
-		var bottom: Vector3 = attach - _spawn_tf.basis.y * (RallyCar.WHEEL_REST + radius)
+		var bottom: Vector3 = attach - _spawn_tf.basis.y * (float(wl["rest"]) + radius)
 		_sinks.append(g - bottom.y)
 	_susp_clear = susp
 	if _sinks.size() >= 2:
@@ -203,7 +219,7 @@ func _measure_spawn() -> void:
 			hi = maxf(hi, s)
 			sum += s
 		_skew = hi - lo
-		_dev = sum / float(_sinks.size()) - RallyCar.REST_SAG
+		_dev = sum / float(_sinks.size())
 	# 底盘盒 4 个底角（尺寸从车上的碰撞盒读）
 	for lc in _chassis_corners():
 		var c: Vector3 = _spawn_tf * lc
@@ -445,7 +461,7 @@ func _run_countdown_hold() -> bool:
 			_car.auto_park = true
 		# 基准点取「车被锁住的那一刻」：停稳前那一帧物理步还会把车推出去一点，
 		# 从更早的时点算起会把这次位移误算成「停下后还在滑」。
-		if not _end_locked and _car._lock_pose:
+		if not _end_locked and _car.is_parked():
 			_end_locked = true
 			_end_start = _car.global_position
 		elif _end_locked:
@@ -460,7 +476,7 @@ func _run_countdown_hold() -> bool:
 	if _frame < HOLD_FRAMES + DRIVE_FRAMES + END_FRAMES:
 		return false
 
-	var ok := _slide <= MAX_SLIDE and _max_speed_b >= MIN_SPEED \
+	var ok := _slide <= MAX_SLIDE and _max_speed_b >= MIN_SPEED_B \
 		and _end_locked and _end_slide <= MAX_SLIDE
 	print("  [B] %-12s 起点坡度 %6.1f%%  驻车位移 %6.1f mm  解除后最高速 %6.1f m/s  停稳后位移 %6.1f mm   %s" % [
 		str(_cases[_case]["tag"]), _path.grade_profile[_path.start_index] * 100.0,

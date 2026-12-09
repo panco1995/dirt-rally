@@ -285,10 +285,10 @@ func _run_distance() -> bool:
 		return false
 
 	# 直线全油门：不打方向，车一路往前跑
-	_d_car.throttle = 1.0
+	_d_car.throttle_input = 1.0
 	_d_car.brake_input = 0.0
-	_d_car.steer = 0.0
-	_d_car.handbrake = false
+	_d_car.steering_input = 0.0
+	_d_car.handbrake_input = 0.0
 
 	# 一个视角跑 D_DRIVE_FRAMES 帧，然后切下一个
 	var total := CameraRig.VIEWS.size() * D_DRIVE_FRAMES

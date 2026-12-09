@@ -1401,9 +1401,10 @@ func _make_race() -> void:
 
 
 func _start_race() -> void:
-	player.throttle = 0.0
+	player.throttle_input = 0.0
 	player.brake_input = 0.0
-	player.steer = 0.0
+	player.steering_input = 0.0
+	player.handbrake_input = 0.0
 	player.park()
 	_set_gate_highlight(0)
 	race.start_countdown()
@@ -1440,7 +1441,7 @@ func _physics_process(delta: float) -> void:
 		_update_progress()
 	race.update_rankings()
 	if audio:
-		audio.update_engine(player.speed, player.throttle)
+		audio.update_engine(player.speed, player.throttle_amount, player.current_gear)
 	if sfx:
 		sfx.update_vehicle(player)
 	_update_flip_hint()
@@ -1492,14 +1493,14 @@ func _handle_input() -> void:
 	if _demo_autopilot:
 		return
 	if race.state == RaceManager.State.COUNTDOWN or race.state == RaceManager.State.FINISHED:
-		player.throttle = 0.0
+		player.throttle_input = 0.0
 		player.brake_input = 0.0
-		player.steer = 0.0
-		player.handbrake = false
+		player.steering_input = 0.0
+		player.handbrake_input = 0.0
 		if race.state == RaceManager.State.COUNTDOWN:
 			# 倒计时必须原地不动：起点在 9.9% 的上坡上，
 			# 不锁住车会沿坡往回溜（实测倒计时 4 s 后退 7.5 m）。
-			if not player.hold_brake:
+			if not player.is_parked():
 				player.park()
 		else:
 			# 比赛结束：车自然滑行减速，停下后自动锁住（避免在坡上慢慢往后溜）。
@@ -1508,14 +1509,13 @@ func _handle_input() -> void:
 			player.unpark()
 			player.auto_park = true
 		return
-	if player.hold_brake:
+	if player.is_parked():
 		player.unpark()
 	player.auto_park = false
 
-	player.throttle = Input.get_action_strength("throttle")
-	player.brake_input = Input.get_action_strength("brake")
-	player.steer = Input.get_axis("steer_left", "steer_right")
-	player.handbrake = Input.is_action_pressed("handbrake")
+	# 玩家输入 → GEVP 原生输入量（倒挡时油门/刹车的含义会互换，
+	# 那部分逻辑在 RallyCar.read_player_input 里）。
+	player.read_player_input()
 
 	if Input.is_action_just_pressed("reset_car"):
 		_reset_to_checkpoint()

@@ -77,7 +77,8 @@ DIAGS := \
 	diag_track_bands \
 	diag_track_plan \
 	diag_track_profile \
-	diag_props
+	diag_props \
+	tune_ai_tier
 
 # ─────────────────────────────────────────────────────────────
 # 内部实现
@@ -330,6 +331,12 @@ diag_track_plan:
 diag_props:
 	@mkdir -p $(LOG_DIR)
 	@$(GODOT) --headless --fixed-fps 60 --path . -s res://tools/diag_props.gd 2>&1 | tee $(LOG_DIR)/diag_props.log
+
+# AI 难度档位调参：扫 (安全系数 × 轮胎 grip)，输出圈速 / 峰值侧滑角 / 救援次数。
+# 改 scripts/game_difficulty.gd 的档位表之前先跑这个扫表。
+tune_ai_tier:
+	@mkdir -p $(LOG_DIR)
+	@$(GODOT) --headless --fixed-fps 60 --path . -s res://tools/tune_ai_tier.gd 2>&1 | tee $(LOG_DIR)/tune_ai_tier.log
 
 # ─────────────────────────────────────────────────────────────
 # 开发

@@ -6,19 +6,19 @@ extends SceneTree
 ## 它的用途是调参时对比「改之前 / 改之后」的两组数据。
 ## 真正会判红的门禁是 tools/test_*.gd（退出码非 0 时 CI 报红）。
 ##
+## 物理内核是 GEVP：油门 / 刹车 / 转向 / 手刹都写 GEVP 的原生输入量。
+##
 ## 用例字段：
 ##   mode      极速 | 转向 | 手刹 | 刹车 | 倒车
 ##   speed     目标速度 (m/s)
-##   steer     转向输入 0~1
+##   steer     转向输入 0~1（GEVP 约定：>0 = 左转）
 ##   throttle  油门（省略则按速度自动维持）
-##   steer_max 覆盖最大转向角（rad）
-##   grip      覆盖轮胎抓地参数
-##   hb_grip / hb_brake           手刹后轮抓地 / 后轮制动力倍率
-##   brake_force 覆盖每轮最大制动力 (N)
+##   grip      轮胎摩擦**倍率**（1.0 = 泥土基准，见 RallyCar.DIRT_FRICTION）
+##   steer_max 覆盖最大转向角（rad，GEVP 的 max_steering_angle）
 
 const G := 9.8
-const DEFAULT_STEER_MAX := 0.42
-const DEFAULT_GRIP := 1.35
+const DEFAULT_STEER_MAX := 1.2      ## GEVP 漂移预设的转角上限
+const DEFAULT_GRIP := 1.0           ## 摩擦倍率：1.0 = 泥土基准
 const TOP_SPEED_FRAMES := 900      ## 极速用例的加速时长（900 帧 = 15 s）
 const REVERSE_FRAMES := 600        ## 倒车用例的时长（600 帧 = 10 s，足够退到稳态）
 const KMH_100 := 27.7778           ## 100 km/h 的 m/s
@@ -26,24 +26,22 @@ const KMH_20 := 5.5556             ## 20 km/h 的 m/s（倒车加速用时按它
 
 const TESTS := [
 	{"mode": "极速"},
-	{"mode": "转向", "speed": 10.0, "steer": 0.6, "grip": 1.35},
-	{"mode": "转向", "speed": 16.0, "steer": 0.6, "grip": 1.35},
-	{"mode": "转向", "speed": 22.0, "steer": 0.6, "grip": 1.35},
-	{"mode": "转向", "speed": 28.0, "steer": 0.6, "grip": 1.35},
-	{"mode": "转向", "speed": 22.0, "steer": 1.0, "grip": 1.35},
-	{"mode": "转向", "speed": 22.0, "steer": 1.0, "grip": 2.0},
-	{"mode": "手刹", "speed": 22.0, "steer": 1.0, "throttle": 0.45,
-		"hb_grip": 0.85},
-	{"mode": "手刹", "speed": 16.0, "steer": 1.0, "throttle": 0.45,
-		"hb_grip": 0.85},
-	{"mode": "刹车", "speed": 20.0, "steer": 0.0, "brake_force": 45.0},
+	{"mode": "转向", "speed": 10.0, "steer": 0.6, "grip": 1.0},
+	{"mode": "转向", "speed": 16.0, "steer": 0.6, "grip": 1.0},
+	{"mode": "转向", "speed": 22.0, "steer": 0.6, "grip": 1.0},
+	{"mode": "转向", "speed": 28.0, "steer": 0.6, "grip": 1.0},
+	{"mode": "转向", "speed": 22.0, "steer": 1.0, "grip": 1.0},
+	{"mode": "转向", "speed": 22.0, "steer": 1.0, "grip": 1.2},
+	{"mode": "手刹", "speed": 22.0, "steer": 1.0, "throttle": 0.45},
+	{"mode": "手刹", "speed": 16.0, "steer": 1.0, "throttle": 0.45},
+	{"mode": "刹车", "speed": 20.0, "steer": 0.0},
 	{"mode": "倒车"},
 ]
 
 var _frame := 0
 var _car: RallyCar
 var _case := 0
-var _phase := 0        ## 1=加速 2=稳态转向/手刹/刹车
+var _phase := 0        ## 1=加速 2=稳态转向/手刹/刹车 3=倒车
 var _phase_frames := 0
 var _hold := 0
 var _yaw0 := 0.0
@@ -121,10 +119,10 @@ func _process(_delta: float) -> bool:
 
 	if _phase == 1:
 		# 直线全油门：既用于加速到目标速度，也是极速用例本体
-		_car.throttle = 1.0
+		_car.throttle_input = 1.0
 		_car.brake_input = 0.0
-		_car.steer = 0.0
-		_car.handbrake = false
+		_car.steering_input = 0.0
+		_car.handbrake_input = 0.0
 		_top_speed = maxf(_top_speed, _car.speed)
 		# 峰值加速度：按 15 帧（0.25 s）窗口平滑，避免悬挂抖动造成的假峰值
 		_accel_hist.append(_car.speed)
@@ -145,11 +143,16 @@ func _process(_delta: float) -> bool:
 		return false
 
 	if _phase == 3:
-		# 倒车：只按「刹车」键（低速时 = 倒挡），从静止一路退到稳态
-		_car.throttle = 0.0
-		_car.brake_input = 1.0
-		_car.steer = 0.0
-		_car.handbrake = false
+		# 倒车：跟玩家一样先踩住刹车挂倒挡，挂上之后**油门才是倒车**
+		# （GEVP 的自动变速箱：倒挡下油门驱动车轮反转）。
+		if _car.current_gear == -1:
+			_car.throttle_input = 1.0
+			_car.brake_input = 0.0
+		else:
+			_car.throttle_input = 0.0
+			_car.brake_input = 1.0
+		_car.steering_input = 0.0
+		_car.handbrake_input = 0.0
 		var rev := _rev_speed()
 		_top_speed = maxf(_top_speed, rev)
 		if _t_rev20 < 0.0 and rev >= KMH_20:
@@ -163,10 +166,10 @@ func _process(_delta: float) -> bool:
 		var t := _cur()
 		var mode := String(t["mode"])
 		if mode == "刹车":
-			_car.throttle = 0.0
+			_car.throttle_input = 0.0
 			_car.brake_input = 1.0
-			_car.steer = 0.0
-			_car.handbrake = false
+			_car.steering_input = 0.0
+			_car.handbrake_input = 0.0
 			_hold += 1
 			_path += _car.global_position.distance_to(_last_pos)
 			_last_pos = _car.global_position
@@ -176,12 +179,12 @@ func _process(_delta: float) -> bool:
 			return false
 		if mode == "手刹":
 			# 甩尾需要给油维持动力，否则后轮制动力会把车直接拖停
-			_car.throttle = _opt("throttle", 0.45)
+			_car.throttle_input = _opt("throttle", 0.45)
 		else:
-			_car.throttle = clampf((float(t["speed"]) - _car.speed) * 0.4, 0.0, 1.0)
+			_car.throttle_input = clampf((float(t["speed"]) - _car.speed) * 0.4, 0.0, 1.0)
 		_car.brake_input = 0.0
-		_car.steer = float(t["steer"])
-		_car.handbrake = mode == "手刹"
+		_car.steering_input = float(t["steer"])
+		_car.handbrake_input = 1.0 if mode == "手刹" else 0.0
 		_hold += 1
 		# 前 60 帧用于稳定，之后 30 帧用于测量
 		if _hold == 60:
@@ -227,8 +230,7 @@ func _record() -> void:
 		"target": float(_cur()["speed"]) if _cur().has("speed") else 0.0,
 		"steer": float(_cur()["steer"]) if _cur().has("steer") else 0.0,
 		"grip": _car.grip,
-		"steer_max": _car.max_steer_angle,
-		"hb_grip": _car.handbrake_grip,
+		"steer_max": _car.max_steering_angle,
 		"speed": v,
 		"rate": rate,
 		"radius": radius,
@@ -253,10 +255,7 @@ func _begin_case() -> void:
 	_car.reset_to(Vector3(0, -RallyCar.REST_SAG, 0), 0.0)
 	_car.linear_velocity = Vector3.ZERO
 	_car.grip = _opt("grip", DEFAULT_GRIP)
-	_car.max_steer_angle = _opt("steer_max", DEFAULT_STEER_MAX)
-	_car.handbrake_grip = _opt("hb_grip", 0.85)
-	_car.handbrake_brake = _opt("hb_brake", 1.6)
-	_car.max_brake_force = _opt("brake_force", 45.0)
+	_car.max_steering_angle = _opt("steer_max", DEFAULT_STEER_MAX)
 	_path = 0.0
 	_last_pos = _car.global_position
 	_y0 = _car.global_position.y
@@ -276,7 +275,7 @@ func _begin_case() -> void:
 		_hold = 0
 		return
 	if mode == "倒车":
-		# 倒车用例：从静止开始，全程只按刹车键
+		# 倒车用例：从静止开始，踩住刹车挂倒挡后再给油
 		_speed0 = 0.0
 		_phase = 3
 		_hold = 0
@@ -287,7 +286,7 @@ func _begin_case() -> void:
 
 
 func _report() -> void:
-	print("=== 加速 / 极速（平整场地，--fixed-fps 60）===")
+	print("=== 加速 / 极速（平整场地，--fixed-fps 60，物理 120Hz）===")
 	for r in _results:
 		if String(r["mode"]) != "极速":
 			continue
@@ -299,7 +298,7 @@ func _report() -> void:
 			float(r["top_speed"]), float(r["top_speed"]) * 3.6, t100_txt, float(r["max_accel"])])
 
 	print("")
-	print("=== 倒车（平整场地，只按刹车键，从静止开始）===")
+	print("=== 倒车（平整场地，踩刹车挂倒挡后给油）===")
 	for r in _results:
 		if String(r["mode"]) != "倒车":
 			continue
@@ -319,7 +318,7 @@ func _report() -> void:
 			continue
 		var tag := ""
 		if mode == "手刹":
-			tag = " (grip%.2f)" % [float(r["hb_grip"])]
+			tag = " (grip%.2f)" % [float(r["grip"])]
 		print("  %-4s  %6.1f %5.2f   %5.2f  %7.1f   %9.3f rad/s  %8.1f m  %5.2f   %6.1f°%s" % [
 			mode, float(r["target"]), float(r["steer"]), float(r["steer_max"]),
 			float(r["speed"]), float(r["rate"]), float(r["radius"]),
