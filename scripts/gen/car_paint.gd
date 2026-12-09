@@ -62,9 +62,27 @@ static func label_key(paint_id: String) -> String:
 	return "paint.%s" % paint_id
 
 
-## 玩家选的漆色 id：存过就存的值，没存过用这台车的默认漆色。
+## 洗一副漆色牌，给 AI 车一人一张 —— 同一局里 AI 车**不重色**。
 ##
-## stored 是从设置文件里读出来的原始值（可能是空串），
+## 为什么不用「每台各抽一次」：AI 有 3 台、8 种颜色，纯随机会有一对撞色
+## （概率约 1/3），看着还是两台一样的车。洗牌后前 N 个必然互不相同。
+##
+## rng 用自己的随机源（不碰全局 RNG —— 全局 RNG 还被别处用着，
+## 搅乱它会毁掉那些地方的可复现性）。
+static func shuffled_ids(rng: RandomNumberGenerator) -> Array:
+	var out := ids()
+	# Fisher-Yates 洗牌
+	for i in range(out.size() - 1, 0, -1):
+		var j := rng.randi_range(0, i)
+		var t = out[i]
+		out[i] = out[j]
+		out[j] = t
+	return out
+
+
+## 玩家选的漆色 id：选了就用选的，没选用这台车的默认漆色。
+##
+## stored 是本次游戏里选中的值（可能是空串 = 没选过），
 ## car 是车型表里那一行（默认漆色写在 "paint"."default" 里）。
 static func paint_id_for(car: Dictionary, stored: String) -> String:
 	if ids().has(stored):

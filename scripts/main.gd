@@ -153,6 +153,7 @@ var _car_model: CarModel = null  ## 玩家车模（AI 的车模在 _build_cars �
 var _car_path := ""              ## 玩家车模路径（_apply_car 填）
 var _car_yaw := 0.0              ## 车模的朝向修正（度：绕 Y 轴转多少度把车头摆到 -Z）
 var _car_paint: Dictionary = {}  ## 玩家车的车漆染色规格（见 CarPaint）
+var _paint_rng := RandomNumberGenerator.new()  ## AI 车随机漆色用的随机源
 
 
 func _ready() -> void:
@@ -283,9 +284,11 @@ func _apply_car(id: String) -> void:
 	car_id = str(chosen["id"])
 	_car_path = str(chosen["model"])
 	_car_yaw = float(chosen.get("yaw", 0.0))
-	# 车漆：车型表的漆面 + 玩家在选车页选的漆色（没选过用这台车的默认漆色）
+	# 车漆：车型表的漆面 + 玩家在选车页挑的漆色。
+	# 颜色是选车页随 start_game 一起传过来的（_selection["paint"]），
+	# **不落盘** —— 没挑过就是空串，落到车型表的默认漆色（调色板第一个）。
 	_car_paint = CarPaint.build_spec(chosen,
-		GameSettings.get_paint(car_id))
+		str(_selection.get("paint", "")))
 
 
 ## 选定引擎调教。
@@ -1087,6 +1090,10 @@ func _build_cars() -> void:
 		push_error("车模载入失败：%s" % _car_path)
 		return
 
+	# AI 车的漆色每次开赛重新抽：同一个随机源，不碰全局 RNG
+	# （全局 RNG 还被别处用着，碰了会搅乱那些地方的可复现性）。
+	_paint_rng.randomize()
+
 	# 难度只影响 AI 的强度（驾驶参数 + 轮胎），玩家车的物理一点不碰。
 	# 菜单传来的选择优先（玩家在菜单里点的就是他要的）；
 	# 无头门禁走 --nomenu 时 _selection 是空的，回落到设置文件里的值。
@@ -1144,6 +1151,11 @@ func _build_cars() -> void:
 		add_child(demo)
 		_demo_driver = demo
 
+	# AI 车的漆色：洗一副牌，一人一张，同一局里**不重色**。
+	# 原来是「同款车同色」，场上两台 911 一模一样；现在三台三个颜色，
+	# 一眼能分清谁是谁。玩家的漆色跟 AI 无关 —— 玩家那台是选车页挑的。
+	var paint_deck := CarPaint.shuffled_ids(_paint_rng)
+
 	for i in AI_COUNT:
 		# 时间赛只有玩家一辆车：不生成 AI 车，也不建 AI 驱动
 		if _is_time_trial():
@@ -1155,10 +1167,8 @@ func _build_cars() -> void:
 		var spec := _ai_car_spec(i)
 		var model := CarModel.get_model(str(spec["model"]),
 			float(spec.get("yaw", 0.0)))
-		# AI 开的同款车用**同一个漆色**（漆色是按车型存的）：
-		# 场上两台 911 一个黄一个白，看着就像两台不同的车。
 		var paint := CarPaint.build_spec(spec,
-			GameSettings.get_paint(str(spec["id"])))
+			str(paint_deck[i % paint_deck.size()]))
 		var car := CarFactory.build_car(lib, model, "AICar%d" % i, _tuning_id,
 			paint) as RallyCar
 		car.is_player = false

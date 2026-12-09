@@ -17,6 +17,12 @@ static func load_config() -> ConfigFile:
 
 
 static func save_config(cfg: ConfigFile) -> bool:
+	# 迁移：车漆不再落盘（玩家挑的颜色只在这次运行里有效，见 GameMenu._paint_choice）。
+	# 老存档里还留着 [cars] paint_* 的键 —— 顺手清掉，别留死数据。
+	if cfg.has_section("cars"):
+		for k in cfg.get_section_keys("cars"):
+			if str(k).begins_with("paint_"):
+				cfg.erase_section_key("cars", k)
 	return cfg.save(PATH) == OK
 
 
@@ -71,33 +77,6 @@ static func get_time_of_day() -> int:
 static func set_time_of_day(idx: int) -> void:
 	var cfg := load_config()
 	cfg.set_value("world", "time_of_day", Daylight.id_of(idx))
-	save_config(cfg)
-
-
-## 某台车的漆色（CarPaint 调色板里的 id）。
-##
-## **按车型分别存**：三台车各记各的颜色（键 = "paint_" + 车型 id）。
-## 存 id 不存颜色值：调色板改了颜色，老存档指的还是同一个「迈阿密黄」。
-##
-## 没存过返回空串 —— 默认漆色由车型表自己定（见 CarPaint.paint_id_for），
-## 这里不猜，也就不需要认识车型表（GameSettings 不能反过来引用 GameMenu，
-## 否则两个脚本会互相引用、编译期成环）。
-static func get_paint(car_id: String) -> String:
-	if car_id.is_empty():
-		return ""
-	var cfg := load_config()
-	return str(cfg.get_value("cars", "paint_" + car_id, ""))
-
-
-static func set_paint(car_id: String, paint_id: String) -> void:
-	if car_id.is_empty():
-		return
-	var cfg := load_config()
-	if paint_id.is_empty():
-		# 空 = 没选过：把键删掉，别在文件里留一行空值
-		cfg.erase_section_key("cars", "paint_" + car_id)
-	else:
-		cfg.set_value("cars", "paint_" + car_id, paint_id)
 	save_config(cfg)
 
 

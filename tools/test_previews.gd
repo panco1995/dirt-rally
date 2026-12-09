@@ -138,6 +138,7 @@ func _run_checks() -> void:
 	# 6. 车漆染色
 	_check_paint()
 	_check_paint_row()
+	_check_random_paint()
 
 	_check_map_preview()
 
@@ -205,7 +206,10 @@ func _check_paint() -> void:
 	_ok("%d 台车的漆面材质都换对了，原材质没被动过" % checked)
 
 
-## 选车页的改漆栏：色板数量对不对、点一下会不会存盘并让预览跟着换。
+## 选车页的改漆栏：色板数量、默认选中第一个、点一下会不会记下来并让预览跟着换。
+##
+## **车漆不落盘**：玩家挑的颜色只在这次运行里有效，下次进游戏回到调色板第一个。
+## 这条门禁守的就是这件事 —— 挑了颜色不能写进 settings.cfg。
 func _check_paint_row() -> void:
 	var swatches: Array = _menu._paint_swatches
 	if swatches.size() != CarPaint.PALETTE.size():
@@ -213,15 +217,40 @@ func _check_paint_row() -> void:
 		return
 	_ok("改漆栏有 %d 个色板" % swatches.size())
 
+	# 默认：没挑过颜色时，选中的应该是调色板第一个（原色）。
+	# 用户的要求是「下次进游戏默认第一个车漆」—— 所以三台车都得是第一个。
+	var first_id := str((CarPaint.PALETTE[0] as Dictionary)["id"])
+	for c: Dictionary in GameMenu.CARS:
+		var def := str(CarPaint.paint_id_for(c, ""))
+		if def != first_id:
+			_fail("%s 的默认漆色是 %s，不是调色板第一个（%s）" % [
+				str(c["id"]), def, first_id])
+			return
+	_ok("三台车的默认漆色都是调色板第一个（%s）" % first_id)
+
 	# 色板跟的是**预览里那台车**（预览跟焦点走，可能跟选中的不是同一台）
 	var car_id := _menu._preview_car_id
 	if car_id.is_empty():
 		_fail("没记下预览的是哪台车（色板不知道该显示谁的颜色）")
 		return
 
+	# 还没挑过颜色时，色板上按下的应该是第一个
+	var first_btn: Button = null
+	for sw in swatches:
+		if str(sw["id"]) == first_id:
+			first_btn = sw["button"] as Button
+			break
+	if first_btn == null:
+		_fail("色板里找不到第一个颜色（%s）" % first_id)
+		return
+	if not first_btn.button_pressed:
+		_fail("还没挑颜色，色板上按下的却不是第一个（%s）" % first_id)
+		return
+	_ok("没挑颜色时，色板选中的是第一个（%s）" % first_id)
+
 	# 点一个跟当前不同、而且不是「原色」的颜色（原色是故意不动材质的，
 	# 拿它试就查不出「预览有没有跟着换」）
-	var old := GameSettings.get_paint(car_id)
+	var old := _menu._chosen_paint(car_id)
 	var target := ""
 	for sw in swatches:
 		var sid := str(sw["id"])
@@ -239,17 +268,27 @@ func _check_paint_row() -> void:
 	if btn == null:
 		_fail("色板按钮没找到（%s）" % target)
 		return
+
+	# 点之前先记下磁盘上是什么：点完必须一模一样
+	var disk_before := _disk_paint(car_id)
 	btn.pressed.emit()
-	if GameSettings.get_paint(car_id) != target:
-		_fail("点了 %s，存盘的却是 %s" % [target, GameSettings.get_paint(car_id)])
-		GameSettings.set_paint(car_id, old)
+	if _menu._chosen_paint(car_id) != target:
+		_fail("点了 %s，记下的却是 %s" % [target, _menu._chosen_paint(car_id)])
+		_menu._paint_choice.erase(car_id)
 		return
-	_ok("点色板 = 存盘（%s → %s）" % [car_id, target])
+	_ok("点色板 = 记下来（%s → %s）" % [car_id, target])
+
+	# **不能落盘**：挑了颜色也不能写进 settings.cfg
+	if _disk_paint(car_id) != disk_before:
+		_fail("挑完颜色写进了 settings.cfg（车漆不该落盘）")
+		_menu._paint_choice.erase(car_id)
+		return
+	_ok("挑完颜色没有落盘（磁盘上还是 %s）" % ["空" if disk_before.is_empty() else disk_before])
 
 	# 颜色是给预览里这台车挑的：它必须已经是选中的车，不然开跑的是另一台
 	if _menu._car_id != car_id:
 		_fail("给 %s 挑了颜色，选中的却是 %s" % [car_id, _menu._car_id])
-		GameSettings.set_paint(car_id, old)
+		_menu._paint_choice.erase(car_id)
 		return
 	_ok("挑完颜色，预览里的车就是选中的车（%s）" % car_id)
 
@@ -267,13 +306,54 @@ func _check_paint_row() -> void:
 	var car := _car_dict(car_id)
 	if not car.is_empty() and not car.get("paint", {}).is_empty() and target != "original" and hit == 0:
 		_fail("色板点了 %s，但预览里一个漆面材质都没换" % target)
-		GameSettings.set_paint(car_id, old)
+		_menu._paint_choice.erase(car_id)
 		return
 	_ok("预览里的车漆跟着换了（%d 个 surface）" % hit)
 
-	# 还原：门禁不该把玩家的漆色留在磁盘上
-	GameSettings.set_paint(car_id, old)
+	# 还原：门禁不该把玩家的选择留在菜单状态里
+	_menu._paint_choice.erase(car_id)
 	_ok("门禁跑完把漆色还原了")
+
+
+## AI 车的漆色是洗牌分配的：前 N 个必须互不相同（AI_COUNT 台 AI 车不重色），
+## 而且每次洗出来的顺序不一样（不然每局都一样，就不叫随机了）。
+func _check_random_paint() -> void:
+	var legal := CarPaint.ids()
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+	var deck := CarPaint.shuffled_ids(rng)
+	if deck.size() != legal.size():
+		_fail("洗出来的漆色牌有 %d 张，调色板有 %d 个颜色" % [deck.size(), legal.size()])
+		return
+	for pid in deck:
+		if not legal.has(str(pid)):
+			_fail("漆色牌里有非法颜色 %s" % str(pid))
+			return
+	# AI 有 3 台（见 main.gd 的 AI_COUNT），8 色够每台都不同
+	var n := mini(3, deck.size())
+	var seen := {}
+	for i in n:
+		var pid := str(deck[i])
+		if seen.has(pid):
+			_fail("AI 车 %d 抽到的颜色 %s 跟前面那台重了" % [i, pid])
+			return
+		seen[pid] = true
+	_ok("AI 车 %d 台颜色互不相同（%s）" % [n, ", ".join(PackedStringArray(seen.keys()))])
+
+	# 洗两次不应该得到同一个顺序
+	var again := CarPaint.shuffled_ids(rng)
+	if again == deck:
+		_fail("洗两次牌结果一样（等于没随机）")
+		return
+	_ok("每次洗牌结果不同")
+
+
+## 磁盘上（settings.cfg）记着的漆色。读不到 / 没记过返回空串。
+func _disk_paint(car_id: String) -> String:
+	var cfg := ConfigFile.new()
+	if cfg.load("user://settings.cfg") != OK:
+		return ""
+	return str(cfg.get_value("cars", "paint_" + car_id, ""))
 
 
 ## 车型表里按 id 找那一行

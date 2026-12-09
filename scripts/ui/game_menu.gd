@@ -117,8 +117,10 @@ const CARS := [
 		# 不染就是一台白模。三个材质：车身、尾翼、镜壳（镜壳贴图也是整块空白白，
 		# 真车的镜壳跟车身同色）。车牌、刹车盘、玻璃不碰 —— 它们不是车漆。
 		"paint": {
-			# 白漆当默认太像「白模」，默认给迈阿密黄
-			"default": "miami",
+			# 默认 = 调色板第一个（original），玩家在选车页挑的颜色**不落盘**，
+			# 下次进游戏回到这里 —— 三台车统一规则，不搞「这台特殊」。
+			# 想让某台车有个专属默认色，把这一行改掉就行。
+			"default": "original",
 			"base": Color(0.939, 0.935, 0.939),
 			"materials": ["bODY_Baked", "Spoiler_Baked", "Mirror_Baked"],
 		}},
@@ -237,6 +239,13 @@ var _time_buttons: Array[Button] = []
 ## 每一项是 {"button": Button, "boxes": {样式名: StyleBoxFlat}, "id": String} ——
 ## boxes 留着是为了能改「原色」那个方块的颜色（它要显示这台车自己的原色）。
 var _paint_swatches: Array = []
+
+## 玩家挑过的漆色：{车型 id: 调色板 id}。
+##
+## **只活在这次运行里，不落盘** —— 玩家挑的颜色下次进游戏就没了，
+## 回到调色板第一个（原色）。所以这里用内存字典，不走 GameSettings。
+## 退出游戏再进来 = 新进程 = 这个字典是空的 = 一切回到默认。
+var _paint_choice: Dictionary = {}
 
 ## 当前选择结果
 var _mode_id := "race"
@@ -1073,9 +1082,14 @@ func _preview_car(id: String) -> void:
 			return
 
 
-## 这台车的上漆规格：车型表里的漆面 + 玩家选的漆色（没选过用这台车的默认漆色）。
+## 这台车的上漆规格：车型表里的漆面 + 玩家挑的漆色（没挑过用这台车的默认漆色）。
 func _paint_spec(car: Dictionary) -> Dictionary:
-	return CarPaint.build_spec(car, GameSettings.get_paint(str(car["id"])))
+	return CarPaint.build_spec(car, _chosen_paint(str(car["id"])))
+
+
+## 玩家给这台车挑的漆色 id。没挑过返回空串（= 用车型表默认）。
+func _chosen_paint(car_id: String) -> String:
+	return str(_paint_choice.get(car_id, ""))
 
 
 ## 车型表里按 id 找那一行。找不到返回空字典。
@@ -1171,15 +1185,16 @@ func _make_swatch(p: Dictionary, group: ButtonGroup) -> Dictionary:
 	return {"button": b, "boxes": boxes, "id": pid}
 
 
-## 换一个漆色：存盘 + 预览立刻重画。
+## 换一个漆色：记在内存里 + 预览立刻重画。
 ##
+## **不写盘** —— 玩家挑的颜色只在这次运行里有效，下次进游戏回到原色。
 ## 颜色是给**预览里那台车**挑的（色板跟预览走）。它如果还不是选中的车，
 ## 顺手把它选上 —— 不然「我明明给 911 换了颜色，开跑的却是 E30」。
 func _select_paint(paint_id: String) -> void:
 	if not CarPaint.ids().has(paint_id):
 		return
 	var target := _preview_car_id if not _preview_car_id.is_empty() else _car_id
-	GameSettings.set_paint(target, paint_id)
+	_paint_choice[target] = paint_id
 	if target != _car_id:
 		_car_id = target
 		_refresh_car_page()
@@ -1193,7 +1208,7 @@ func _refresh_paint_row() -> void:
 	var car := _car_dict(_preview_car_id if not _preview_car_id.is_empty() else _car_id)
 	var cur := ""
 	if not car.is_empty():
-		cur = CarPaint.paint_id_for(car, GameSettings.get_paint(str(car["id"])))
+		cur = CarPaint.paint_id_for(car, _chosen_paint(str(car["id"])))
 	for sw in _paint_swatches:
 		var b := sw["button"] as Button
 		b.button_pressed = str(sw["id"]) == cur
@@ -1234,6 +1249,9 @@ func _launch() -> void:
 	start_game.emit({
 		"mode": _mode_id,
 		"car": _car_id,
+		# 玩家挑的漆色跟着选车页的选择一起走 —— 不落盘，
+		# 所以每次开赛从菜单拿到的就是玩家当下挑的那个颜色。
+		"paint": _chosen_paint(_car_id),
 		"map": _map_id,
 		"difficulty": GameSettings.get_difficulty(),
 		"tuning": _tuning_id,
