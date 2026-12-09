@@ -651,5 +651,3 @@ static func _arr2(arrays: Array, idx: int) -> PackedVector2Array:
 static func _arri(arrays: Array, idx: int) -> PackedInt32Array:
 	var v = arrays[idx]
 	return v if v != null else PackedInt32Array()
-
-

@@ -666,4 +666,3 @@ static func foliage_set(size: int = 128, seed_v: int = 1109) -> Dictionary:
 
 static func foliage(size: int = 128, seed_v: int = 1109) -> ImageTexture:
 	return foliage_set(size, seed_v)["albedo"]
-
