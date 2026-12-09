@@ -57,6 +57,13 @@ var _length := 0.0
 var _shown_spec: Dictionary = {}   ## 当前显示的是哪张图（门禁要读）
 var _label: Label = null
 var _canvas: Control = null
+## 底部插槽：菜单把「时间」那一排按钮塞进来（GameMenu._build_time_row）
+var _footer: VBoxContainer = null
+var _pending_footer: Control = null
+## 展台底板：按当前时间染色，让玩家一眼看出选的是哪个时刻
+var _backdrop: ColorRect = null
+## 当前时间档位（Daylight 的下标）。菜单可能在面板进树之前就设一次，先存着。
+var _time_index := 1
 
 
 func _ready() -> void:
@@ -68,6 +75,9 @@ func _ready() -> void:
 	back.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	back.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(back)
+	_backdrop = back
+	# 菜单可能在面板进树之前就设过一次时间（那时还没有底板），这里补上
+	_backdrop.color = BACKDROP.lerp(Daylight.preview_color(_time_index), 0.22)
 
 	# 三段式：顶部「返回 / 确定」→ 中间路线 → 底部路线长度
 	var stack := VBoxContainer.new()
@@ -112,6 +122,40 @@ func _ready() -> void:
 	_label.add_theme_color_override("font_color", Color(0.78, 0.84, 0.9))
 	stack.add_child(_label)
 
+	# 底部插槽：菜单把「时间」那一排按钮塞进来
+	_footer = VBoxContainer.new()
+	_footer.add_theme_constant_override("separation", 4)
+	_footer.alignment = BoxContainer.ALIGNMENT_CENTER
+	stack.add_child(_footer)
+	# 面板还没进树的时候菜单就把内容塞过来了（set_footer 先存着）
+	if _pending_footer != null:
+		_footer.add_child(_pending_footer)
+		_pending_footer = null
+
+
+## 菜单把额外内容塞进面板底部那一行。
+func set_footer(control: Control) -> void:
+	if control == null:
+		return
+	if _footer == null:
+		# 面板还没进树（_ready 没跑），先存着，等 _ready 建好插槽再挂
+		_pending_footer = control
+		return
+	_footer.add_child(control)
+
+
+## 按当前时间给展台底板染色。
+##
+## 面板里画的是赛道的平面走向，跟光照没关系 —— 染个底色是玩家唯一能立刻看出
+## 「我选的是傍晚还是正午」的提示。染色很轻（只混 22%），
+## 不然底板一变色，路线本身的配色就看不清了。
+func set_time_of_day(idx: int) -> void:
+	_time_index = clampi(idx, 0, Daylight.count() - 1)
+	if _backdrop == null:
+		# 面板还没进树（_ready 没跑）：底板建好之后会补一次
+		return
+	_backdrop.color = BACKDROP.lerp(Daylight.preview_color(_time_index), 0.22)
+
 
 ## 语言换了：把两个按钮的文字按新语言重刷一遍。
 ## 面板里的按钮不在菜单的 _buttons 表里，菜单那边刷文字时照顾不到它们。
@@ -127,6 +171,20 @@ func set_actions_disabled(on: bool) -> void:
 	for b: Button in [back_button, confirm_button]:
 		if b != null:
 			b.disabled = on
+	# 插槽里的按钮（时间那一排）也要禁 ——
+	# 载入过程中改时间，选中的时刻跟正在建的世界对不上。
+	# 插槽里还套了一层 VBox（标题 + 按钮行），所以得递归找，
+	# 只禁第一层的话按钮根本没被禁住。
+	if _footer != null:
+		_set_buttons_disabled(_footer, on)
+
+
+## 递归把一棵子树里的按钮都禁掉 / 解禁
+func _set_buttons_disabled(node: Node, on: bool) -> void:
+	for c in node.get_children():
+		if c is Button:
+			(c as Button).disabled = on
+		_set_buttons_disabled(c, on)
 
 
 ## 显示某张图的路线。spec 是 GameMenu.MAPS 里的一行

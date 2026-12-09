@@ -1,9 +1,10 @@
 class_name GameSettings
 extends RefCounted
-## 用户设置持久化：难度 + 按键绑定 + 语言。存在 user://settings.cfg。
+## 用户设置持久化：难度 + 按键绑定 + 语言 + 时间。存在 user://settings.cfg。
 ##
 ## 难度档位本身在 GameDifficulty（那边是唯一的定义处：名字 + AI 参数 + 轮胎），
 ## 这里只管存一个 int —— 换难度不用改存储逻辑。
+## 时间档位同理：定义在 Daylight，这里只存一个下标。
 
 const PATH := "user://settings.cfg"
 
@@ -52,6 +53,24 @@ static func set_tuning(id: String) -> void:
 		id = VehicleTuning.default_id()
 	var cfg := load_config()
 	cfg.set_value("tuning", "id", id)
+	save_config(cfg)
+
+
+## 当前时间档位（Daylight 的下标：清晨 / 正午 / 黄昏 / 夜间）。
+##
+## 存的是**下标**不是 id：下标改动会让老存档指向另一个时刻，
+## 而存 id 的话老存档至少还认得出自己选的是啥。所以这里存 id，读取时再换算成下标。
+##
+## 读不到 / 认不出来一律回落到正午（默认就是白天）。
+static func get_time_of_day() -> int:
+	var cfg := load_config()
+	var v := str(cfg.get_value("world", "time_of_day", Daylight.id_of(1)))
+	return Daylight.index_of(v)
+
+
+static func set_time_of_day(idx: int) -> void:
+	var cfg := load_config()
+	cfg.set_value("world", "time_of_day", Daylight.id_of(idx))
 	save_config(cfg)
 
 

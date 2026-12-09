@@ -197,12 +197,15 @@ var _graphics_name_labels: Array[Label] = []
 var _group_labels: Array[Label] = []
 ## 引擎调教的按钮（排在选车页右侧预览面板的底部一行，不在 _buttons 表里）
 var _tuning_buttons: Array[Button] = []
+## 时间档位的按钮（排在选地图页右侧预览面板的底部一行，不在 _buttons 表里）
+var _time_buttons: Array[Button] = []
 
 ## 当前选择结果
 var _mode_id := "race"
 var _car_id := str(CARS[0]["id"])
 var _map_id := "desert"
 var _tuning_id := VehicleTuning.default_id()   ## 引擎调教（VehicleTuning 的 id）
+var _time_index := 1                          ## 时间档位（Daylight 的下标）
 var _car_preview: CarPreview = null   ## 选车页右侧的车模预览
 var _map_preview: MapPreview = null   ## 选地图页右侧的路线预览
 
@@ -220,6 +223,8 @@ func _ready() -> void:
 	_gi = _find_input()
 	# 上次选的引擎调教（写盘了）：开菜单就带着上次那套
 	_tuning_id = GameSettings.get_tuning()
+	# 上次选的时间也一样：换游戏不该把时刻重置回正午
+	_time_index = GameSettings.get_time_of_day()
 	_build_theme()
 	_build_ui()
 	if mode == Mode.PAUSE:
@@ -320,6 +325,7 @@ func _build_ui() -> void:
 	_map_preview.name = "MapPreview"
 	_map_preview.confirm_pressed.connect(func() -> void: _launch())
 	_map_preview.back_pressed.connect(func() -> void: _pop())
+	_map_preview.set_footer(_build_time_row())
 	_build_page(Page.MAP, "menu.map", _map_items(), false, false, false, _map_preview)
 	_build_page(Page.SETTINGS, "menu.settings", [
 		{"key": "menu.controls", "enabled": true, "cb": func(): _push(Page.CONTROLS)},
@@ -769,6 +775,9 @@ func _refresh_texts() -> void:
 	# 引擎调教的按钮也在预览面板里，同样不在 _buttons 表里
 	for b in _tuning_buttons:
 		b.text = I18n.t(str(b.get_meta("i18n_key", "")))
+	# 时间那一排同理
+	for b in _time_buttons:
+		b.text = I18n.t(str(b.get_meta("i18n_key", "")))
 	# 动态页（控制 / 难度 / 语言）自己重建一遍
 	_refresh_dynamic(_stack[_stack.size() - 1])
 	# 选车 / 选地图页的勾是拼在文字里的，刷完文字要重新拼一次
@@ -936,6 +945,68 @@ func _build_tuning_row() -> Control:
 	return box
 
 
+## 时间那一行：预览面板底部的一排四个 toggle 按钮（清晨 / 正午 / 黄昏 / 夜间）。
+##
+## 摆在这儿（而不是地图列表底下竖着四行）的理由跟引擎调教一样：
+##   跟着地图看 —— 选完图顺手就换时刻，不用在两列之间来回找；
+##   排成一行 —— 竖着四行会把地图列表往下挤，右边的预览面板也跟着长高。
+##
+## 按钮宽度**跟着文字走**（宽度传 0），跟引擎调教那一行同理：
+##   日文那套最长，四个等宽的按钮放不下就会截字。
+func _build_time_row() -> Control:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 4)
+	box.alignment = BoxContainer.ALIGNMENT_CENTER
+
+	# 小标题：不然「清晨 / 正午 / 黄昏 / 夜间」四个名字不知道是干什么的
+	var cap := Label.new()
+	cap.set_meta("i18n_key", "menu.time")
+	cap.text = I18n.t("menu.time")
+	cap.add_theme_font_size_override("font_size", 15)
+	cap.add_theme_color_override("font_color", TEXT_DIM)
+	cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(cap)
+	_group_labels.append(cap)
+
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	box.add_child(row)
+
+	_time_buttons.clear()
+	for i in Daylight.count():
+		var idx := i
+		var key := Daylight.label_key(i)
+		var b := MenuTheme.make_option_button(I18n.t(key), 0.0, 16, 34, 6)
+		b.set_meta("i18n_key", key)
+		# 「选中」用按钮自己的按下样式表示（跟车 / 调教一样）
+		b.toggle_mode = true
+		b.pressed.connect(func() -> void: _select_time(idx))
+		row.add_child(b)
+		_time_buttons.append(b)
+	_refresh_time_row()
+	if _map_preview != null:
+		_map_preview.set_time_of_day(_time_index)
+	return box
+
+
+## 选中一个时刻：存盘 + 刷新按钮 + 给预览面板换个底色。
+##
+## 存的是 id（GameSettings 那边），不是下标 —— 下标一改，老存档就指到别的时刻去了。
+func _select_time(idx: int) -> void:
+	_time_index = clampi(idx, 0, Daylight.count() - 1)
+	GameSettings.set_time_of_day(_time_index)
+	_refresh_time_row()
+	if _map_preview != null:
+		_map_preview.set_time_of_day(_time_index)
+
+
+## 刷新时间按钮的「选中」标记
+func _refresh_time_row() -> void:
+	for i in mini(_time_buttons.size(), Daylight.count()):
+		(_time_buttons[i] as Button).button_pressed = i == _time_index
+
+
 ## 选中一台车：打勾 + 预览切过去。**不翻页**。
 func _select_car(id: String) -> void:
 	_car_id = id
@@ -983,6 +1054,7 @@ func _launch() -> void:
 		"map": _map_id,
 		"difficulty": GameSettings.get_difficulty(),
 		"tuning": _tuning_id,
+		"time": Daylight.id_of(_time_index),
 	})
 
 

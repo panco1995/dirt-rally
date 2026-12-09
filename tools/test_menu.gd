@@ -219,6 +219,7 @@ func _run_checks() -> void:
 	_check_default_bindings()
 	_check_difficulty()
 	_check_tuning()
+	_check_time()
 	_check_graphics()
 
 
@@ -435,6 +436,11 @@ func _check_navigation() -> void:
 	if _start_config.get("mode") != "race" or _start_config.get("car") != str(GameMenu.CARS[0]["id"]) \
 			or _start_config.get("map") != "desert":
 		_fail("start_game 的 config 不对: %s" % str(_start_config))
+		return
+	# config 里必须带着时刻 —— main.gd 就靠这个键决定几点，
+	# 少了它世界会一直按默认时刻（正午）建，玩家选的时间白选
+	if not _start_config.has("time") or not Daylight.id_of(1) == str(_start_config.get("time", "")):
+		_fail("start_game 的 config 里没有时间: %s" % str(_start_config))
 		return
 	_ok("流程走通：开始游戏 → 竞速赛 → 选车(确定) → 选地图(确定) → start_game(%s)" % str(_start_config))
 
@@ -767,6 +773,78 @@ func _check_tuning() -> void:
 	_ok("点预览面板底部的调教按钮 = 选中它 + 写盘（%s）" % pick)
 	GameSettings.set_tuning(VehicleTuning.default_id())
 	_menu._refresh_car_page()
+
+
+## 时间档位：能存能读 + 菜单上的按钮真的接线 + 开赛时带进 config
+func _check_time() -> void:
+	# 四档都得能存能读
+	for i in Daylight.count():
+		GameSettings.set_time_of_day(i)
+		if GameSettings.get_time_of_day() != i:
+			_fail("时间档位 %d 保存 / 读取不对" % i)
+			return
+	_ok("时间 %d 档都能持久化" % Daylight.count())
+
+	# 存的是 id 不是下标：下标一改，老存档就指到别的时刻去了
+	GameSettings.set_time_of_day(2)
+	var raw := ConfigFile.new()
+	raw.load(GameSettings.PATH)
+	if str(raw.get_value("world", "time_of_day", "")) != Daylight.id_of(2):
+		_fail("时间档位存的不是 id（老存档会指到别的时刻）")
+		return
+	_ok("时间档位按 id 存盘（%s）" % Daylight.id_of(2))
+
+	# 存了不认识的 id，必须回落到正午，不能让世界建不出来
+	GameSettings.set_time_of_day(Daylight.index_of("__not_a_time__"))
+	if GameSettings.get_time_of_day() != 1:
+		_fail("不认识的时间 id 没有回落到正午")
+		return
+	_ok("不认识的时间 id 会回落到正午")
+
+	# 地图页上的时间按钮（预览面板底部那一行）点了要真的选中 + 写盘
+	#
+	# 按钮不在 _buttons 表里（跟「返回 / 确定」一样住在预览面板里），
+	# 接线接错了的话界面看上去就是「点了没反应」，没门禁盯着就会一路漏出去。
+	_menu.goto_page("map")
+	var btns: Array = _menu._time_buttons
+	if btns.size() != Daylight.count():
+		_fail("地图预览面板底部的时间按钮应有 %d 个，实际 %d" % [Daylight.count(), btns.size()])
+		return
+	var pick := Daylight.count() - 1
+	(btns[pick] as Button).pressed.emit()
+	if _menu._time_index != pick:
+		_fail("点了时间按钮 %d，选中的却是 %d" % [pick, _menu._time_index])
+		return
+	if GameSettings.get_time_of_day() != pick:
+		_fail("点了时间按钮 %d，盘上存的却是 %d" % [pick, GameSettings.get_time_of_day()])
+		return
+	if not (btns[pick] as Button).button_pressed:
+		_fail("选中的时间 %d 按钮没有按下态" % pick)
+		return
+	for i in btns.size():
+		if i == pick:
+			continue
+		if (btns[i] as Button).button_pressed:
+			_fail("只有一个时刻该是选中态，但第 %d 个按钮也是按下的" % i)
+			return
+	_ok("点地图页的时间按钮 = 选中它 + 写盘（%s）" % Daylight.id_of(pick))
+
+	# 开赛时要把时间带进 config —— main.gd 就靠这个键决定几点。
+	# 重新点一次地图页的「确定」，拿一份刚生成的 config
+	_menu.goto_page("map")
+	if _menu._map_preview != null and _menu._map_preview.confirm_button != null:
+		_menu._map_preview.confirm_button.pressed.emit()
+	if _start_config.is_empty() or not _start_config.has("time"):
+		_fail("start_game 的 config 里没有 time 键（世界会一直按默认时刻建）")
+		return
+	if str(_start_config.get("time", "")) != Daylight.id_of(pick):
+		_fail("start_game 带的时间是 %s，选中的却是 %s" % [
+			str(_start_config.get("time", "")), Daylight.id_of(pick)])
+		return
+	_ok("开赛时带着时间进 config（%s）" % Daylight.id_of(pick))
+
+	GameSettings.set_time_of_day(1)
+	_menu._refresh_time_row()
 
 
 func _check_graphics() -> void:

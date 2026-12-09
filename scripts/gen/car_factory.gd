@@ -126,6 +126,36 @@ static func build_car(lib: MaterialLib, model: CarModel, car_name: String = "Car
 			rear_x = spec.center.x
 			rear_z = spec.center.z
 
+	# 车灯（夜间档才亮，默认关着 —— 见 RallyCar.set_headlights）
+	#
+	# 位置从车身包围盒算：车头朝 -Z，所以前脸在包围盒的 z 最小端。
+	# 灯挂在车根节点下而不是 Body 里：第一人称视角会藏掉 Body，灯跟着藏就没意义了。
+	var headlights := Node3D.new()
+	headlights.name = "Headlights"
+	var lamp_x := maxf(model.body_aabb.size.x * 0.30, 0.28)
+	var lamp_y := model.body_aabb.position.y + model.body_aabb.size.y * 0.42
+	var lamp_z := model.body_aabb.position.z + 0.15
+	for sx: float in [-1.0, 1.0]:
+		var lamp := SpotLight3D.new()
+		lamp.name = "Lamp%s" % ("L" if sx < 0.0 else "R")
+		lamp.position = Vector3(sx * lamp_x, lamp_y, lamp_z)
+		# 聚光灯朝自己的 -Z 方向照（车头方向），再往下压 10° 打地面
+		lamp.rotation_degrees = Vector3(-10.0, 0.0, 0.0)
+		lamp.light_color = Color(1.0, 0.96, 0.88)
+		lamp.light_energy = 11.0
+		lamp.spot_range = 75.0
+		lamp.spot_angle = 38.0
+		# 衰减压平一点：默认的平方衰减让光只照到车头前几米，
+		# 夜里等于什么灯都没开。
+		lamp.spot_angle_attenuation = 0.6
+		lamp.spot_attenuation = 0.7
+		# 不投影：两盏聚光灯各跑一遍阴影管线太贵，
+		# 而且夜里月光的影子已经在了，灯再投一遍只会糊成一团。
+		lamp.shadow_enabled = false
+		lamp.visible = false
+		headlights.add_child(lamp)
+	car.add_child(headlights)
+
 	# 后轮扬尘
 	for sx: float in [-absf(rear_x), absf(rear_x)]:
 		var dust := GPUParticles3D.new()

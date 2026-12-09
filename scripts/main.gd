@@ -134,6 +134,8 @@ var _menu_capture_slot := 0   ## --menucapture 的槽位（0 = 绑定1，1 = 绑
 var _open_pause := false      ## --pause：世界建好就把暂停菜单弹出来（调试 / 截图用）
 var _selection: Dictionary = {} ## 菜单里选好的模式 / 车 / 地图 / 难度
 var _difficulty := GameDifficulty.Level.NORMAL ## 当前难度（只影响 AI 强度，玩家车不碰）
+## 当前时间档位（Daylight 的下标：清晨 / 正午 / 黄昏 / 夜间）。只影响光照，不影响物理。
+var _time_of_day := 1
 ## 环境与太阳光。图形设置要改的就是这两样，得留着引用才能在玩家改设置时套上去。
 var _env: Environment = null
 var _sun: DirectionalLight3D = null
@@ -253,6 +255,19 @@ func _apply_map(id: String) -> void:
 			map_id, _rim_start, _rim_width, _world_size * 0.5])
 
 
+## 套用菜单里选的时间档位。
+##
+## 收两种写法：
+##   id（"noon" / "dusk"…）—— 菜单和命令行给的是这个
+##   下标（int）—— 从设置里读出来的是这个
+## 认不出来的 id 回落到正午 —— 白天是默认状态，认不出来就当没选过。
+func _apply_time(value: Variant) -> void:
+	if value is int:
+		_time_of_day = clampi(int(value), 0, Daylight.count() - 1)
+	else:
+		_time_of_day = Daylight.index_of(str(value))
+
+
 ## 选定玩家开哪台车。
 ##
 ## 这里只记 id 和车模路径，**不载入车模** —— 拆网格要几百毫秒，
@@ -337,6 +352,7 @@ func _build_world() -> void:
 	prop_types_seen.clear()
 	_apply_map(_selection.get("map", "") as String)
 	_apply_car(_selection.get("car", "") as String)
+	_apply_time(_selection.get("time", GameSettings.get_time_of_day()))
 	_apply_tuning(str(_selection.get("tuning", GameSettings.get_tuning())))
 	# 加载页两种路径都要有：从主菜单进来时它盖在主菜单上面，
 	# 直接起（--nomenu）时它就是唯一的界面。
@@ -584,6 +600,11 @@ func _parse_cmdline() -> void:
 			# 直接指定引擎调教 id（跳过菜单）：drift / arcade / simcade / monster_truck。
 			# 配合 --nomenu 用来逐套调教跑门禁。未知 id 会回落到默认调教。
 			_selection["tuning"] = args[i + 1]
+			i += 1
+		elif args[i] == "--time" and i + 1 < args.size():
+			# 直接指定时间档位（跳过菜单）：dawn / noon / dusk / night。
+			# 配合 --shot 用来逐个时刻截图核对光照。
+			_selection["time"] = args[i + 1]
 			i += 1
 		elif args[i] == "--mode" and i + 1 < args.size():
 			# 直接指定游戏模式（跳过菜单）：race = 竞速赛，time = 时间赛。
@@ -1086,10 +1107,14 @@ func _build_cars() -> void:
 	tire_marks.set_tint(lib.tire_tint)
 	tire_marks.clear_marks()
 
+	# 夜间档才开灯（玩家车和 AI 车一样 —— 只有玩家有灯的路才不公平）
+	var lights_on := Daylight.wants_headlights(_time_of_day)
+
 	player = CarFactory.build_car(lib, _car_model, "PlayerCar", _tuning_id) as RallyCar
 	player.is_player = true
 	player.tire_marks = tire_marks
 	player.grip = RallyCar.DEFAULT_GRIP
+	player.set_headlights(lights_on)
 	_apply_capability(player, cap)
 	var start_idx := path.start_index
 	var sp := path.points[start_idx]
@@ -1129,6 +1154,7 @@ func _build_cars() -> void:
 		var car := CarFactory.build_car(lib, model, "AICar%d" % i, _tuning_id) as RallyCar
 		car.is_player = false
 		car.tire_marks = tire_marks
+		car.set_headlights(lights_on)
 		# 轮胎按难度给：grip 和横向能力 / 制动能力必须同步改，
 		# 否则 AI 会按旧能力限速，在新能力下显得过于保守（见 GameDifficulty）。
 		car.grip = GameDifficulty.ai_grip(_difficulty)
@@ -1166,7 +1192,11 @@ func _build_cars() -> void:
 func _build_environment() -> void:
 	# 天空、雾、太阳全部按群系取（见 Biome.THEMES 的 "env"）。
 	# 以前这里是写死的一套沙漠配色，三张图看起来像同一张图换了赛道。
-	var env_cfg: Dictionary = Biome.env_of(_map_theme)
+	#
+	# 上面再叠一层时间预设（Daylight）：群系决定「这是哪片地」，
+	# 时间决定「现在几点」。Daylight.apply 返回的是深拷贝 —— Biome.env_of()
+	# 给的是共享表的引用，直接改会污染群系表（换张图还带着上一张的时间）。
+	var env_cfg: Dictionary = Daylight.apply(Biome.env_of(_map_theme), _time_of_day)
 
 	var sky := Sky.new()
 	if _use_sky3d:
@@ -1275,8 +1305,38 @@ func _build_environment() -> void:
 	sun.directional_shadow_max_distance = 220.0
 	sun.directional_shadow_fade_start = 0.92
 	sun.shadow_blur = 1.1
+	# ⚠️ 太阳必须先 add_child：天空着色器把场景里**第一个**平行光当太阳
+	# （LIGHT0_DIRECTION）、第二个当月亮（LIGHT1_DIRECTION）。
+	# Godot 4 的 Light3D 没有 light_priority 属性（试过，报「Invalid assignment」），
+	# 顺序只能靠「谁先加进场景树」来定 —— 场景遍历是按子节点顺序的，
+	# 所以下面月亮晚加，就一定排在第二个。
 	add_child(sun)
 	_sun = sun
+
+	# --- 月亮（只有夜间档才有）---
+	#
+	# 位置取太阳的对面（方位角 +180°、高度角抬到 52°）：
+	# 太阳从哪边落下，月亮就从哪边升起来。
+	# 月亮不发光（light_energy 很低），它是「照亮地面的第二盏光」，
+	# 天空里的月盘是着色器按 LIGHT1_DIRECTION 画出来的 ——
+	# 所以它必须是场景里的**第二个**平行光（太阳先 add_child，见上面）。
+	if Daylight.has_moon(_time_of_day):
+		var moon := DirectionalLight3D.new()
+		moon.name = "Moon"
+		var sun_angle: Vector3 = env_cfg.get("sun_angle", Vector3(-46.0, -128.0, 0.0))
+		moon.rotation_degrees = Vector3(-52.0, sun_angle.y + 180.0, 0.0)
+		moon.light_color = Daylight.MOON_COLOR
+		moon.light_energy = Daylight.MOON_ENERGY
+		moon.shadow_enabled = not _no_shadow
+		moon.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+		moon.directional_shadow_max_distance = 220.0
+		moon.directional_shadow_fade_start = 0.92
+		moon.shadow_blur = 1.1
+		add_child(moon)
+		# 夜里月光才是主光，影子归它；太阳只留一点点方向光当余晖，
+		# 让它继续投影会出现两道影子。
+		sun.shadow_enabled = false
+
 	# 图形设置在这里套第一次：环境、太阳光都齐了，
 	# 是第一次能把整套图形设置落到渲染管线上的时机。
 	_apply_graphics()
@@ -1304,8 +1364,9 @@ func _build_sky3d_material(env_cfg: Dictionary) -> ShaderMaterial:
 	m.set_shader_parameter("atm_day_tint", env_cfg.get("atm_day_tint", Color(0.808, 0.91, 1.0)))
 	m.set_shader_parameter("atm_horizon_light_tint",
 		env_cfg.get("atm_horizon_light_tint", Color(0.98, 0.635, 0.463)))
-	# 白天：SkyDome 也是把夜间色乘上夜间强度（白天为 0）
-	m.set_shader_parameter("atm_night_tint", Color(0.0, 0.0, 0.0, 0.0))
+	# 夜间色：白天是全透明（没有夜间），夜间档给一点深蓝
+	# （着色器用它给大气加一层很淡的夜间散射）
+	m.set_shader_parameter("atm_night_tint", env_cfg.get("atm_night_tint", Color(0.0, 0.0, 0.0, 0.0)))
 	m.set_shader_parameter("atm_level_params", Vector3(1.0, 0.0, 0.0))
 	m.set_shader_parameter("atm_thickness", float(env_cfg.get("atm_thickness", 0.7)))
 	m.set_shader_parameter("horizon_offset", 0.0)
@@ -1322,20 +1383,23 @@ func _build_sky3d_material(env_cfg: Dictionary) -> ShaderMaterial:
 	m.set_shader_parameter("atm_sun_mie_intensity", 1.0)
 	m.set_shader_parameter("atm_sun_partial_mie_phase", SKY3D_SCATTER.get_partial_mie_phase(0.8))
 
-	# --- 月亮 / 星空：颜色全黑。
+	# --- 月亮 / 星空 ---
+	#     白天档这些颜色全是黑的（表里没有就取默认黑），
+	#     夜间档才给真值 —— 星空是着色器按太阳落到地平线以下自动淡入的
+	#     （angle_mult.z），这里只管颜色。
 	#     moon_size 不能设 0：那时 moon_normal = normalize(0) 会出 NaN，
 	#     NaN 乘 0 还是 NaN，会把整片天空染坏。moon_matrix 给单位阵同理（避免 atan(0,0)）。
 	m.set_shader_parameter("moon_texture", SKY3D_MOON_TEX)
 	m.set_shader_parameter("moon_matrix", Basis.IDENTITY)
-	m.set_shader_parameter("moon_size", 0.07)
-	m.set_shader_parameter("moon_color", Color(0.0, 0.0, 0.0))
-	m.set_shader_parameter("atm_moon_mie_tint", Color(0.0, 0.0, 0.0))
-	m.set_shader_parameter("atm_moon_mie_intensity", 0.0)
+	m.set_shader_parameter("moon_size", float(env_cfg.get("moon_size", 0.07)))
+	m.set_shader_parameter("moon_color", env_cfg.get("moon_color", Color(0.0, 0.0, 0.0)))
+	m.set_shader_parameter("atm_moon_mie_tint", env_cfg.get("atm_moon_mie_tint", Color(0.0, 0.0, 0.0)))
+	m.set_shader_parameter("atm_moon_mie_intensity", float(env_cfg.get("atm_moon_mie_intensity", 0.0)))
 	m.set_shader_parameter("atm_moon_partial_mie_phase", SKY3D_SCATTER.get_partial_mie_phase(0.8))
 	m.set_shader_parameter("starmap_texture", SKY3D_STARMAP_TEX)
-	m.set_shader_parameter("starmap_color", Color(0.0, 0.0, 0.0, 1.0))
+	m.set_shader_parameter("starmap_color", env_cfg.get("starmap_color", Color(0.0, 0.0, 0.0, 1.0)))
 	m.set_shader_parameter("star_field_texture", SKY3D_STARFIELD_TEX)
-	m.set_shader_parameter("star_field_color", Color(0.0, 0.0, 0.0))
+	m.set_shader_parameter("star_field_color", env_cfg.get("star_field_color", Color(0.0, 0.0, 0.0)))
 	m.set_shader_parameter("star_scintillation", 0.0)
 	m.set_shader_parameter("noise_tex", SKY3D_NOISE_TEX)
 

@@ -233,6 +233,20 @@ func _update_tire_marks() -> void:
 		tire_marks.emit(w.last_collision_point, n, travel, strength)
 
 
+## 开 / 关车灯（夜间档用）。
+##
+## 车灯是 CarFactory 建的一对聚光灯，默认关着 —— 白天开着纯属浪费。
+## 挂在车根节点下而**不是** "Body" 里面：第一人称视角会把 Body 整个藏掉，
+## 灯跟着藏了就等于车里没灯。
+func set_headlights(on: bool) -> void:
+	var hl := get_node_or_null("Headlights")
+	if hl == null:
+		return
+	for c in hl.get_children():
+		if c is Light3D:
+			(c as Light3D).visible = on
+
+
 ## 显示 / 隐藏车身网格（第一人称视角用）。
 ##
 ## 相机坐进车厢后，车身会挡住大半个视野 —— 第一人称视角要把车身整个藏起来，
