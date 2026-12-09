@@ -335,7 +335,9 @@ func _make_wav(buf: PackedByteArray, count: int, loop_mode: int) -> AudioStreamW
 	stream.mix_rate = MIX_RATE
 	stream.stereo = false
 	stream.data = buf
-	stream.loop_mode = loop_mode
+	# loop_mode 是 AudioStreamWAV 的循环模式枚举：调用方传的是 int，
+	# 这里用 as 转成枚举类型，数值不变。
+	stream.loop_mode = loop_mode as AudioStreamWAV.LoopMode
 	stream.loop_begin = 0
 	stream.loop_end = count
 	return stream

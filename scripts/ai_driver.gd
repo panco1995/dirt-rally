@@ -263,6 +263,9 @@ func _physics_process(delta: float) -> void:
 			var delta_idx := (idx - target_index + n) % n
 			if delta_idx < 45 or delta_idx > n - 45:
 				# 索引从高位回绕到低位 = 跑完一圈
+				# n / 2 是「半圈的采样点数」，刻意用整除（向下取整）：
+				# 两边都是整数下标，改成浮点会让「过半圈」的判定差半个采样点。
+				@warning_ignore("integer_division")
 				if idx < target_index and (target_index - idx) > n / 2:
 					laps_done += 1
 				target_index = idx
@@ -479,8 +482,8 @@ func _recover() -> void:
 	var n := route.sample_count
 	var idx := target_index % n
 	var p := route.points[idx]
-	var tan := route.tangent_at(idx)
-	var yaw := atan2(-tan.x, -tan.z)
+	var tan_v := route.tangent_at(idx)
+	var yaw := atan2(-tan_v.x, -tan_v.z)
 	# 向下打射线取真实地面高度，避免悬空落车把悬架压死
 	var gy := p.y
 	var space := car.get_world_3d().direct_space_state

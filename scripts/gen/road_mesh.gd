@@ -138,8 +138,8 @@ static func _append_edge(path: TrackPath, arc_len: float, arc0: float,
 	for i in cnt:
 		var p := pts[i]
 		# 前进方向（XZ 平面）→ 水平右向量
-		var tan := _tangent(pts, closed, i)
-		var right := Vector3(tan.z, 0.0, -tan.x)
+		var tan_v := _tangent(pts, closed, i)
+		var right := Vector3(tan_v.z, 0.0, -tan_v.x)
 		if right.length_squared() < 1e-6:
 			right = Vector3.RIGHT
 		else:
@@ -213,7 +213,7 @@ static func _tangent(pts: PackedVector3Array, closed: bool, i: int) -> Vector3:
 	return t.normalized()
 
 
-static func _normal_of(pts: PackedVector3Array, grade: PackedFloat32Array,
+static func _normal_of(pts: PackedVector3Array, _grade: PackedFloat32Array,
 		closed: bool, i: int) -> Vector3:
 	# 路面法线 = 前进方向带上纵坡，再跟水平右向量叉乘
 	var a := 0

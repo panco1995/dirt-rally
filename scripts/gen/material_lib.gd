@@ -346,16 +346,16 @@ static func _load_tex(file_name: String) -> Texture2D:
 ##
 ## normal_scale 控制凹凸的夸张程度。1.0 是「如实」，程序化贴图的
 ## 高度场数值往往偏保守，1.2~1.4 才看得出颗粒。
-static func _apply_pbr(mat: StandardMaterial3D, set: PbrSet, normal_scale: float) -> void:
+static func _apply_pbr(mat: StandardMaterial3D, set_mat: PbrSet, normal_scale: float) -> void:
 	mat.normal_enabled = true
-	mat.normal_texture = set.normal
+	mat.normal_texture = set_mat.normal
 	mat.normal_scale = normal_scale
 	mat.ao_enabled = true
-	mat.ao_texture = set.orm
+	mat.ao_texture = set_mat.orm
 	mat.ao_light_affect = 0.6
-	mat.roughness_texture = set.orm
+	mat.roughness_texture = set_mat.orm
 	mat.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
-	mat.metallic_texture = set.orm
+	mat.metallic_texture = set_mat.orm
 	mat.metallic_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_BLUE
 	mat.roughness = 1.0
 	mat.metallic = 1.0

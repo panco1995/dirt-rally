@@ -220,23 +220,23 @@ func _draw_route(canvas: Control) -> void:
 	if span.x <= 0.001 or span.y <= 0.001:
 		return
 	var margin := 34.0
-	var scale := minf((rect.size.x - margin * 2.0) / span.x, (rect.size.y - margin * 2.0) / span.y)
+	var scale_k := minf((rect.size.x - margin * 2.0) / span.x, (rect.size.y - margin * 2.0) / span.y)
 	# 居中
-	var off := canvas.size * 0.5 - (mn + mx) * 0.5 * scale
+	var off := canvas.size * 0.5 - (mn + mx) * 0.5 * scale_k
 
 	# 分叉先画（压在主线下面）：比主线细、偏蓝
 	for b: PackedVector3Array in _branches:
 		var bp := PackedVector2Array()
 		bp.resize(b.size())
 		for i in b.size():
-			bp[i] = Vector2(b[i].x, b[i].z) * scale + off
+			bp[i] = Vector2(b[i].x, b[i].z) * scale_k + off
 		canvas.draw_polyline(bp, BRANCH_EDGE, EDGE_WIDTH * 0.6, true)
 		canvas.draw_polyline(bp, BRANCH, ROAD_WIDTH * 0.6, true)
 
 	var poly := PackedVector2Array()
 	poly.resize(_points.size())
 	for i in _points.size():
-		poly[i] = Vector2(_points[i].x, _points[i].z) * scale + off
+		poly[i] = Vector2(_points[i].x, _points[i].z) * scale_k + off
 	# 只有闭合环才把首尾接起来；单圈是一条开放折线
 	if _closed:
 		poly.append(poly[0])

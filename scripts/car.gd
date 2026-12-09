@@ -365,12 +365,12 @@ func reset_to(pos: Vector3, yaw: float) -> void:
 
 
 ## 复位到指定位置与完整姿态
-func reset_to_basis(pos: Vector3, basis: Basis) -> void:
+func reset_to_basis(pos: Vector3, basis_m: Basis) -> void:
 	_parked = false
 	freeze = false
 	linear_velocity = Vector3.ZERO
 	angular_velocity = Vector3.ZERO
-	global_transform = Transform3D(basis, pos)
+	global_transform = Transform3D(basis_m, pos)
 	# GEVP 的状态也要一起清 —— 否则复位后第一帧就是一团脏数据：
 	#   · 速度是从「上一帧位置」差分出来的，瞬移一下会算出几百 m/s 的假速度
 	#   · 挡位还挂在倒挡上、车轮转速还是复位前的

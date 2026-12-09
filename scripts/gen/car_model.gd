@@ -501,12 +501,12 @@ static func _connected_blobs(mesh: Mesh) -> Array:
 				used[v] = true
 			var vlist: Array = used.keys()
 			vlist.sort()
-			var remap := {}
+			var remap_v := {}
 			var nv := PackedVector3Array()
 			var nn := PackedVector3Array()
 			var nuv := PackedVector2Array()
 			for v: int in vlist:
-				remap[v] = nv.size()
+				remap_v[v] = nv.size()
 				nv.append(verts[v])
 				if not norms.is_empty():
 					nn.append(norms[v])
@@ -515,7 +515,7 @@ static func _connected_blobs(mesh: Mesh) -> Array:
 			var ni := PackedInt32Array()
 			ni.resize(tris.size())
 			for i in tris.size():
-				ni[i] = remap[tris[i]]
+				ni[i] = remap_v[tris[i]]
 			var arr := []
 			arr.resize(Mesh.ARRAY_MAX)
 			arr[Mesh.ARRAY_VERTEX] = nv

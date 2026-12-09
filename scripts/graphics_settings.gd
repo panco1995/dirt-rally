@@ -124,8 +124,8 @@ static func value_of(idx: int) -> int:
 
 ## 值下标 -> 显示文案（已翻译）
 static func label_of(idx: int, v: int) -> String:
-	var values: Array = option(idx)["values"]
-	return I18n.t(str(values[clampi(v, 0, values.size() - 1)]))
+	var values_arr: Array = option(idx)["values"]
+	return I18n.t(str(values_arr[clampi(v, 0, values_arr.size() - 1)]))
 
 
 ## 当前值的显示文案（已翻译）
@@ -142,8 +142,8 @@ static func _clamp_value(o: Dictionary, v: int) -> int:
 
 ## 设一项的值。越界的值会被夹回合法范围，不写坏数据进设置文件。
 static func set_value(idx: int, v: int) -> void:
-	var values: Array = option(idx)["values"]
-	v = clampi(v, 0, values.size() - 1)
+	var values_arr: Array = option(idx)["values"]
+	v = clampi(v, 0, values_arr.size() - 1)
 	var cfg := GameSettings.load_config()
 	cfg.set_value("graphics", str(option(idx)["id"]), v)
 	GameSettings.save_config(cfg)
@@ -151,8 +151,8 @@ static func set_value(idx: int, v: int) -> void:
 
 ## 切到下一个值（到头就绕回第一个）
 static func cycle(idx: int) -> void:
-	var values: Array = option(idx)["values"]
-	set_value(idx, (value_of(idx) + 1) % values.size())
+	var values_arr: Array = option(idx)["values"]
+	set_value(idx, (value_of(idx) + 1) % values_arr.size())
 
 
 ## 全部恢复默认
@@ -223,6 +223,8 @@ static func apply_window() -> void:
 	DisplayServer.window_set_size(size)
 	# 居中：窗口尺寸变了却停在原来的位置，右半边会跑出屏幕。
 	# 位置得用**逻辑**像素算（窗口位置是逻辑的，屏幕位置是物理的）。
+	# 居中偏移按整数逻辑像素算，刻意整除（截断）。
+	@warning_ignore("integer_division")
 	DisplayServer.window_set_position(rect.position + (rect.size - size) / 2)
 
 
@@ -245,7 +247,10 @@ static func _logical_screen_rect() -> Rect2i:
 	var scale := DisplayServer.screen_get_scale(s)
 	if scale <= 0.0:
 		scale = 1.0
+	# 物理像素 -> 逻辑像素：屏幕尺寸与位置都按整数逻辑像素算，刻意整除（截断）。
+	@warning_ignore("integer_division")
 	var size := DisplayServer.screen_get_size(s) / int(scale)
+	@warning_ignore("integer_division")
 	var pos := DisplayServer.screen_get_position(s) / int(scale)
 	return Rect2i(pos, size)
 

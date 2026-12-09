@@ -150,7 +150,7 @@ func add_box(center: Vector3, size: Vector3, mat: Material, basis: Basis = Basis
 ##
 ## 只给**看得见的**大盒体开（废车壳、提示牌、铁栅栏）——
 ## 栅栏横杆只有 5 cm 厚，倒角在那儿根本看不出来，纯属白加面数。
-func _add_beveled_box(s: Surface, center: Vector3, size: Vector3, mat: Material, basis: Basis, uv_scale: float, bevel: float) -> void:
+func _add_beveled_box(s: Surface, center: Vector3, size: Vector3, _mat: Material, basis: Basis, uv_scale: float, bevel: float) -> void:
 	var h := size * 0.5
 	# 倒角不能吃掉半个盒子，否则核心盒会翻面
 	var c := minf(bevel, minf(h.x, minf(h.y, h.z)) * 0.49)

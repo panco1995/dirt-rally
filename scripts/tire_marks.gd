@@ -97,8 +97,8 @@ func emit(pos: Vector3, normal: Vector3, dir: Vector3, strength: float) -> void:
 			return
 
 	var right := up.cross(fwd).normalized()
-	var basis := Basis(right * BLOB_WIDTH, up, fwd * BLOB_LEN)
-	var xform := Transform3D(basis, pos + up * LIFT)
+	var basis_m := Basis(right * BLOB_WIDTH, up, fwd * BLOB_LEN)
+	var xform := Transform3D(basis_m, pos + up * LIFT)
 
 	var i := _next
 	_next = (_next + 1) % CAPACITY

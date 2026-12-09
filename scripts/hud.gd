@@ -260,11 +260,11 @@ func _draw_lap_panel() -> void:
 ##
 ## 各语言的标签长度差很多（中文两三个字、英文好几个字母、日文更短），
 ## 直接拼成一行的话三行的值会参差不齐 —— 分成两列才对得齐。
-func _draw_stat(x: float, y: float, label: String, value: String, size: int, color: Color) -> void:
-	draw_string(_font_italic, Vector2(x, y), label, HORIZONTAL_ALIGNMENT_LEFT, -1, size,
+func _draw_stat(x: float, y: float, label: String, value: String, size_px: int, color: Color) -> void:
+	draw_string(_font_italic, Vector2(x, y), label, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px,
 		Color(0.76, 0.82, 0.90))
 	draw_string(_font_num, Vector2(x + STAT_LABEL_W + 12.0, y), value, HORIZONTAL_ALIGNMENT_LEFT, -1,
-		size + 3, color)
+		size_px + 3, color)
 
 
 ## 检查点面板：右上角，名次面板的**下面**。
@@ -596,8 +596,8 @@ func _gate_cross_dir(gp: Vector3) -> Vector2:
 	path.nearest(gp.x, gp.z)
 	if path.last_index < 0:
 		return Vector2.ZERO
-	var tan := path.tangent_at_edge(path.last_edge, path.last_local)
-	var d := Vector2(-tan.z, tan.x)
+	var tan_v := path.tangent_at_edge(path.last_edge, path.last_local)
+	var d := Vector2(-tan_v.z, tan_v.x)
 	if d.length_squared() < 0.0001:
 		return Vector2.ZERO
 	return d.normalized()
@@ -712,14 +712,14 @@ func _countdown_center(vp: Vector2, scale_pop: float) -> Vector2:
 func _draw_countdown_text(vp: Vector2, scale_pop: float, txt: String,
 		font_size: int, alpha: float = 1.0) -> void:
 	var c := _countdown_center(vp, scale_pop)
-	var size := int(font_size * scale_pop)
+	var size_px := int(font_size * scale_pop)
 	# 基线在圆心下方：字形高约 0.72 em，往上挪一半字高就正好居中
 	var base := Vector2(vp.x * 0.5 - 120.0, c.y + 46.0 * scale_pop)
-	draw_string_outline(_font_bold, base, txt, HORIZONTAL_ALIGNMENT_CENTER, 240, size, 6,
+	draw_string_outline(_font_bold, base, txt, HORIZONTAL_ALIGNMENT_CENTER, 240, size_px, 6,
 		Color(0, 0, 0, 0.8 * alpha))
 	var col := COUNTDOWN_TEXT
 	col.a *= alpha
-	draw_string(_font_bold, base, txt, HORIZONTAL_ALIGNMENT_CENTER, 240, size, col)
+	draw_string(_font_bold, base, txt, HORIZONTAL_ALIGNMENT_CENTER, 240, size_px, col)
 
 
 func _draw_center(vp: Vector2) -> void:

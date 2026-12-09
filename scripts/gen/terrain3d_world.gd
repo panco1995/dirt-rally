@@ -79,9 +79,9 @@ static func create(field: TerrainField, path: TrackPath, lib: MaterialLib,
 	var cbuf := PackedByteArray()
 	cbuf.resize(REGION_SIZE * REGION_SIZE * 4)
 	for j in REGION_SIZE:
-		var z := origin.z + float(j) * SPACING
+		var _z := origin.z + float(j) * SPACING
 		for i in REGION_SIZE:
-			var x := origin.x + float(i) * SPACING
+			var _x := origin.x + float(i) * SPACING
 			var h := raw[j * REGION_SIZE + i]
 			var col := _vertex_color(h, v_low, v_high)
 			var k := (j * REGION_SIZE + i) * 4

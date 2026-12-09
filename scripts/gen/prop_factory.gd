@@ -279,9 +279,9 @@ static func along_path(path: TrackPath, heights: PackedFloat32Array, res: int, w
 		var n := pts.size()
 		for i in range(0, n, spacing):
 			var p := pts[i]
-			var tan := path.tangent_at_edge(e, i)
-			var right := tan.cross(Vector3.UP).normalized()
-			var yaw := atan2(tan.x, tan.z)
+			var tan_v := path.tangent_at_edge(e, i)
+			var right := tan_v.cross(Vector3.UP).normalized()
+			var yaw := atan2(tan_v.x, tan_v.z)
 			for side_f in sides:
 				var q := p + right * (offset * side_f)
 				# 分叉口留空：这一段离另一条边太近，护栏会横在岔路上
@@ -290,7 +290,7 @@ static func along_path(path: TrackPath, heights: PackedFloat32Array, res: int, w
 				var h := WorldGen.sample_height(heights, res, world_size, q.x, q.z)
 				var basis := Basis(Vector3.UP, yaw) if yaw_follow else Basis.IDENTITY
 				if yaw_follow and follow_slope:
-					basis = _slope_basis(heights, res, world_size, q, tan, slope_len)
+					basis = _slope_basis(heights, res, world_size, q, tan_v, slope_len)
 				xforms.append(Transform3D(basis, Vector3(q.x, h - sink, q.z)))
 	return {"xforms": xforms, "cols": []}
 
@@ -313,13 +313,13 @@ static func jump_ramps(path: TrackPath) -> Dictionary:
 ##   两端正好落在地面上（横杆跟地面平行 → 斜坡上也是连贯的）。
 ##
 ## 立柱会跟着一起倾斜 —— 立柱垂直于**斜面**，跟真实坡道上的护栏一个道理。
-static func _slope_basis(heights: PackedFloat32Array, res: int, world_size: float, center: Vector3, tan: Vector3, seg_len: float) -> Basis:
-	var yaw := atan2(tan.x, tan.z)
+static func _slope_basis(heights: PackedFloat32Array, res: int, world_size: float, center: Vector3, tan_v: Vector3, seg_len: float) -> Basis:
+	var yaw := atan2(tan_v.x, tan_v.z)
 	var grade := 0.0
 	if seg_len > 0.01:
 		var half := seg_len * 0.5
-		var a := center - tan * half
-		var b := center + tan * half
+		var a := center - tan_v * half
+		var b := center + tan_v * half
 		var ha := WorldGen.sample_height(heights, res, world_size, a.x, a.z)
 		var hb := WorldGen.sample_height(heights, res, world_size, b.x, b.z)
 		grade = (hb - ha) / seg_len
@@ -327,12 +327,12 @@ static func _slope_basis(heights: PackedFloat32Array, res: int, world_size: floa
 		# 没给段长就量不出这段的坡度。退成水平 = 斜坡上的台阶，
 		# 所以这里必须喊一声，不能静默退化。
 		push_warning("PropFactory._slope_basis: 没给段长，护栏退回水平（斜坡上会变成台阶）")
-	var fwd := Vector3(tan.x, grade, tan.z)
+	var fwd := Vector3(tan_v.x, grade, tan_v.z)
 	if fwd.length_squared() < 1e-6:
 		return Basis(Vector3.UP, yaw)
 	fwd = fwd.normalized()
 	# 局部 X：跟原来 Basis(UP, yaw) 的 X 完全一致（水平、垂直于赛道）
-	var x_axis := Vector3(tan.z, 0.0, -tan.x).normalized()
+	var x_axis := Vector3(tan_v.z, 0.0, -tan_v.x).normalized()
 	# 局部 Y = 当地地面法线：fwd × x_axis，平地时正好是 UP
 	var y_axis := fwd.cross(x_axis).normalized()
 	return Basis(x_axis, y_axis, fwd)

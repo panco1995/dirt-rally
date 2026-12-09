@@ -889,11 +889,11 @@ static func _circuit(rng: RandomNumberGenerator, basin: float, target: float) ->
 
 	# --- 4) 缩放到目标长度（缩放后弦变了，圆角半径上限也跟着变，所以要迭代）---
 	for _it in range(4):
-		var radii := _circuit_radii(poly, want)
-		var dense := _fillet_loop(poly, radii)
-		if dense.size() < 8:
+		var radii_local := _circuit_radii(poly, want)
+		var dense_local := _fillet_loop(poly, radii_local)
+		if dense_local.size() < 8:
 			return PackedVector2Array()
-		var l := _polyline_length2(dense, true)
+		var l := _polyline_length2(dense_local, true)
 		if l < 1.0:
 			return PackedVector2Array()
 		var s := target / l
@@ -1200,7 +1200,7 @@ static func _layout_ok(dense: PackedVector2Array, is_closed: bool, target: float
 
 ## 离 p 最近的「不相邻」占用点有多远（米）
 static func _occ_dist(occ: Dictionary, occ_pts: PackedVector2Array, occ_arc: PackedFloat32Array,
-		p: Vector2, arc: float, total: float, wrap: bool) -> float:
+		p: Vector2, arc: float, total: float, wrap_around: bool) -> float:
 	var ci := int(floor(p.x / SEP_CHECK))
 	var cj := int(floor(p.y / SEP_CHECK))
 	var best := 1e18
@@ -1214,7 +1214,7 @@ static func _occ_dist(occ: Dictionary, occ_pts: PackedVector2Array, occ_arc: Pac
 				# 弧长差要按「直接距离」和「绕回来」两条路取短的：
 				# 只判绕回来的那条会把同一段路上的相邻点当成远距离对
 				var da := absf(arc - occ_arc[k])
-				if wrap:
+				if wrap_around:
 					da = minf(da, total - da)
 				if da < SEP_ARC:
 					continue
@@ -1302,6 +1302,8 @@ static func _pick_forks(main: PackedVector2Array, is_closed: bool, basin: float,
 					b = bb
 			# 粗筛：弦中点离主线中点太近的（基本是直道）直接跳过
 			var mid := (main[a] + main[b]) * 0.5
+			# (a + b) / 2 是中点采样点的下标，刻意取整：下标必须是整数
+			@warning_ignore("integer_division")
 			if mid.distance_to(main[(a + b) / 2]) < FORK_MIN_DEV * 0.6:
 				continue
 			var c := _eval_fork(main, is_closed, a, b, occ, occ_pts, occ_idx, basin, max_span, kmuls)
@@ -1377,7 +1379,7 @@ static func _eval_fork(main: PackedVector2Array, is_closed: bool, a: int, b: int
 
 
 ## 分叉几何的全部判据。合格返回 {"from","to","pts","score","dev"}，不合格返回空字典。
-static func _fork_check(main: PackedVector2Array, dense: PackedVector2Array, p0: Vector2, p1: Vector2,
+static func _fork_check(main: PackedVector2Array, dense: PackedVector2Array, p0: Vector2, _p1: Vector2,
 		a: int, b: int, occ: Dictionary, occ_pts: PackedVector2Array, occ_idx: PackedInt32Array,
 		basin: float, max_span: float) -> Dictionary:
 	var max_dev := 0.0
@@ -1479,6 +1481,8 @@ static func _pick_jumps(pts: PackedVector2Array, radius: PackedFloat32Array, ys:
 	for k in slots:
 		if out.size() >= count:
 			break
+		# n / slots 是「每个名额分到多少个采样点」，刻意取整：起点必须是整数下标，截断只影响余量
+		@warning_ignore("integer_division")
 		var start := (offset + k * n / slots) % n
 		for s in n:
 			var i := (start + s) % n
@@ -1663,11 +1667,11 @@ static func _jump_far(out: Array[Dictionary], i: int, gap: int, n: int, is_close
 ## 相当于额外加了一段坡，实测把纵坡顶到 15.2%，超过 14% 的上限。
 ##
 ## extra_frozen：除了坡道本身之外还不许动的下标区间（分叉用它钉住岔口 / 并口两个端点）。
-static func _apply_pads(y: PackedFloat32Array, ds: float, jumps: Array, max_grade: float, is_closed: bool,
+static func _apply_pads(y: PackedFloat32Array, ds: float, jumps_list: Array, max_grade: float, is_closed: bool,
 		extra_frozen: Array[Vector2i] = []) -> void:
 	var n := y.size()
 	var frozen: Array[Vector2i] = []
-	for j: Dictionary in jumps:
+	for j: Dictionary in jumps_list:
 		var start := int(j["start"])
 		var lip := int(j["lip"])
 		if lip <= start or start < 0 or lip >= n:
@@ -1974,6 +1978,8 @@ static func build_profiles_for(pts: PackedVector3Array, is_closed: bool, total: 
 	if n < 8:
 		return [radius, grade]
 	var ds := total / float(n if is_closed else n - 1)
+	# n / 3 是「切线窗口最多占采样点数的 1/3」，刻意取整：窗口点数必须是整数，截断只会把上限收紧
+	@warning_ignore("integer_division")
 	var k := clampi(int(round(PROFILE_LOOK_M / ds)), 2, n / 3)
 	for i in n:
 		# 开放折线靠近末端时切线窗口会被截断到只剩一个点，方向无意义、量出来的半径是假的
@@ -2055,7 +2061,7 @@ static func _polyline_length3(pts: PackedVector3Array, is_closed: bool) -> float
 
 
 ## 等距重采样（平面）。闭合：n 段；开放：n 点。
-static func _resample2(dense: PackedVector2Array, spacing: float, is_closed: bool) -> PackedVector2Array:
+static func _resample2(dense: PackedVector2Array, spacing_step: float, is_closed: bool) -> PackedVector2Array:
 	var m := dense.size()
 	var segs := m if is_closed else maxi(m - 1, 1)
 	var cum := PackedFloat32Array()
@@ -2064,7 +2070,7 @@ static func _resample2(dense: PackedVector2Array, spacing: float, is_closed: boo
 	for i in segs:
 		cum[i + 1] = cum[i] + dense[i].distance_to(dense[(i + 1) % m])
 	var total := cum[segs]
-	var n := maxi(8, int(round(total / spacing)))
+	var n := maxi(8, int(round(total / spacing_step)))
 	var out := PackedVector2Array()
 	out.resize(n)
 	var j := 0
@@ -2081,7 +2087,7 @@ static func _resample2(dense: PackedVector2Array, spacing: float, is_closed: boo
 
 ## 等距重采样（3D），同时把「主线等效索引」一起插值过去。
 ## wrap_main：闭合路线首尾相接处「回到起点」时主线索引该取的值（= 主线点数）。
-static func _resample3(dense: PackedVector3Array, dense_main: PackedFloat32Array, spacing: float,
+static func _resample3(dense: PackedVector3Array, dense_main: PackedFloat32Array, spacing_step: float,
 		is_closed: bool, wrap_main: float) -> Array:
 	var m := dense.size()
 	var segs := m if is_closed else maxi(m - 1, 1)
@@ -2093,7 +2099,7 @@ static func _resample3(dense: PackedVector3Array, dense_main: PackedFloat32Array
 		var b := dense[(i + 1) % m]
 		cum[i + 1] = cum[i] + Vector2(a.x, a.z).distance_to(Vector2(b.x, b.z))
 	var total := cum[segs]
-	var n := maxi(8, int(round(total / spacing)))
+	var n := maxi(8, int(round(total / spacing_step)))
 	var out := PackedVector3Array()
 	var out_main := PackedFloat32Array()
 	out.resize(n)
@@ -2216,7 +2222,7 @@ func nearest(x: float, z: float) -> void:
 ##
 ## 两步：先按半径算出「这一段有多直」，再沿赛道做一次滑动平均，
 ## 让材质在直道与弯道之间**渐变**过去，而不是一刀切。
-static func _surface_mask(radius: PackedFloat32Array, n: int, closed: bool) -> PackedFloat32Array:
+static func _surface_mask(radius: PackedFloat32Array, n: int, closed_loop: bool) -> PackedFloat32Array:
 	var raw := PackedFloat32Array()
 	raw.resize(n)
 	for i in n:
@@ -2230,7 +2236,7 @@ static func _surface_mask(radius: PackedFloat32Array, n: int, closed: bool) -> P
 		var cnt := 0
 		for k in range(-win, win + 1):
 			var j := i + k
-			if closed:
+			if closed_loop:
 				j = (j + n) % n
 			elif j < 0 or j >= n:
 				continue

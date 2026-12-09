@@ -179,9 +179,13 @@ static var force_serial := false
 ## 所以按行区间切给多个线程，结果与单线程逐像素算完全相同。
 static func _fill(size: int, shade: Callable) -> Dictionary:
 	# 线程数留两个核给主线程；贴图太小就别开线程了
+	# size / 16 用整数除法：这里要的是「16 像素一块」的整块大小，刻意截断
+	@warning_ignore("integer_division")
 	var n := 1 if force_serial else clampi(mini(OS.get_processor_count() - 2, size / 16), 1, 12)
 	if n <= 1:
 		return _fill_rows(shade, size, 0, size)
+	# 每块行数：向上取整的整除分块，块大小必须是整数行数，刻意截断
+	@warning_ignore("integer_division")
 	var rows := (size + n - 1) / n
 	var lock := Mutex.new()
 	var chunks: Array = []
