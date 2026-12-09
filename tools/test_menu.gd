@@ -438,9 +438,15 @@ func _check_navigation() -> void:
 		_fail("start_game 的 config 不对: %s" % str(_start_config))
 		return
 	# config 里必须带着时刻 —— main.gd 就靠这个键决定几点，
-	# 少了它世界会一直按默认时刻（正午）建，玩家选的时间白选
-	if not _start_config.has("time") or not Daylight.id_of(1) == str(_start_config.get("time", "")):
-		_fail("start_game 的 config 里没有时间: %s" % str(_start_config))
+	# 少了它世界会一直按默认时刻（正午）建，玩家选的时间白选。
+	#
+	# 比的是**菜单当前选中的时刻**，不是写死的「正午」：
+	# 菜单开起来时会读设置文件里上次存的时刻（这个门禁自己也会往里写），
+	# 写死正午的话，磁盘上残留着别的时刻就会误判失败（这种假红最费时间）。
+	var want_time := Daylight.id_of(_menu._time_index)
+	if not _start_config.has("time") or str(_start_config.get("time", "")) != want_time:
+		_fail("start_game 的 config 里没有时间（要 %s，实际 %s）: %s" % [
+			want_time, str(_start_config.get("time", "(无)")), str(_start_config)])
 		return
 	_ok("流程走通：开始游戏 → 竞速赛 → 选车(确定) → 选地图(确定) → start_game(%s)" % str(_start_config))
 

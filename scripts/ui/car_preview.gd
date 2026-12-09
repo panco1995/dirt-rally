@@ -57,6 +57,7 @@ var _pending_footer: Control = null ## 还没进树就先塞进来的内容（_r
 var _pivot: Node3D            ## 旋转支点：车挂在它下面，它绕 Y 转
 var _car: Node3D = null
 var _model: CarModel = null
+var _paint: Dictionary = {}    ## 当前车的染色规格（见 CarPaint）
 
 
 func _ready() -> void:
@@ -207,17 +208,22 @@ func set_actions_disabled(on: bool) -> void:
 
 
 ## 换一台车预览。传 null 清空。
-func show_car(model: CarModel) -> void:
-	if model == _model:
+##
+## paint：车漆染色规格（见 CarPaint）。跟车型表里给的是同一份，
+## 所以菜单里看到的颜色就是赛道上看到的颜色。
+func show_car(model: CarModel, paint: Dictionary = {}) -> void:
+	# 同一台车 + 同一份染色 → 不用重建（切换焦点时每台车都会调一次）
+	if model == _model and paint.hash() == _paint.hash():
 		return
 	_model = model
+	_paint = paint
 	if _car != null:
 		_pivot.remove_child(_car)
 		_car.queue_free()
 		_car = null
 	if model == null:
 		return
-	_car = model.build_display_node()
+	_car = model.build_display_node(paint)
 	_pivot.add_child(_car)
 
 

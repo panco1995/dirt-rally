@@ -94,7 +94,13 @@ const CARS := [
 		"yaw": 180.0},
 	{"id": "porsche_911", "name": "car.porsche_911", "desc": "car.porsche_911.desc", "enabled": true,
 		"model": "res://bk_assets/models/cars/car-004-pourche-911-3d-model/car-004-pourche-911-3d-model_gltf_godot.glb",
-		"yaw": 0.0},
+		"yaw": 0.0,
+		# 车漆染色：这台车的漆面贴图自带的是白漆（BODY 贴图 96.6% 是纯白），
+		# 不染就是一台白模。只点名车漆的三个材质：车身、尾翼、镜壳。
+		# 镜壳的贴图也是整块空白白 —— 真车的镜壳跟车身同色，染上才不违和。
+		# 车牌、刹车盘、玻璃不碰（它们不是车漆）。见 CarPaint。
+		"paint": {"materials": ["bODY_Baked", "Spoiler_Baked", "Mirror_Baked"],
+			"color": Color(1.0, 0.78, 0.05)}},
 	{"id": "audi_rs6", "name": "car.audi_rs6", "desc": "car.audi_rs6.desc", "enabled": true,
 		"model": "res://bk_assets/models/cars/car-006-audi-rs6-avant-2020/car-006-audi-rs6-avant-2020_gltf_godot.glb",
 		"yaw": -90.0},
@@ -1021,7 +1027,7 @@ func _preview_car(id: String) -> void:
 	for c: Dictionary in CARS:
 		if str(c["id"]) == id:
 			_car_preview.show_car(CarModel.get_model(str(c["model"]),
-				float(c.get("yaw", 0.0))))
+				float(c.get("yaw", 0.0))), c.get("paint", {}))
 			return
 
 

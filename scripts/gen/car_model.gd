@@ -49,7 +49,10 @@ var source := ""                         ## 来源文件（写进 README 的致�
 ##
 ## 选车页的预览要用它 —— 预览不需要 VehicleBody3D、悬挂、扬尘粒子那些，
 ## 建一套完整的物理车去预览纯属浪费（而且物理车一进场景就开始掉重力）。
-func build_display_node() -> Node3D:
+##
+## paint：车漆染色规格（见 CarPaint）。菜单预览和实车用的是同一套，
+## 所以预览里看到的颜色就是赛道上看到的颜色。
+func build_display_node(paint: Dictionary = {}) -> Node3D:
 	var root := Node3D.new()
 	root.name = "CarDisplay"
 	for i in body_parts.size():
@@ -58,6 +61,7 @@ func build_display_node() -> Node3D:
 		mi.name = "Body%d" % i
 		mi.mesh = part["mesh"]
 		mi.transform = part["xform"]
+		CarPaint.apply(mi, paint)
 		root.add_child(mi)
 	for w in wheels:
 		var spec := w as WheelSpec

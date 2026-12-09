@@ -152,6 +152,7 @@ var _tuning_id := "drift"  ## 引擎调教（VehicleTuning 的 id）。玩家车
 var _car_model: CarModel = null  ## 玩家车模（AI 的车模在 _build_cars 里现取）
 var _car_path := ""              ## 玩家车模路径（_apply_car 填）
 var _car_yaw := 0.0              ## 车模的朝向修正（度：绕 Y 轴转多少度把车头摆到 -Z）
+var _car_paint: Dictionary = {}  ## 玩家车的车漆染色规格（见 CarPaint）
 
 
 func _ready() -> void:
@@ -282,6 +283,7 @@ func _apply_car(id: String) -> void:
 	car_id = str(chosen["id"])
 	_car_path = str(chosen["model"])
 	_car_yaw = float(chosen.get("yaw", 0.0))
+	_car_paint = chosen.get("paint", {})
 
 
 ## 选定引擎调教。
@@ -1110,7 +1112,7 @@ func _build_cars() -> void:
 	# 夜间档才开灯（玩家车和 AI 车一样 —— 只有玩家有灯的路才不公平）
 	var lights_on := Daylight.wants_headlights(_time_of_day)
 
-	player = CarFactory.build_car(lib, _car_model, "PlayerCar", _tuning_id) as RallyCar
+	player = CarFactory.build_car(lib, _car_model, "PlayerCar", _tuning_id, _car_paint) as RallyCar
 	player.is_player = true
 	player.tire_marks = tire_marks
 	player.grip = RallyCar.DEFAULT_GRIP
@@ -1151,7 +1153,8 @@ func _build_cars() -> void:
 		var spec := _ai_car_spec(i)
 		var model := CarModel.get_model(str(spec["model"]),
 			float(spec.get("yaw", 0.0)))
-		var car := CarFactory.build_car(lib, model, "AICar%d" % i, _tuning_id) as RallyCar
+		var car := CarFactory.build_car(lib, model, "AICar%d" % i, _tuning_id,
+			spec.get("paint", {})) as RallyCar
 		car.is_player = false
 		car.tire_marks = tire_marks
 		car.set_headlights(lights_on)

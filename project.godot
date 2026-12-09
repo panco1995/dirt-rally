@@ -36,8 +36,6 @@ enabled=PackedStringArray("res://addons/blendkit/plugin.cfg", "res://addons/sky_
 
 [physics]
 
-; GEVP 的射线悬挂要求物理步频 ≥ 120 Hz：60 Hz 下轮子会一格一格地跳，
-; 高速时接触点会「陷进」地面。详见 addons/gevp/README.md。
 common/physics_ticks_per_second=120
 3d/physics_engine="Jolt Physics"
 3d/default_linear_damp=0.0

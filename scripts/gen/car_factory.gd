@@ -40,8 +40,11 @@ const SURFACE_DIRT := "Dirt"
 ##
 ## tuning_id：引擎调教（见 VehicleTuning）。玩家车和 AI 车用同一套调教，
 ## 所以两边的车能力天然同量级（难度档只在这之上再叠一层）。
+##
+## paint：车漆染色规格（见 CarPaint）。玩家车和 AI 车都从同一个车型表里取，
+## 所以同一台车在场上是一个颜色，不会出现「玩家黄、AI 白」。
 static func build_car(lib: MaterialLib, model: CarModel, car_name: String = "Car",
-		tuning_id: String = VehicleTuning.default_id()) -> RallyCar:
+		tuning_id: String = VehicleTuning.default_id(), paint: Dictionary = {}) -> RallyCar:
 	if model == null:
 		push_error("CarFactory.build_car：车模为空")
 		return null
@@ -86,6 +89,7 @@ static func build_car(lib: MaterialLib, model: CarModel, car_name: String = "Car
 			mi.name = "Part%d" % i
 			mi.mesh = part["mesh"]
 			mi.transform = part["xform"]
+			CarPaint.apply(mi, paint)
 			body_root.add_child(mi)
 
 	# 轮子：GEVP 的 Wheel（射线）。射线原点 = 悬挂上支点，

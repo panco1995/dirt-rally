@@ -135,7 +135,70 @@ func _run_checks() -> void:
 			return
 	_ok("预览里挂的是纯显示节点（没有 RigidBody3D）")
 
+	# 6. 车漆染色
+	_check_paint()
+
 	_check_map_preview()
+
+
+## 车漆染色：车型表里点了漆的材质，预览里必须真的换掉了材质。
+##
+## 为什么要有这条：染色是按**材质名**匹配的（见 CarPaint）。
+## 素材一旦改名，这个匹配就悄悄失配 —— 车又变回白模，界面上完全看不出来，
+## 截图也不会天天截。顺便盯住「原材质不许被改」：导入的材质是共享资源，
+## 改一处会把场上所有同款车一起染掉。
+func _check_paint() -> void:
+	var checked := 0
+	for c: Dictionary in GameMenu.CARS:
+		var spec: Dictionary = c.get("paint", {})
+		if spec.is_empty():
+			continue
+		var id := str(c["id"])
+		var want_color: Color = spec.get("color", Color(1, 1, 1))
+		var model := CarModel.get_model(str(c["model"]), float(c.get("yaw", 0.0)))
+		if model == null:
+			_fail("%s 的车模载不进来" % id)
+			return
+		var before := _albedo_snapshot(model)
+		var node := model.build_display_node(spec)
+		var hit := 0
+		for child in node.get_children():
+			var mi := child as MeshInstance3D
+			if mi == null or mi.mesh == null:
+				continue
+			for s in mi.mesh.get_surface_count():
+				var ov := mi.get_surface_override_material(s)
+				if ov == null:
+					continue
+				hit += 1
+				var ovb := ov as BaseMaterial3D
+				if ovb == null or not ovb.albedo_color.is_equal_approx(want_color):
+					_fail("%s 的染色颜色不对（要 %s，实际 %s）" % [
+						id, str(want_color), str(ovb.albedo_color if ovb != null else Color.BLACK)])
+					return
+		if hit == 0:
+			_fail("%s 配了车漆染色，但一个 surface 都没染上（材质名对不上？）" % id)
+			return
+		if _albedo_snapshot(model) != before:
+			_fail("%s 的原始材质被改了（导入资源是共享的，改了会污染全场同款车）" % id)
+			return
+		checked += 1
+	if checked == 0:
+		_fail("没有任何车型配了车漆染色")
+		return
+	_ok("%d 台带染色的车：漆面材质换对了，原材质没被动过" % checked)
+
+
+## 把车身上每个 surface 的原始反照率颜色按顺序拍一张快照（用来比「有没有被改」）
+func _albedo_snapshot(model: CarModel) -> Array:
+	var out: Array = []
+	for part: Dictionary in model.body_parts:
+		var mesh: Mesh = part["mesh"]
+		for s in mesh.get_surface_count():
+			var mat := mesh.surface_get_material(s)
+			var bm := mat as BaseMaterial3D
+			out.append(bm.albedo_color if bm != null else Color.BLACK)
+	return out
 
 
 ## 选地图页的路线预览
