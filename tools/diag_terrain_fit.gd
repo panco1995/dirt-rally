@@ -12,7 +12,7 @@ var path: TrackPath
 var world: Dictionary = {}
 var lib: MaterialLib
 var _worst_tire := 0.0
-var _worst_body := 0.0
+var _worst_body := 999.0
 var _samples := 0
 
 const Cases := preload("res://tools/gate_cases.gd")
@@ -69,10 +69,10 @@ func _process(_delta: float) -> bool:
 			var mi := w.wheel_node.get_child(0) as MeshInstance3D
 			# 用轮子自己的半径：车模每台车的轮子大小不一样
 			var tire_bottom := mi.global_position.y - w.tire_radius
-				var ground := WorldGen.sample_height(heights, res, ws, mi.global_position.x, mi.global_position.z)
-				var sink := ground - tire_bottom
-				if sink > _worst_tire:
-					_worst_tire = sink
+			var ground := WorldGen.sample_height(heights, res, ws, mi.global_position.x, mi.global_position.z)
+			var sink := ground - tire_bottom
+			if sink > _worst_tire:
+				_worst_tire = sink
 		# 车身四角最低点 vs 地面
 		var body_clear := 999.0
 		# 碰撞盒底面四角（局部 y=0.38，与可见底盘同高）
