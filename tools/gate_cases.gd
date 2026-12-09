@@ -10,7 +10,7 @@ extends RefCounted
 ##   var c: Dictionary = Cases.all()[i]
 ##   var field := TerrainField.new(int(c["seed"]), float(c["rim_start"]), float(c["rim_width"]))
 ##   var path := TrackPath.generate(field, c["spec"])
-##   var world := WorldGen.build_terrain(field, path, lib, float(c["world_size"]))
+##   var world := Cases.build_world(c, lib)["world"]
 ##
 ## 为什么不用 class_name：preload 不依赖全局类缓存，CI 上不用为它多跑一次 --import。
 ##
@@ -123,11 +123,27 @@ static func build_path(c: Dictionary) -> TrackPath:
 
 
 ## 按用例建赛道 + 地形（要真跑物理的门禁用）：返回 {field, path, world}
+##
+## 碰撞体是**手搓的 HeightMapShape3D**，不是 Terrain3D 的：
+##   门禁测的是物理（车怎么跑、会不会陷进地里、AI 会不会撞），
+##   跟用哪个渲染引擎没关系。手搓高度场是 float32，Terrain3D 内部是 16 bit 定点
+##   （量化步长不到 1 mm），两者行为一致但门禁不引入渲染依赖 —— 无头跑得更快。
 static func build_world(c: Dictionary, lib: MaterialLib) -> Dictionary:
 	var field := TerrainField.new(int(c["seed"]), float(c["rim_start"]), float(c["rim_width"]),
 		Biome.terrain_of(str(c.get("theme", Biome.DESERT))))
 	var path := TrackPath.generate(field, c["spec"])
-	var world := WorldGen.build_terrain(field, path, lib, float(c["world_size"]))
+	var hf := WorldGen.build_heightfield(field, path, float(c["world_size"]))
+	var shape := HeightMapShape3D.new()
+	shape.map_width = hf["res"]
+	shape.map_depth = hf["res"]
+	shape.map_data = hf["heights"]
+	var world := {
+		"shape": shape,
+		"heights": hf["heights"],
+		"res": hf["res"],
+		"world_size": hf["world_size"],
+		"half": hf["half"],
+	}
 	return {"field": field, "path": path, "world": world}
 
 

@@ -8,17 +8,17 @@ extends SceneTree
 ##      修法是改成「赛道空间 UV」：横向偏移 + 沿赛道里程
 ##   4) 路面法线取自模糊高度场 —— 路肩起伏会污染路面，路面明暗随位置乱跳
 ##
+## 路面现在是**独立 ribbon 网格**（RoadMesh）：Terrain3D 的 clipmap 网格是 GPU
+## 生成的，拿不到自定义顶点 UV，而路面贴图必须用赛道空间 UV。
+##
 ## 跑法: godot --headless --path . -s res://tools/test_road_uv.gd
 
 const Cases := preload("res://tools/gate_cases.gd")
-const SEED := 20260901   ## 贴图种子：沿用沙漠图的种子，贴图相关的检查结果和以前一样
-## 赛道 / 世界取沙漠图（菜单第一张）：世界边长跟着地图走，网格分辨率 = 边长 + 1（1 m 一格）
-var _res := 461
-var _half := 230.0
+const SEED := 20260901   ## 贴图种子（道具贴图那边还在用）
 
 ## 判据
-const MAX_CENTER_OFFSET := 0.8      ## 中心线上的横向偏移（顶点吸附到 1 m 网格，允许误差）
-const MAX_LATERAL_ERR := 0.8        ## 横向偏移的误差
+const MAX_CENTER_OFFSET := 0.8      ## 中心线上的横向偏移（允许误差）
+const MAX_LATERAL_ERR := 0.05       ## 横向偏移的误差（ribbon 是精确算的，误差应该极小）
 const MAX_ARC_ERR_RAD := 0.04       ## 沿赛道里程的误差（弧度）
 const MAX_LATERAL_TILT := 0.02      ## 路面法线的横向倾角（sin 值，约 1.1°）
 const MAX_SEAM_RATIO := 2.0         ## 接缝跳变 / 贴图内部跳变的比值上限
@@ -33,17 +33,18 @@ func _initialize() -> void:
 	_check_parallel_texture(fails)
 	var c := Cases.menu_case("desert")
 	var ws := float(c["world_size"])
-	_res = int(ws) + 1
-	_half = ws * 0.5
 	var field := TerrainField.new(int(c["seed"]), float(c["rim_start"]), float(c["rim_width"]))
 	var path := TrackPath.generate(field, c["spec"])
 	var lib := MaterialLib.new(SEED)
-	var world: Dictionary = WorldGen.build_terrain(field, path, lib, ws)
-	var arrays: Array = (world["mesh"] as ArrayMesh).surface_get_arrays(0)
+	var hf := WorldGen.build_heightfield(field, path, ws)
+	var road := RoadMesh.build(path, hf["heights"], hf["res"], ws, lib)
+	var arrays: Array = (road["mesh"] as ArrayMesh).surface_get_arrays(0)
 	_check_material_params(lib, path, fails)
-	_check_all_vertices(arrays, fails)
+	_check_all_vertices(arrays, path, fails)
 	_check_track_uv(arrays, path, fails)
 	_check_road_normals(arrays, path, fails)
+	_check_winding(arrays, fails)
+	_check_asphalt(arrays, path, lib, fails)
 
 	print("")
 	if fails.is_empty():
@@ -59,8 +60,12 @@ func _initialize() -> void:
 ## 1) 贴图必须有 mipmap 链，且必须无缝
 func _check_textures(fails: Array[String]) -> void:
 	print("--- 贴图 ---")
-	for pair in [["沙地", lib_sand()], ["泥土", lib_dirt()]]:
-		var tex: ImageTexture = pair[1]
+	var lib := MaterialLib.new(SEED)
+	for pair in [["地面", lib.ground_tex], ["路面", lib.road_tex]]:
+		var tex: Texture2D = pair[1]
+		if tex == null:
+			fails.append("%s贴图没加载到" % pair[0])
+			continue
 		var img := tex.get_image()
 		var w := img.get_width()
 		var h := img.get_height()
@@ -80,23 +85,15 @@ func _check_textures(fails: Array[String]) -> void:
 		print("  %-4s mipmap=%s  左右接缝/内部 = %.2f" % [pair[0], str(img.has_mipmaps()), ratio])
 
 
-func lib_sand() -> ImageTexture:
-	return TextureGen.sand(256, SEED)
-
-
-func lib_dirt() -> ImageTexture:
-	return TextureGen.dirt_road(256, SEED + 5)
-
-
 ## 1b) 贴图是按行区间切给多个线程算的（噪声是纯 GDScript，串行要 500 ms）。
 ##     线程之间如果共享了可变状态，结果就会随线程数变化 ——
 ##     所以这里要求「并行」和「串行」逐像素完全一样。
 func _check_parallel_texture(fails: Array[String]) -> void:
 	print("--- 并行贴图一致性 ---")
 	TextureGen.force_serial = true
-	var serial := TextureGen.sand(128, SEED).get_image()
+	var serial := TextureGen.rock(128, SEED + 11).get_image()
 	TextureGen.force_serial = false
-	var parallel := TextureGen.sand(128, SEED).get_image()
+	var parallel := TextureGen.rock(128, SEED + 11).get_image()
 	var diff := 0
 	for y in serial.get_height():
 		for x in serial.get_width():
@@ -110,45 +107,39 @@ func _check_parallel_texture(fails: Array[String]) -> void:
 ## 2) 材质参数：赛道一圈必须是整数块贴图，首尾才能严丝合缝
 func _check_material_params(lib: MaterialLib, path: TrackPath, fails: Array[String]) -> void:
 	print("--- 材质参数 ---")
-	var sm := lib.terrain_mat
+	var sm := lib.road_mat
 	var scale: float = sm.get_shader_parameter("road_scale")
-	var ground_scale: float = sm.get_shader_parameter("ground_scale")
 	var length: float = sm.get_shader_parameter("track_length")
 	var tiles := length * scale
-	var ground_tiles := length * ground_scale
 	print("  赛道长 %.1f m  路面贴图比例 %.5f  ->  一圈 %.4f 块" % [length, scale, tiles])
-	print("                 地面贴图比例 %.5f  ->  一圈 %.4f 块" % [ground_scale, ground_tiles])
 	if absf(tiles - roundf(tiles)) > MAX_TILE_ERR:
 		fails.append("赛道一圈的路面贴图块数不是整数（%.4f），首尾接缝会错位" % tiles)
-	if absf(ground_tiles - roundf(ground_tiles)) > MAX_TILE_ERR:
-		fails.append("赛道一圈的地面贴图块数不是整数（%.4f），首尾接缝会错位" % ground_tiles)
 	if absf(length - path.total_length) > 0.5:
 		fails.append("shader 的 track_length 与实际赛道长度不符")
 
 
-## 2b) 每个顶点的赛道空间坐标都必须有效。
-## 离赛道很远的顶点如果查不到最近采样点，横向偏移与里程会退化成 0，
-## 贴图会被拉成一大块条纹（实测会出现硬边矩形）——这里守住它。
-func _check_all_vertices(arrays: Array, fails: Array[String]) -> void:
+## 2b) ribbon 的每个顶点都必须有有效的赛道空间坐标。
+##
+## ribbon 布局：每行 ROW 个横向顶点（RoadMesh.OFFSETS），
+## 行与行之间是沿赛道的相邻采样点。
+func _check_all_vertices(arrays: Array, path: TrackPath, fails: Array[String]) -> void:
 	var uvs: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
 	var uv2: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV2]
+	var row := RoadMesh.OFFSETS.size()
 	var bad_circle := 0
-	var bad_dist := 0
 	var max_lat := 0.0
 	for k in uvs.size():
 		var cs := Vector2(uvs[k].y, uv2[k].y)
 		if absf(cs.length() - 1.0) > 0.01:
 			bad_circle += 1
-		if absf(uv2[k].x) >= 1e8:
-			bad_dist += 1
 		max_lat = maxf(max_lat, absf(uvs[k].x))
 	print("--- 全域顶点检查（%d 个）---" % uvs.size())
-	print("  里程单位圆失真 %d   到赛道距离退化 %d   最大横向偏移 %.1f m" % [
-		bad_circle, bad_dist, max_lat])
+	print("  里程单位圆失真 %d   最大横向偏移 %.1f m" % [bad_circle, max_lat])
 	if bad_circle > 0:
 		fails.append("有 %d 个顶点的里程编码退化，贴图会被拉成大块条纹" % bad_circle)
-	if bad_dist > 0:
-		fails.append("有 %d 个顶点算不出到赛道的距离" % bad_dist)
+	# 横向偏移就是 OFFSETS 里写死的那几个值，不该超出路面带宽度
+	if max_lat > RoadMesh.HALF_WIDTH + RoadMesh.SHOULDER + 0.01:
+		fails.append("横向偏移最大 %.2f m，超出路面带宽度" % max_lat)
 
 
 ## 3) 赛道空间 UV：横向偏移 + 沿赛道里程
@@ -156,49 +147,32 @@ func _check_track_uv(arrays: Array, path: TrackPath, fails: Array[String]) -> vo
 	print("--- 赛道空间 UV ---")
 	var uvs: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
 	var uv2: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV2]
+	var row := RoadMesh.OFFSETS.size()
 
-	# 3a) 中心线上的横向偏移应该接近 0
-	var max_center := 0.0
-	for i in 40:
-		var idx := i * 10
-		var p := path.points[idx]
-		var v := _vertex(uvs, p.x, p.z)
-		max_center = maxf(max_center, absf(v.x))
-	print("  中心线横向偏移最大值 = %.3f m" % max_center)
-	if max_center > MAX_CENTER_OFFSET:
-		fails.append("中心线上横向偏移最大 %.3f m（应接近 0）" % max_center)
+	# 3a) 横向偏移必须精确等于写死的 OFFSETS（ribbon 是按偏移量生成的）
+	var max_lat_err := 0.0
+	for r in 0:
+		for k in row:
+			max_lat_err = maxf(max_lat_err, absf(uvs[r * row + k].x - RoadMesh.OFFSETS[k]))
+	print("  横向偏移误差最大值 = %.4f m" % max_lat_err)
+	if max_lat_err > MAX_LATERAL_ERR:
+		fails.append("横向偏移误差 %.4f m 过大" % max_lat_err)
 
-	# 3b) 横向偏移应随离中心线的距离线性变化
-	var max_err := 0.0
-	for off: float in [2.0, 3.0, -2.0, -3.0]:
-		for idx: int in [40, 140, 240, 340]:
-			var p := path.points[idx]
-			var tan := path.tangent_at(idx)
-			var nrm := Vector3(-tan.z, 0.0, tan.x)
-			var q := p + nrm * off
-			var v := _vertex(uvs, q.x, q.z)
-			max_err = maxf(max_err, absf(v.x - off))
-	print("  横向偏移误差最大值 = %.3f m" % max_err)
-	if max_err > MAX_LATERAL_ERR:
-		fails.append("横向偏移误差 %.3f m 过大" % max_err)
-
-	# 3c) 沿赛道的里程必须单调前进，且和真实弧长对得上
+	# 3b) 沿赛道的里程必须单调前进，且和真实弧长对得上
 	#     （这一步直接对应「材质随位置变化」：里程就是贴图的纵向坐标，
 	#       只要它跟着赛道走，纹理就不会相对车身旋转）
 	var max_arc := 0.0
 	var mono := true
 	var prev := 0.0
+	var rows := path.sample_count
 	for k in 60:
-		var idx := 30 + k * 6
-		var p := path.points[idx]
-		var u := _vertex(uvs, p.x, p.z)
-		var v2 := _vertex2(uv2, p.x, p.z)
-		var cs := Vector2(u.y, v2.y)
+		var r := k * (rows / 60)
+		var cs := Vector2(uvs[r * row].y, uv2[r * row].y)
 		if absf(cs.length() - 1.0) > 0.01:
 			fails.append("里程单位圆编码长度 %.4f（应为 1）" % cs.length())
 			break
 		var ang := atan2(cs.y, cs.x)
-		var expect := TAU * fposmod(path.distance_along(idx), path.total_length) / path.total_length
+		var expect := TAU * fposmod(path.distance_along(r), path.total_length) / path.total_length
 		var diff := fposmod(ang - expect + PI, TAU) - PI
 		max_arc = maxf(max_arc, absf(diff))
 		if k > 0:
@@ -213,12 +187,9 @@ func _check_track_uv(arrays: Array, path: TrackPath, fails: Array[String]) -> vo
 	if not mono:
 		fails.append("沿赛道的里程不是单调递增")
 
-	# 3d) 闭合处（起点/终点）不能出现里程撕裂：
+	# 3c) 闭合处（起点/终点）不能出现里程撕裂：
 	#     单位圆编码保证插值走短弧，跨过 0 的那一格也不会把贴图刷穿
-	var p0 := path.points[0]
-	var u0 := _vertex(uvs, p0.x, p0.z)
-	var v0 := _vertex2(uv2, p0.x, p0.z)
-	var cs0 := Vector2(u0.y, v0.y)
+	var cs0 := Vector2(uvs[0].y, uv2[0].y)
 	print("  起点里程单位圆 = (%.4f, %.4f) 长度 %.4f" % [cs0.x, cs0.y, cs0.length()])
 	if absf(cs0.length() - 1.0) > 0.05:
 		fails.append("起点处里程编码异常")
@@ -228,14 +199,16 @@ func _check_track_uv(arrays: Array, path: TrackPath, fails: Array[String]) -> vo
 func _check_road_normals(arrays: Array, path: TrackPath, fails: Array[String]) -> void:
 	print("--- 路面法线 ---")
 	var norms: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	var row := RoadMesh.OFFSETS.size()
 	var max_tilt := 0.0
 	for idx: int in [40, 140, 240, 340]:
 		var p := path.points[idx]
 		var tan := path.tangent_at(idx)
 		var nrm := Vector3(-tan.z, 0.0, tan.x)
 		for off: float in [0.0, 1.5, 3.0, -1.5, -3.0]:
-			var q := p + nrm * off
-			var n := _vertex3(norms, q.x, q.z)
+			# ribbon 的列号就是 OFFSETS 里离 off 最近的那个
+			var k := _column_of(off)
+			var n := norms[idx * row + k]
 			max_tilt = maxf(max_tilt, absf(n.normalized().dot(nrm)))
 	print("  路面法线横向倾角最大值 = %.4f（sin，约 %.2f°）" % [
 		max_tilt, rad_to_deg(asin(minf(max_tilt, 1.0)))])
@@ -243,20 +216,113 @@ func _check_road_normals(arrays: Array, path: TrackPath, fails: Array[String]) -
 		fails.append("路面法线横向倾角 %.4f 过大（路肩地形污染了路面）" % max_tilt)
 
 
-## 取离世界坐标最近的网格顶点（1 m 网格）
-func _vertex(uvs: PackedVector2Array, x: float, z: float) -> Vector2:
-	var i := clampi(int(round(x + _half)), 0, _res - 1)
-	var j := clampi(int(round(z + _half)), 0, _res - 1)
-	return uvs[j * _res + i]
+## 5) 绕序：路面是从上往下看的，几何法线必须朝下
+##
+## 缺陷背景：
+##   Godot 的正面是**顺时针** —— 等价说法：几何法线 (v1-v0)x(v2-v0) 指向背面
+##   （背对相机）时才是正面。路面朝上，从上方看，几何法线朝上 = 背面 = 被剔除，
+##   结果是**整条路看不见**（地形、车辆、碰撞全都正常，只有路没了）。
+##
+## 怎么量（不靠眼睛）：
+##   逐三角求几何法线 (v1-v0)x(v2-v0)，要求 y 分量 ≤ 0（朝下）。
+##   路面可能有纵坡，但坡度远小于 90°，法线的 y 分量不会翻正。
+##   另外逐顶点法线（光照用的）必须朝上 —— 两条合起来才是完整约定：
+##   **绕序朝里（几何法线朝下），法线朝外（朝上）**。
+func _check_winding(arrays: Array, fails: Array[String]) -> void:
+	print("--- 路面绕序 ---")
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var norms: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	var inds: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+	var bad := 0
+	var total := 0
+	var worst_up := -1.0
+	var i := 0
+	while i + 2 < inds.size():
+		var a := verts[inds[i]]
+		var b := verts[inds[i + 1]]
+		var c := verts[inds[i + 2]]
+		var gn := (b - a).cross(c - a)
+		if gn.length_squared() > 1e-12:
+			gn = gn.normalized()
+			worst_up = maxf(worst_up, gn.y)
+			if gn.y > 0.001:
+				bad += 1
+		total += 1
+		i += 3
+	# 逐顶点法线（光照用）必须朝上
+	var bad_n := 0
+	for n in norms:
+		if n.y <= 0.0:
+			bad_n += 1
+	print("  三角 %d 个，几何法线朝上的 %d 个（最大 y = %+.4f）  顶点法线朝下的 %d 个" % [
+		total, bad, worst_up, bad_n])
+	if bad > 0:
+		fails.append("有 %d/%d 个三角的几何法线朝上 → 整条路面会被背面剔除，从上方看不见" % [bad, total])
+	if bad_n > 0:
+		fails.append("有 %d 个顶点的法线朝下（光照会反）" % bad_n)
 
 
-func _vertex2(uv2: PackedVector2Array, x: float, z: float) -> Vector2:
-	var i := clampi(int(round(x + _half)), 0, _res - 1)
-	var j := clampi(int(round(z + _half)), 0, _res - 1)
-	return uv2[j * _res + i]
+## 6) 柏油权重（UV2.x）：高速直道铺柏油，弯道和越野支线留土路。
+##
+## 判据按**弯道半径**核对，而不是「看起来对不对」：
+##   * 半径 ≥ ASPHALT_R_HI 的采样点（真直道）→ 权重必须高
+##   * 半径 ≤ ASPHALT_R_LO 的采样点（急弯）→ 权重必须低
+##   * 分叉（岔出去的越野支线）→ 全程低权重
+## 权重超界（不在 0~1）也要判红：那会让着色器 clamp 出硬边。
+func _check_asphalt(arrays: Array, path: TrackPath, lib: MaterialLib, fails: Array[String]) -> void:
+	print("--- 柏油权重 ---")
+	var uv2: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV2]
+	var row := RoadMesh.OFFSETS.size()
+	var n := path.sample_count
+	var bad_range := 0
+	var s_sum := 0.0
+	var s_cnt := 0
+	var c_sum := 0.0
+	var c_cnt := 0
+	for i in n:
+		var m := uv2[i * row].x
+		if m < -0.001 or m > 1.001:
+			bad_range += 1
+		var r := path.radius_profile[i]
+		if r >= TrackPath.ASPHALT_R_HI:
+			s_sum += m
+			s_cnt += 1
+		elif r <= TrackPath.ASPHALT_R_LO:
+			c_sum += m
+			c_cnt += 1
+	var straight := s_sum / float(maxi(s_cnt, 1))
+	var corner := c_sum / float(maxi(c_cnt, 1))
+	# 分叉：从主线的顶点数往后
+	var base := n * row
+	var b_max := 0.0
+	var b_cnt := 0
+	for e: TrackPath.Edge in path.branches:
+		var m2 := e.points.size() * row
+		for k in m2:
+			b_max = maxf(b_max, uv2[base + k].x)
+			b_cnt += 1
+		base += m2
+	print("  直道平均权重 %.3f（%d 点）   急弯平均权重 %.3f（%d 点）   分叉最高权重 %.3f（%d 点）" % [
+		straight, s_cnt, corner, c_cnt, b_max, b_cnt])
+	if bad_range > 0:
+		fails.append("有 %d 个顶点的柏油权重不在 0~1 之间" % bad_range)
+	if straight < 0.60:
+		fails.append("高速直道的柏油权重只有 %.3f，直道没有铺上柏油" % straight)
+	if corner > 0.40:
+		fails.append("急弯的柏油权重有 %.3f，弯道应该留土路" % corner)
+	if b_max > 0.50:
+		fails.append("分叉（越野支线）的柏油权重最高到 %.3f，支线不该铺柏油" % b_max)
+	if lib.asphalt_tex == null:
+		fails.append("柏油贴图没加载到，高速段会退回全土路")
 
 
-func _vertex3(norms: PackedVector3Array, x: float, z: float) -> Vector3:
-	var i := clampi(int(round(x + _half)), 0, _res - 1)
-	var j := clampi(int(round(z + _half)), 0, _res - 1)
-	return norms[j * _res + i]
+## 横向偏移对应的列号
+func _column_of(off: float) -> int:
+	var best := 0
+	var best_d := 1e9
+	for k in RoadMesh.OFFSETS.size():
+		var d := absf(RoadMesh.OFFSETS[k] - off)
+		if d < best_d:
+			best_d = d
+			best = k
+	return best

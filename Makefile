@@ -43,6 +43,7 @@ GATES := \
 	test_spawn \
 	test_track \
 	test_road_uv \
+	test_surface_grip \
 	test_mesh_winding \
 	test_jump_ballistic \
 	test_stability \
@@ -214,6 +215,10 @@ test_track:
 
 test_road_uv:
 	@$(call RUN_GATE,test_road_uv,)
+
+# 路面抓地力门禁：柏油段必须真的比土路更抓地（权重 / 接线 / 轮胎物理三段）。
+test_surface_grip:
+	@$(call RUN_GATE,test_surface_grip,--fixed-fps 60)
 
 # 网格绕序门禁：MeshBuilder 的绕序必须符合 Godot 的正面剔除约定（顺时针为正面）。
 # 绕序写反不是「看着怪」，是背面剔除把近侧半面整片剔掉 —— 跳板的坡面会消失。

@@ -31,12 +31,23 @@ const SURFACE_DIRT := "Dirt"
 ## 泥土路面的基准摩擦系数。grip 是它的**倍率**。
 const DIRT_FRICTION := 2.4
 
+## 柏油相对泥土的抓地倍率。
+##
+## 1.25 的来历：泥土 2.4 → 柏油 3.0，正好是 GEVP 自带字典里 "Road" 的值；
+## 越野调教（base_friction 1.4）→ 柏油 1.75，仍然比街机调教滑，
+## 不会因为铺了柏油就把越野车的调性抹平。
+const ASPHALT_FRICTION_RATIO := 1.25
+
 ## 实际生效的泥土基准摩擦。
 ##
 ## 默认就是 DIRT_FRICTION；引擎调教可以改它（simcade 预设用的是上游的 1.4，
 ## 比本项目的 2.4 滑得多）。grip 仍然是在这个基准上的**倍率**，
 ## 所以难度档换胎（grip）与换调教（base_friction）是两件独立的事。
 var base_friction := DIRT_FRICTION
+
+## 赛道：用来查「这里是柏油还是土路」。
+## 为空（门禁里单独造的车）→ 永远是土路，也就是改之前的行为。
+var track_path: TrackPath = null
 
 const DUST_SPEED_THRESHOLD := 5.0
 const IMPACT_COOLDOWN := 0.22  ## 两次撞击音效的最小间隔（秒）
@@ -69,6 +80,8 @@ var _parked := false
 var _dust: Array[GPUParticles3D] = []
 var _prev_vel := Vector3.ZERO
 var _impact_timer := 0.0
+var _dirt_cof := DIRT_FRICTION        ## 生效的土路摩擦系数
+var _asphalt_cof := DIRT_FRICTION * ASPHALT_FRICTION_RATIO   ## 生效的柏油摩擦系数
 
 
 ## 轮胎摩擦倍率（1.0 = 泥土基准）。难度档靠它换轮胎。
@@ -113,6 +126,11 @@ func _sync_wheel_state() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	# 路面摩擦先更新：**必须在 super 之前**。
+	# GEVP 算轮胎力的时候直接读 wheel.current_cof，
+	# 放到 super 之后就是晚一帧才生效（而且会跟 GEVP 自己的路面判定打架）。
+	_update_surface_grip()
+
 	# GEVP 的物理先算完，玩法层再读它的状态。
 	super._physics_process(delta)
 
@@ -188,10 +206,46 @@ func read_player_input() -> void:
 ## 轮子那份也要一起改 —— 否则换胎之后实际抓地没变。
 func _apply_grip() -> void:
 	var scaled := base_friction * _grip
+	_dirt_cof = scaled
+	_asphalt_cof = scaled * ASPHALT_FRICTION_RATIO
 	coefficient_of_friction = {SURFACE_DIRT: scaled}
 	for w in wheel_array:
 		w.coefficient_of_friction = coefficient_of_friction
 		w.current_cof = scaled
+
+
+## 按轮胎接触点的路面权重，插值每个轮子的摩擦系数。
+##
+## 为什么不能靠 GEVP 自带的路面切换：
+##   GEVP 认路面只有一种方式 —— 轮子射线命中的碰撞体节点上挂了哪个 group
+##   （见 addons/gevp/scripts/wheel.gd）。Terrain3D 的碰撞体没有 group，
+##   所以路面类型永远是默认值，全场一个摩擦系数。
+##   给路面 ribbon 加碰撞体倒是能触发原生切换，但车就得骑在 ribbon 上
+##   （比地形高 5 cm，过边界有台阶），还得防 trimesh 碰撞面压在高度场上抖。
+##
+## 所以自己按赛道几何查：TrackPath.surface_weight_at() 返回接触点处的柏油权重，
+## 按权重在土路摩擦和柏油摩擦之间插值。
+## 查出来的权重跟路面着色器用的是**同一份** surface_mask，
+## 所以「看着是柏油的地方」和「踩着是柏油的地方」严格一致。
+##
+## 只改 current_cof（摩擦上限），**不动轮胎刚度**：
+##   GEVP 的 tire_stiffnesses 里 "Road" 是 10.0、"Dirt" 是 0.5，差 16 倍；
+##   一起换的话，过边界那一下车会突然变得神经质（转向变贼、一点就飘）。
+##   而且现在的现状本来就是 "Road" 刚度 + "Dirt" 摩擦（默认值取的是第一个键），
+##   所以刚度不动 = 手感不变，只有摩擦上限变。
+func _update_surface_grip() -> void:
+	if track_path == null:
+		# 没有赛道可查 → 全场土路。
+		# ⚠️ 这里必须**显式写回**土路摩擦，不能直接 return：
+		#   轮子的 current_cof 是上一帧留下的值，early return 会把它留住，
+		#   于是「上一帧在柏油上」的车切到土路后还带着柏油摩擦。
+		for w in wheel_array:
+			w.current_cof = _dirt_cof
+		return
+	for w in wheel_array:
+		var wp := w.global_position
+		var weight := track_path.surface_weight_at(wp.x, wp.z)
+		w.current_cof = lerpf(_dirt_cof, _asphalt_cof, weight)
 
 
 ## 触发一次撞击（供音效与镜头震动使用），带冷却，避免连续帧重复触发

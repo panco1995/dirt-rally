@@ -371,9 +371,9 @@ func _build_world() -> void:
 	path = TrackPath.generate(field, _track_spec)
 	_make_race()
 	await _stage(I18n.t("load.terrain"))
-	world = WorldGen.build_terrain(field, path, lib, _world_size)
+	world = Terrain3DWorld.create(field, path, lib, _world_size)
 	await _stage(I18n.t("load.road"))
-	_build_terrain()
+	await _build_terrain()
 	await _stage(I18n.t("load.props"))
 	_build_props()
 	await _stage(I18n.t("load.gates"))
@@ -666,20 +666,43 @@ func _stage(text: String) -> void:
 
 
 func _build_terrain() -> void:
-	var body := StaticBody3D.new()
-	body.name = "Terrain"
-	body.collision_layer = 1
-	body.collision_mask = 1
-	var col := CollisionShape3D.new()
-	col.shape = world["shape"]
-	body.add_child(col)
+	# --- 地形：Terrain3D 渲染 + Jolt 高度场碰撞 ---
+	#
+	# 高度数据是我们自己算的（赛道压平要精确到厘米），只是写成高度图喂给 Terrain3D。
+	# 碰撞也交给它 —— 跟原来手搓的 HeightMapShape3D 是同一套 Jolt 高度场，
+	# 射线查询（放车、取地面高度）行为一致。
+	var t3d := world["node"] as Terrain3D
+	add_child(t3d)
+	# 相机必须**在 Terrain3D 进树前**就交给它：
+	#   Terrain3D 的 clipmap 靠相机决定 LOD 和网格中心，
+	#   进树时找不到相机会报 "Cannot find clipmap target or active camera"。
+	# 相机真正的目标（玩家车）要等 _build_cars 才有，
+	# 但 CameraRig 对 target == null 有保护，先建好架子不影响。
+	_ensure_camera()
+	t3d.set_camera(camera)
+	# Terrain3D 的 data 是 _ready 里建的：进树后至少等一帧才能 import
+	await get_tree().process_frame
+	# region_size 必须在**进树之后**设，进树前设会被静默丢弃
+	t3d.region_size = Terrain3D.SIZE_1024
+	t3d.vertex_spacing = Terrain3DWorld.SPACING
+	await get_tree().process_frame
+	Terrain3DWorld.install(t3d, world)
+	Terrain3DWorld.apply_material(t3d, lib)
+	# 碰撞体是异步建的：放车前要等它就位，否则射线打不到地面
+	for i in 4:
+		await get_tree().physics_frame
+
+	# --- 路面：独立 ribbon 网格 ---
+	#
+	# Terrain3D 的 clipmap 网格拿不到自定义顶点 UV，而路面贴图必须用
+	# 「赛道空间 UV」——所以路面单独一张网格（见 RoadMesh）。
+	var road := RoadMesh.build(path, world["heights"], world["res"], _world_size, lib)
 	var mi := MeshInstance3D.new()
-	mi.name = "TerrainMesh"
-	mi.mesh = world["mesh"]
+	mi.name = "Road"
+	mi.mesh = road["mesh"]
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-	body.add_child(mi)
-	add_child(body)
-	# 路面已并入地形网格（泥土面），与碰撞高度场完全同面，无需额外的路面带
+	add_child(mi)
+
 	_build_world_walls()
 
 
@@ -1125,6 +1148,8 @@ func _build_cars() -> void:
 	player.is_player = true
 	player.tire_marks = tire_marks
 	player.grip = RallyCar.DEFAULT_GRIP
+	# 赛道：轮胎靠它查「这里是柏油还是土路」（柏油段摩擦更高，见 car.gd）
+	player.track_path = path
 	player.set_headlights(lights_on)
 	_apply_capability(player, cap)
 	var start_idx := path.start_index
@@ -1174,6 +1199,8 @@ func _build_cars() -> void:
 		car.is_player = false
 		car.tire_marks = tire_marks
 		car.set_headlights(lights_on)
+		# 赛道：轮胎靠它查「这里是柏油还是土路」（柏油段摩擦更高，见 car.gd）
+		car.track_path = path
 		# 轮胎按难度给：grip 和横向能力 / 制动能力必须同步改，
 		# 否则 AI 会按旧能力限速，在新能力下显得过于保守（见 GameDifficulty）。
 		car.grip = GameDifficulty.ai_grip(_difficulty)
@@ -1478,6 +1505,16 @@ func _apply_graphics() -> void:
 		sun.shadow_enabled = false
 
 
+## 相机节点：Terrain3D 进树时就得有相机（clipmap 靠它决定 LOD），
+## 而玩家车要等 _build_cars 才有，所以这里只建架子，target 留空。
+func _ensure_camera() -> void:
+	if camera != null and is_instance_valid(camera):
+		return
+	camera = CameraRig.new()
+	camera.name = "Camera"
+	add_child(camera)
+
+
 func _build_hud() -> void:
 	var layer := CanvasLayer.new()
 	layer.layer = 5
@@ -1493,9 +1530,9 @@ func _build_hud() -> void:
 	hud.set_track(path)
 	layer.add_child(hud)
 
-	camera = CameraRig.new()
-	camera.name = "Camera"
-	add_child(camera)
+	# 相机节点在 _build_terrain 里就建好了（Terrain3D 进树时就要有相机），
+	# 这里只把玩家车交给它。
+	_ensure_camera()
 	camera.setup(player)
 	# 命令行指定的视角（--view <id>）
 	var want_view := _selection.get("view", "") as String

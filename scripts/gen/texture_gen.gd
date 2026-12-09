@@ -297,13 +297,73 @@ static func height_to_orm(size: int, h: PackedFloat32Array, ao_strength: float, 
 	return _tex_from_bytes(size, buf)
 
 
+## 给 Terrain3D 用的法线贴图：RGB = 法线，**A = 粗糙度**。
+##
+## Terrain3D 的贴图资产只有一个 normal 贴图槽，粗糙度是走这张图的
+## alpha 通道的（其着色器 `nrm.a = clamp(nrm.a + _texture_roughness_mod_array[id], 0, 1)`）。
+## 我们的法线贴图 alpha 原本填的是 255（= 1.0，全糙），
+## 所以这里另出一张把 ORM 的粗糙度写进 alpha，粗糙度的变化才不丢。
+static func _normal_with_rough(size: int, h: PackedFloat32Array, strength: float,
+		rough_base: float, rough_var: float) -> ImageTexture:
+	var buf := PackedByteArray()
+	buf.resize(size * size * 4)
+	var k := 0
+	for y in size:
+		var ym := posmod(y - 1, size) * size
+		var yp := posmod(y + 1, size) * size
+		var yc := y * size
+		for x in size:
+			var xl := posmod(x - 1, size)
+			var xr := posmod(x + 1, size)
+			var dx := (h[yc + xr] - h[yc + xl]) * 0.5
+			var dy := (h[yp + x] - h[ym + x]) * 0.5
+			var n := Vector3(-dx * strength, dy * strength, 1.0).normalized()
+			var rough := clampf(rough_base + (h[yc + x] - 0.5) * rough_var * 2.0, 0.04, 1.0)
+			buf[k] = clampi(int((n.x * 0.5 + 0.5) * 255.0), 0, 255)
+			buf[k + 1] = clampi(int((n.y * 0.5 + 0.5) * 255.0), 0, 255)
+			buf[k + 2] = clampi(int((n.z * 0.5 + 0.5) * 255.0), 0, 255)
+			buf[k + 3] = clampi(int(rough * 255.0), 0, 255)
+			k += 4
+	return _tex_from_bytes(size, buf)
+
+
+## 给 Terrain3D 用的 albedo：RGB 不变，**alpha 通道塞 AO**。
+##
+## Terrain3D 的贴图资产没有单独的 AO 贴图槽，AO 走 albedo 的 alpha
+## （其着色器 `alb.a * alb.a`）。AO 用跟 height_to_orm 一样的算法算，
+## 保证两边的暗部一致。
+static func _albedo_with_ao(size: int, rgb: PackedByteArray, h: PackedFloat32Array,
+		ao_strength: float) -> ImageTexture:
+	var buf := PackedByteArray()
+	buf.resize(size * size * 4)
+	var k := 0
+	for y in size:
+		var ym := posmod(y - 1, size) * size
+		var yp := posmod(y + 1, size) * size
+		var yc := y * size
+		for x in size:
+			var xl := posmod(x - 1, size)
+			var xr := posmod(x + 1, size)
+			var avg := (h[yc + xl] + h[yc + xr] + h[ym + x] + h[yp + x]) * 0.25
+			var ao := clampf(1.0 - maxf(avg - h[yc + x], 0.0) * ao_strength, 0.0, 1.0)
+			buf[k] = rgb[k]
+			buf[k + 1] = rgb[k + 1]
+			buf[k + 2] = rgb[k + 2]
+			buf[k + 3] = clampi(int(ao * 255.0), 0, 255)
+			k += 4
+	return _tex_from_bytes(size, buf)
+
+
 ## 把一次采样产出的字节 + 高度，打包成一套 PBR 贴图。
 ##
-## 返回 {"albedo": ImageTexture, "normal": ImageTexture, "orm": ImageTexture}。
+## 返回 {"albedo", "albedo_ao", "normal", "normal_rough", "orm"}。
+## 后三个是给 Terrain3D 用的变体（见各自上面的注释）。
 static func _pack_set(size: int, out: Dictionary, normal_strength: float, ao_strength: float, rough_base: float, rough_var: float, metallic: float) -> Dictionary:
 	return {
 		"albedo": _tex_from_bytes(size, out["rgb"]),
+		"albedo_ao": _albedo_with_ao(size, out["rgb"], out["h"], ao_strength),
 		"normal": height_to_normal(size, out["h"], normal_strength),
+		"normal_rough": _normal_with_rough(size, out["h"], normal_strength, rough_base, rough_var),
 		"orm": height_to_orm(size, out["h"], ao_strength, rough_base, rough_var, metallic),
 	}
 

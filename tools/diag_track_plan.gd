@@ -79,6 +79,29 @@ func _run(spec: Dictionary, seed_v: int, layout: String, basin: float, tag: Stri
 	print("  平面走向 %d ms（尝试 %d 次）  高度 %d ms" % [t1 - t0, int(outline["attempts"]), t2 - t1])
 	print("  主线 %d 点 / %.1f m   最紧弯 R=%.1f m   最大纵坡 %.1f%%   高差 %.1f m" % [
 		path.sample_count, path.total_length, min_r, max_g * 100.0, ye - ys])
+	# 直道分布：半径 >= 250 m 的连续段。
+	# NFS6 式环线的「快」全靠这些直道 —— 跳板也只放得下直道上
+	#（要 30 m 引道 + 20~60 m 落地区，且落地区不能偏离起跳方向 3 m）。
+	var runs: Array[int] = []
+	var run := 0
+	for r in path.radius_profile:
+		if r >= 250.0:
+			run += 1
+		else:
+			if run > 0:
+				runs.append(run)
+			run = 0
+	if run > 0:
+		runs.append(run)
+	var long_runs := 0
+	for x in runs:
+		if float(x) * path.spacing() >= 90.0:
+			long_runs += 1
+	var longest := 0
+	for x in runs:
+		longest = maxi(longest, x)
+	print("  直道 %d 条（最长 %.0f m，够放跳板的 ≥90 m 的 %d 条）" % [
+		runs.size(), float(longest) * path.spacing(), long_runs])
 	for b in path.branches.size():
 		var e := path.branches[b]
 		var br := 1e9

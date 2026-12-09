@@ -126,6 +126,28 @@ const ROAD_BLEND_HALF := 18.0
 const PROFILE_LOOK_M := 18.0     ## 半径估计的基线弧长（米）
 const PROFILE_SMOOTH := 5        ## 半径剖面平滑窗口半径（采样点）
 
+## ── 路面材质混合：高速段柏油，弯道与越野支线留土路 ──
+##
+## 判据是**平面曲率半径**（弯道半径）：
+##   半径大 = 几乎不拐 = 高速直道 → 铺柏油
+##   半径小 = 急弯 → 留土路（柏油弯道抓地反而不如土路）
+## NFS6 那种「高速环线 + 越野支线」的结构就是这么来的：
+##   主线的长直道是柏油高速路，弯道和岔出去的近道是土路。
+##
+## ⚠️ 这份权重是**视觉和物理共用的同一份数据**：
+##   路面 ribbon 把它写进 UV2.x 给着色器混材质，
+##   轮胎也按它插值摩擦系数（见 surface_weight_at）。
+##   写成两份的话，早晚会出现「看着是柏油、踩着是土路」。
+const ASPHALT_R_LO := 90.0    ## 半径小于这个值：纯土路
+const ASPHALT_R_HI := 200.0   ## 半径大于这个值：纯柏油
+## 沿赛道抹一遍的窗口（采样点）：1.34 m 一格 → ±20 点 ≈ ±27 m。
+## 没有这一遍的话「直道→弯道」会是一条硬边，真实道路不会那样。
+const ASPHALT_SMOOTH_SAMPLES := 20
+## 路面平直区半宽（米）：柏油只铺在路面范围内，路肩（4~7 m）算土路。
+## ⚠️ 必须跟 RoadMesh.HALF_WIDTH / WorldGen.ROAD_HALF_WIDTH 一致（都是 4.0），
+##    门禁 test_surface_grip 会核对这三者相等。
+const ROAD_HALF_WIDTH := 4.0
+
 
 ## 一条边（分叉用；主线的数据直接放在 TrackPath 的成员上）
 class Edge:
@@ -144,6 +166,9 @@ var sample_count := 0
 var total_length := 0.0
 var radius_profile := PackedFloat32Array()  ## 主线每个采样点的局部弯道半径（米）
 var grade_profile := PackedFloat32Array()   ## 主线每个采样点的纵向坡度（dy/ds）
+## 主线每个采样点的柏油权重（0 = 土路，1 = 柏油）。
+## 视觉（路面 UV2.x）和物理（轮胎摩擦）读的是同一份，见 surface_weight_at。
+var surface_mask := PackedFloat32Array()
 var branches: Array[Edge] = []
 ## 跳板：{edge, start, lip, length}。edge 0 = 主线，k+1 = 第 k 条分叉
 var jumps: Array[Dictionary] = []
@@ -194,6 +219,7 @@ static func spec_of(m: Dictionary) -> Dictionary:
 	return {
 		"seed": int(m.get("seed", 20260901)),
 		"layout": str(m.get("layout", "loop")),
+		"style": str(m.get("style", "serpentine")),
 		"basin": float(m.get("basin", 100.0)),
 		"length": float(m.get("length", 900.0)),
 		"jumps": int(m.get("jumps", 2)),
@@ -257,6 +283,9 @@ static func generate(field: TerrainField, spec: Dictionary) -> TrackPath:
 	for i in n:
 		tp.points[i] = Vector3(m2[i].x, 0.0, m2[i].y)
 	tp.radius_profile = build_profiles_for(tp.points, is_closed, tp.total_length)[0]
+	# 柏油权重：按弯道半径算，再沿赛道抹一遍。
+	# 必须在 radius_profile 之后 —— 权重就是从半径剖面来的。
+	tp.surface_mask = _surface_mask(tp.radius_profile, n, is_closed)
 	# 发车格 / 起跑线：闭合环在 0 号点前后；单圈留出终点前的缓冲
 	tp.line_index = 0 if is_closed else mini(34, n - 1)
 	tp.start_index = (n - 8) % n if is_closed else mini(12, n - 1)
@@ -437,8 +466,9 @@ func spacing() -> float:
 # ================================================================ 平面走向
 
 static func _plan(spec: Dictionary) -> Dictionary:
-	var key := "%d|%s|%.1f|%.1f|%d|%d" % [
+	var key := "%d|%s|%s|%.1f|%.1f|%d|%d" % [
 		int(spec.get("seed", 20260901)), str(spec.get("layout", "loop")),
+		str(spec.get("style", "serpentine")),
 		float(spec.get("basin", 100.0)), float(spec.get("length", 900.0)),
 		int(spec.get("jumps", 2)), int(spec.get("forks", 2))]
 	if _plan_cache.has(key):
@@ -452,6 +482,7 @@ static func _build_plan(spec: Dictionary) -> Dictionary:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(spec.get("seed", 20260901))
 	var is_closed := str(spec.get("layout", "loop")) != "sprint"
+	var style := str(spec.get("style", "serpentine"))
 	var basin := float(spec.get("basin", 100.0))
 	var target := float(spec.get("length", 900.0))
 	var n_forks := int(spec.get("forks", 2))
@@ -459,7 +490,11 @@ static func _build_plan(spec: Dictionary) -> Dictionary:
 	var tries := 0
 	for attempt in MAX_ATTEMPTS:
 		tries = attempt + 1
-		var cand := _serpentine(rng, basin, target, is_closed)
+		var cand := PackedVector2Array()
+		if style == "circuit" and is_closed:
+			cand = _circuit(rng, basin, target)
+		else:
+			cand = _serpentine(rng, basin, target, is_closed)
 		if cand.size() >= 16 and _layout_ok(cand, is_closed, target, basin):
 			main = cand
 			break
@@ -469,8 +504,33 @@ static func _build_plan(spec: Dictionary) -> Dictionary:
 		n_forks = 0
 	var pts := _resample2(main, SAMPLE_SPACING, is_closed)
 	var total := _polyline_length2(pts, is_closed)
-	var forks := _pick_forks(pts, is_closed, basin, n_forks, 0 if is_closed else mini(34, pts.size() - 1))
+	var fork_cfg := _fork_config(style)
+	var forks := _pick_forks(pts, is_closed, basin, n_forks,
+		0 if is_closed else mini(34, pts.size() - 1), fork_cfg)
 	return {"main": pts, "closed": is_closed, "length": total, "forks": forks, "attempts": tries}
+
+
+## 岔路的挑选参数：不同布局的弯不一样，岔路也得用不同的跨度去切。
+##
+## 蛇形折返：弯是发卡（180° 掉头），切 90~110 m 就能省下十几米。
+## NFS6 式环线：弯是大半径慢弯，切不动 —— 要切 160~250 m 才够偏移量。
+static func _fork_config(style: String) -> Dictionary:
+	if style == "circuit":
+		# 切线倍率从小到大：先试接近直线的（切大弯的近道就该是直的），
+		# 再试鼓一点的（万一那个弯很急，需要绕一下才划算）
+		#
+		# 跨度不能太长：岔口到并口那一整段是跳板的禁区，
+		# 跨度开到 250 m 时三条岔路就把环线封死了（forest 一个跳板都放不下）。
+		return {
+			"spans": [120.0, 145.0, 170.0, 195.0],
+			"max_span": 200.0,
+			"kmuls": [0.25, 0.35, 0.5, 0.7, 1.0],
+		}
+	return {
+		"spans": [90.0, 110.0, 140.0, 170.0, 200.0, 230.0],
+		"max_span": FORK_MAX_SPAN,
+		"kmuls": [1.0],
+	}
 
 
 ## 选腿数和腿间距：把几种组合都估一遍总长，取最接近目标的那一组。
@@ -734,6 +794,250 @@ static func _serpentine(rng: RandomNumberGenerator, basin: float, target: float,
 	return pts
 
 
+## ── NFS6 式环线（切线圆角多边形）──
+##
+## 为什么不用蛇形折返：
+##   蛇形折返是**越野拉力**的形状 —— 一堆发卡弯（R 20~36 m）来回折，
+##   平均速度上不去，「极速狂飙」四个字兑现不了。
+##   极品飞车6 的赛道是另一个形状：**长直道 + 高速大弯**，车大部分时间在三四挡，
+##   中间穿插一两个技术弯当节奏点。
+##
+## 怎么造：
+##   1) 顶点：一个**内接于盆地**的多边形。各顶点的**圆心角间隔不均匀**
+##      （间隔大的地方弦就长 = 长直道；间隔小的地方转角就大 = 急弯）
+##   2) 每个顶点用一段**相切圆弧**圆角化：直线 ↔ 圆弧 ↔ 直线处处相切
+##   3) 圆弧半径按「想要的值」给，但不许超过物理上限 ——
+##      切线长 t = r·tan(θ/2) 吃光直道的话，多边形就自交了
+##   4) 整体缩放到目标长度，缩放后重算圆角（弦变了，半径上限也变了）
+##
+## 为什么用「圆角半径」而不是「控制点 + 样条」：
+##   半径是**构造出来的**，不是事后平滑凑出来的 ——
+##   所以不会出现「最紧弯只有十几米」或者「看着很弯实际半径 300 m」的意外。
+const CIRCUIT_MIN_CORNERS := 5
+const CIRCUIT_MAX_CORNERS := 7
+## 外圈顶点半径占盆地半径的比例（凸角 → 高速大弯）
+const CIRCUIT_OUTER_MIN := 0.82
+const CIRCUIT_OUTER_MAX := 0.97
+## 高速大弯的圆角半径范围（米）
+##
+## 为什么上限只有 115 m：圆角的切线长 t = r·tan(θ/2) 是从弦上「借」走的，
+## 借多了直道就没了 —— 弦长固定时，r 越大直道越短。
+## 实测（desert，弦长约 170 m）：r = 120 m 时直道只剩 50 m，r = 80 m 时有 90 m。
+## NFS6 的直道动辄两三百米，靠的就是「弯别太肥」+ 弦长拉得开。
+const CIRCUIT_FAST_R_MIN := 55.0
+const CIRCUIT_FAST_R_MAX := 115.0
+## 技术弯的圆角半径范围（米）：留给转角最急的那一两个顶点
+const CIRCUIT_TIGHT_R_MIN := 34.0
+const CIRCUIT_TIGHT_R_MAX := 52.0
+## 圆角半径上限 = 物理上限 × 这个系数（留余量，别把直道吃光）
+const CIRCUIT_FILLET_RATIO := 0.88
+## 一条边上两端切线长加起来最多能占边长的比例
+const CIRCUIT_TANGENT_RATIO := 0.90
+## 顶点圆心角间隔的抖动幅度（相对均分值）：大 = 有长直道也有急弯
+const CIRCUIT_ARC_JITTER := 0.55
+
+
+## NFS6 式环线：长直道 + 高速大弯 + 一两个技术弯，横穿盆地。
+##
+## 返回 1 m 间距的密折线；失败返回空数组（调用方会重试别的随机组合）。
+static func _circuit(rng: RandomNumberGenerator, basin: float, target: float) -> PackedVector2Array:
+	var r_world := basin - BASIN_MARGIN
+	var n := rng.randi_range(CIRCUIT_MIN_CORNERS, CIRCUIT_MAX_CORNERS)
+
+	# --- 1) 顶点的圆心角间隔：不均匀，和为 2π ---
+	#
+	# 间隔大的地方弦长 = 长直道；间隔小的地方转角大 = 急弯。
+	# 所以「长直道 + 急弯」不是额外规定的，是间隔不均匀的自然结果。
+	var step := TAU / float(n)
+	var arcs := PackedFloat32Array()
+	var acc := 0.0
+	for i in n:
+		var a := step * (1.0 + rng.randf_range(-CIRCUIT_ARC_JITTER, CIRCUIT_ARC_JITTER))
+		arcs.append(a)
+		acc += a
+	for i in n:
+		arcs[i] = arcs[i] * TAU / acc
+
+	# --- 2) 顶点位置：半径带随机抖动，转角最急的那个顶点单独挑出来 ---
+	#
+	# 「技术弯」= 半径给小的那个顶点：它把两条直道切出一个明显的折角。
+	# 但转角最急 ≠ 顶点半径最小 —— 转角由相邻的圆心角间隔决定，
+	# 所以这里只挑「要小半径」的顶点，最后再按实际转角排序取最急的。
+	var phi0 := rng.randf() * TAU
+	var poly := PackedVector2Array()
+	var ang_acc := 0.0
+	for i in n:
+		var a := phi0 + ang_acc
+		ang_acc += arcs[i]
+		var rr := rng.randf_range(CIRCUIT_OUTER_MIN, CIRCUIT_OUTER_MAX)
+		poly.append(Vector2(cos(a), sin(a)) * (rr * r_world))
+
+	# --- 3) 每个顶点想要的圆角半径 ---
+	#
+	# 转角最急的那个顶点给小半径（技术弯），其余给大半径（高速大弯）。
+	var turns := _circuit_turns(poly)
+	var tight := 0
+	for i in range(1, n):
+		if absf(turns[i]) > absf(turns[tight]):
+			tight = i
+	var want := PackedFloat32Array()
+	for i in n:
+		if i == tight:
+			want.append(rng.randf_range(CIRCUIT_TIGHT_R_MIN, CIRCUIT_TIGHT_R_MAX))
+		else:
+			want.append(rng.randf_range(CIRCUIT_FAST_R_MIN, CIRCUIT_FAST_R_MAX))
+
+	# --- 4) 缩放到目标长度（缩放后弦变了，圆角半径上限也跟着变，所以要迭代）---
+	for _it in range(4):
+		var radii := _circuit_radii(poly, want)
+		var dense := _fillet_loop(poly, radii)
+		if dense.size() < 8:
+			return PackedVector2Array()
+		var l := _polyline_length2(dense, true)
+		if l < 1.0:
+			return PackedVector2Array()
+		var s := target / l
+		var max_r := 0.0
+		for p in poly:
+			max_r = maxf(max_r, p.length())
+		if max_r > 0.001:
+			# 缩放后必须还在盆地里
+			s = minf(s, r_world / max_r)
+		s = clampf(s, 0.2, 3.0)
+		if absf(s - 1.0) < 0.04:
+			break
+		for i in n:
+			poly[i] *= s
+
+	var radii := _circuit_radii(poly, want)
+	var dense := _fillet_loop(poly, radii)
+	if dense.size() < 8:
+		return PackedVector2Array()
+	# 起跑线放在**最长的那段直道**中间（NFS6 的起终点就在高速直道上）
+	return _rotate_to_longest_straight(dense)
+
+
+## 多边形每个顶点的转角（有符号：正 = 左转，负 = 右转）
+static func _circuit_turns(poly: PackedVector2Array) -> PackedFloat32Array:
+	var n := poly.size()
+	var out := PackedFloat32Array()
+	for i in n:
+		var a := (poly[i] - poly[(i - 1 + n) % n]).normalized()
+		var b := (poly[(i + 1) % n] - poly[i]).normalized()
+		out.append(atan2(a.x * b.y - a.y * b.x, a.dot(b)))
+	return out
+
+
+## 圆角半径：想要的值收到「物理上限」以内。
+##
+## 物理上限来自切线长：顶点 i 的切线长 t_i = r_i·tan(|θ_i|/2)，
+## 一条边的两端切线长加起来不能超过边长，否则直道被吃光、边会翻个方向。
+static func _circuit_radii(poly: PackedVector2Array, want: PackedFloat32Array) -> PackedFloat32Array:
+	var n := poly.size()
+	var turns := _circuit_turns(poly)
+	var r := PackedFloat32Array()
+	r.resize(n)
+	for i in n:
+		r[i] = want[i]
+	# 松弛：哪条边超了就把它两端的半径一起收一点，迭代几次收敛
+	for _pass in range(5):
+		var changed := false
+		for i in n:
+			var j := (i + 1) % n
+			var edge := poly[i].distance_to(poly[j])
+			if edge < 0.001:
+				continue
+			var ki := tan(absf(turns[i]) * 0.5)
+			var kj := tan(absf(turns[j]) * 0.5)
+			var need := r[i] * ki + r[j] * kj
+			var limit := edge * CIRCUIT_TANGENT_RATIO * 0.5
+			if need > limit and need > 0.00001:
+				var k := limit / need
+				r[i] *= k
+				r[j] *= k
+				changed = true
+		if not changed:
+			break
+	return r
+
+
+## 把闭合多边形圆角化：顶点换成相切圆弧，边保持直线。
+##
+## 圆弧与两条边都相切 —— 切点距离顶点 t = r·tan(|θ|/2)，
+## 圆心在入方向左侧（θ>0）或右侧（θ<0）r 米处。
+## 凹角（θ 与整体转向相反）也用同一套公式，只是圆心在另一侧。
+static func _fillet_loop(poly: PackedVector2Array, radii: PackedFloat32Array) -> PackedVector2Array:
+	var n := poly.size()
+	if n < 3:
+		return PackedVector2Array()
+	var d_in := PackedVector2Array()
+	var d_out := PackedVector2Array()
+	var turns := PackedFloat32Array()
+	var tang := PackedFloat32Array()
+	for i in n:
+		var a := (poly[i] - poly[(i - 1 + n) % n]).normalized()
+		var b := (poly[(i + 1) % n] - poly[i]).normalized()
+		d_in.append(a)
+		d_out.append(b)
+		turns.append(atan2(a.x * b.y - a.y * b.x, a.dot(b)))
+	for i in n:
+		tang.append(radii[i] * tan(absf(turns[i]) * 0.5))
+	var out := PackedVector2Array()
+	for i in n:
+		# --- 顶点 i 的圆弧 ---
+		var r := radii[i]
+		if r > 0.01 and absf(turns[i]) > 0.002:
+			var nl := Vector2(-d_in[i].y, d_in[i].x)
+			var t_in := poly[i] - d_in[i] * tang[i]
+			var c := t_in + nl * (r * signf(turns[i]))
+			var a0 := (t_in - c).angle()
+			var steps := maxi(2, int(ceil(r * absf(turns[i]) * 1.3)))
+			for k in range(1, steps + 1):
+				var a := a0 + turns[i] * float(k) / float(steps)
+				out.append(c + Vector2(cos(a), sin(a)) * r)
+		else:
+			out.append(poly[i])
+		# --- 边 i：切点 → 下一个顶点的切点 ---
+		var t_out := poly[i] + d_out[i] * tang[i]
+		var nx := (i + 1) % n
+		var t_in_next := poly[nx] - d_in[nx] * tang[nx]
+		var steps2 := maxi(1, int(ceil(t_out.distance_to(t_in_next))))
+		for k in range(1, steps2 + 1):
+			out.append(t_out.lerp(t_in_next, float(k) / float(steps2)))
+	return out
+
+
+## 把密折线旋转到「最长直道的中点」当起点：NFS6 的起终点就在高速直道上。
+static func _rotate_to_longest_straight(dense: PackedVector2Array) -> PackedVector2Array:
+	var m := dense.size()
+	if m < 8:
+		return dense
+	# 找相邻三点共线的最长一段（直线段的中点就是切点之间的那一段）
+	var best_i := 0
+	var best_len := 0.0
+	for i in m:
+		var p := dense[i]
+		var q := dense[(i + 1) % m]
+		var s := dense[(i + 2) % m]
+		var straight := absf((q - p).cross(s - q)) < 1e-3
+		if not straight:
+			continue
+		var l := p.distance_to(q)
+		if l > best_len:
+			best_len = l
+			best_i = i
+	if best_len < 1.0:
+		return dense
+	# 起点 = 这段直道的中点
+	var half := int(best_len * 0.5 / 1.0)
+	var start := (best_i + maxi(1, half)) % m
+	var out := PackedVector2Array()
+	out.resize(m)
+	for i in m:
+		out[i] = dense[(i + start) % m]
+	return out
+
+
 ## 发卡弯：两段 90° 圆弧拼成的掉头弯（两段半径可以不同）。
 ##
 ## p0 朝 d0、p1 朝 d1（正好反向）。两段圆弧的半径显式给出：
@@ -948,10 +1252,14 @@ static func _fallback_loop(rng: RandomNumberGenerator, basin: float) -> PackedVe
 
 ## 在主线上挑几段「弯道」，给每段配一条抄近道的分叉。
 ## 分叉 = 从 from 处的位姿到 to 处位姿的 Hermite 弦：主线绕弯，弦切过去。
-static func _pick_forks(main: PackedVector2Array, is_closed: bool, basin: float, count: int, line_idx: int) -> Array:
+static func _pick_forks(main: PackedVector2Array, is_closed: bool, basin: float, count: int,
+		line_idx: int, cfg: Dictionary = {}) -> Array:
 	var out: Array = []
 	if count <= 0:
 		return out
+	var spans: Array = cfg.get("spans", [90.0, 110.0, 140.0, 170.0, 200.0, 230.0])
+	var max_span := float(cfg.get("max_span", FORK_MAX_SPAN))
+	var kmuls: Array = cfg.get("kmuls", [1.0])
 	var n := main.size()
 	var total := _polyline_length2(main, is_closed)
 	var ds := total / float(n if is_closed else maxi(n - 1, 1))
@@ -975,7 +1283,6 @@ static func _pick_forks(main: PackedVector2Array, is_closed: bool, basin: float,
 			occ[key] = arr2
 		i += int(SEP_STEP)
 	var cands: Array = []
-	var spans := [90.0, 110.0, 140.0, 170.0, 200.0, 230.0]
 	var step := 6
 	for a in range(line_idx + START_ZONE, n - START_ZONE, step):
 		var t0 := _tangent2(main, is_closed, a)
@@ -997,7 +1304,7 @@ static func _pick_forks(main: PackedVector2Array, is_closed: bool, basin: float,
 			var mid := (main[a] + main[b]) * 0.5
 			if mid.distance_to(main[(a + b) / 2]) < FORK_MIN_DEV * 0.6:
 				continue
-			var c := _eval_fork(main, is_closed, a, b, occ, occ_pts, occ_idx, basin)
+			var c := _eval_fork(main, is_closed, a, b, occ, occ_pts, occ_idx, basin, max_span, kmuls)
 			if not c.is_empty():
 				cands.append(c)
 	cands.sort_custom(func(x: Dictionary, y: Dictionary) -> bool: return float(x["score"]) > float(y["score"]))
@@ -1039,8 +1346,15 @@ static func _pick_forks(main: PackedVector2Array, is_closed: bool, basin: float,
 ##   * 岔口 / 并口处主线正好反向（切发卡弯）：用两段 90° 圆弧精确构造，
 ##     半径 = 两腿间距的一半 —— Hermite 弦在 180° 掉头上半径只有十几米，不够用
 ##   * 其余情况（切中速弯的角）：Hermite 弦
+##
+## Hermite 的切线长度是「弦长 × 倍率」：
+##   倍率 = 1 时 Hermite 会鼓成一大坨（那是发卡弯要的形状）；
+##   倍率小的时候接近一条直线 —— 切大弯的近道要的就是这个：
+##   切 200 m 的大弯，直弦比主线短十几米，正好是「抄近道」。
+##   所以这里按倍率从小到大挨个试，取第一个合格的。
 static func _eval_fork(main: PackedVector2Array, is_closed: bool, a: int, b: int,
-		occ: Dictionary, occ_pts: PackedVector2Array, occ_idx: PackedInt32Array, basin: float) -> Dictionary:
+		occ: Dictionary, occ_pts: PackedVector2Array, occ_idx: PackedInt32Array, basin: float,
+		max_span: float = FORK_MAX_SPAN, kmuls: Array = [1.0]) -> Dictionary:
 	var p0 := main[a]
 	var p1 := main[b]
 	var chord := p0.distance_to(p1)
@@ -1048,13 +1362,24 @@ static func _eval_fork(main: PackedVector2Array, is_closed: bool, a: int, b: int
 		return {}
 	var t0 := _tangent2(main, is_closed, a)
 	var t1 := _tangent2(main, is_closed, b)
-	var dense: PackedVector2Array
-	if t0.dot(t1) < -0.98:
-		dense = _hairpin(p0, t0, p1, FORK_SHRINK, FORK_MIN_RADIUS)
+	for km: float in kmuls:
+		var dense: PackedVector2Array
+		if t0.dot(t1) < -0.98:
+			dense = _hairpin(p0, t0, p1, FORK_SHRINK, FORK_MIN_RADIUS)
+		else:
+			dense = _hermite(p0, t0 * chord * km, p1, t1 * chord * km)
 		if dense.is_empty():
-			return {}
-	else:
-		dense = _hermite(p0, t0 * chord, p1, t1 * chord)
+			continue
+		var r := _fork_check(main, dense, p0, p1, a, b, occ, occ_pts, occ_idx, basin, max_span)
+		if not r.is_empty():
+			return r
+	return {}
+
+
+## 分叉几何的全部判据。合格返回 {"from","to","pts","score","dev"}，不合格返回空字典。
+static func _fork_check(main: PackedVector2Array, dense: PackedVector2Array, p0: Vector2, p1: Vector2,
+		a: int, b: int, occ: Dictionary, occ_pts: PackedVector2Array, occ_idx: PackedInt32Array,
+		basin: float, max_span: float) -> Dictionary:
 	var max_dev := 0.0
 	var q := 0
 	var last := dense.size() - 1
@@ -1091,8 +1416,8 @@ static func _eval_fork(main: PackedVector2Array, is_closed: bool, a: int, b: int
 	for k in pts.size():
 		p3[k] = Vector3(pts[k].x, 0.0, pts[k].y)
 	var radius: PackedFloat32Array = build_profiles_for(p3, false, blen)[0]
-	for r in radius:
-		if r < FORK_MIN_RADIUS:
+	for rr in radius:
+		if rr < FORK_MIN_RADIUS:
 			return {}
 	var span_len := 0.0
 	var k2 := a
@@ -1100,8 +1425,8 @@ static func _eval_fork(main: PackedVector2Array, is_closed: bool, a: int, b: int
 		span_len += main[k2].distance_to(main[k2 + 1])
 		k2 += 1
 	# 分叉是「抄近道」：至少要比主线那一段短 12 m，否则只是把路拓宽了；
-	# 也不能短太多 —— 替掉超过 FORK_MAX_SPAN 就成了另一条路，而不是岔路
-	if span_len - blen < 12.0 or span_len > FORK_MAX_SPAN:
+	# 也不能短太多 —— 替掉超过 max_span 就成了另一条路，而不是岔路
+	if span_len - blen < 12.0 or span_len > max_span:
 		return {}
 	return {"from": a, "to": b, "pts": pts, "score": max_dev + 0.5 * (span_len - blen), "dev": max_dev}
 
@@ -1885,6 +2210,73 @@ func nearest(x: float, z: float) -> void:
 			best_i = idx
 	if best_i >= 0:
 		_set_last(best_i, best)
+
+
+## 每个采样点的柏油权重（0 = 土路，1 = 柏油）。
+##
+## 两步：先按半径算出「这一段有多直」，再沿赛道做一次滑动平均，
+## 让材质在直道与弯道之间**渐变**过去，而不是一刀切。
+static func _surface_mask(radius: PackedFloat32Array, n: int, closed: bool) -> PackedFloat32Array:
+	var raw := PackedFloat32Array()
+	raw.resize(n)
+	for i in n:
+		var r := radius[i] if i < radius.size() else 0.0
+		raw[i] = smoothstep(ASPHALT_R_LO, ASPHALT_R_HI, r)
+	var win := ASPHALT_SMOOTH_SAMPLES
+	var out := PackedFloat32Array()
+	out.resize(n)
+	for i in n:
+		var acc := 0.0
+		var cnt := 0
+		for k in range(-win, win + 1):
+			var j := i + k
+			if closed:
+				j = (j + n) % n
+			elif j < 0 or j >= n:
+				continue
+			acc += raw[j]
+			cnt += 1
+		out[i] = acc / float(maxi(cnt, 1))
+	return out
+
+
+## 某个世界坐标处的柏油权重（0 = 土路，1 = 柏油）。
+##
+## 视觉和物理走的是**同一个函数**：
+##   路面 ribbon 把 surface_mask 写进 UV2.x，着色器据此混柏油/土路贴图；
+##   轮胎按这个权重插值摩擦系数（见 car.gd 的 _update_surface_grip）。
+## 所以「看着是柏油」和「踩着是柏油」永远是同一件事。
+##
+## 横向也算进去：路面宽度之外（路肩、路外）不是柏油 ——
+## 边界跟着色器里 `smoothstep(road_half_width, road_half_width + 0.7, |lateral|)`
+## 是同一条，路面边缘不会出现「柏油到一半突然变土路」。
+func surface_weight_at(x: float, z: float) -> float:
+	if surface_mask.is_empty():
+		return 0.0
+	# 最近点查询的结果是**共享状态**（last_* 是成员变量）。
+	# 这里用完就还原，免得把别处的查询结果冲掉
+	# （tire_marks / hud / main 的进度查询都靠它）。
+	var s_index := last_index
+	var s_edge := last_edge
+	var s_local := last_local
+	var s_dist := last_dist
+	var s_qx := _qx
+	var s_qz := _qz
+	nearest(x, z)
+	var out := 0.0
+	if last_index >= 0 and last_edge == 0:
+		# 主线：按该采样点的柏油权重
+		var i := clampi(last_local, 0, surface_mask.size() - 1)
+		# 横向：路面宽度之外（路肩、路外）不是柏油
+		out = surface_mask[i] * (1.0 - smoothstep(ROAD_HALF_WIDTH, ROAD_HALF_WIDTH + 0.7, last_dist))
+	# 分叉（越野支线）全程土路；离赛道太远也查不到 → 保持 0
+	last_index = s_index
+	last_edge = s_edge
+	last_local = s_local
+	last_dist = s_dist
+	_qx = s_qx
+	_qz = s_qz
+	return clampf(out, 0.0, 1.0)
 
 
 ## 离 (x,z) 最近的**其它边**（不含 exclude_edge）有多远；3×3 邻域里没有就返回 1e9。
