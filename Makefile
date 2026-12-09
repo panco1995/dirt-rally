@@ -32,8 +32,9 @@ LOG_DIR := build/logs
 # 门禁清单
 # ─────────────────────────────────────────────────────────────
 
-# 快速门禁：CI 的 gate job 每次 push / PR 都跑其中 17 个，
-# 下面这 3 个（test_previews / test_minimap / test_checkpoints）CI 没跑，只有本地跑。
+# 快速门禁：CI 的 gate job 每次 push / PR 都跑其中 19 个，
+# 下面这 6 个（test_surface_grip / test_previews / test_minimap /
+# test_checkpoints / test_vehicle_tuning / test_ai_rubber_band）CI 没跑，只有本地跑。
 #
 # 合并过的门禁（覆盖不减，跑得更快）：
 #   test_spawn   = 原 test_spawn_fit + test_countdown_hold（一次世界生成，测两件事）
@@ -55,6 +56,8 @@ GATES := \
 	test_menu_flow \
 	test_pause_menu \
 	test_pause_flow \
+	test_teardown_window \
+	test_terrain_camera \
 	test_i18n \
 	test_camera \
 	test_previews \
@@ -137,7 +140,7 @@ help:
 	@echo ""
 	@echo "门禁（失败会返回非零退出码）："
 	@echo "  make check         跑全部门禁（快速 + 完整），相当于本地跑一遍 CI"
-	@echo "  make gate          跑快速门禁（20 个；CI 的 gate job 只跑其中 17 个）"
+	@echo "  make gate          跑快速门禁（25 个；CI 的 gate job 只跑其中 19 个）"
 	@echo "  make gate-full     跑完整门禁（多地图 / 硬赛道 / 安全系数 + AI 长跑；CI 不跑 AI 长跑）"
 	@echo "  make headless      无头全量运行，检查 0 脚本错误"
 	@echo ""
@@ -145,7 +148,7 @@ help:
 	@echo "    make test_spawn / test_track / test_road_uv"
 	@echo "    make test_mesh_winding / test_jump_ballistic / test_stability / test_race / test_prop_collision / test_prop_slope / test_audio"
 	@echo "    make test_menu / test_menu_flow"
-	@echo "    make test_pause_menu / test_pause_flow / test_i18n / test_camera / test_previews"
+	@echo "    make test_pause_menu / test_pause_flow / test_teardown_window / test_terrain_camera / test_i18n / test_camera / test_previews"
 	@echo "    make test_minimap / test_checkpoints / test_time_trial"
 	@echo "    make test_ai_long_run / test_ai_seeds / test_ai_hard_track / test_ai_safety"
 	@echo ""
@@ -258,6 +261,16 @@ test_pause_menu:
 
 test_pause_flow:
 	@$(call RUN_GATE,test_pause_flow,--fixed-fps 60)
+
+# 拆卸窗口门禁：比赛中途返回主菜单时，引用已经置空但节点还没释放，
+# 这半帧里不许有节点回调到已置空的引用（撞上 null）。
+test_teardown_window:
+	@$(call RUN_GATE,test_teardown_window,--fixed-fps 60)
+
+# 地形相机门禁：Terrain3D 活着就必须有相机 —— 相机没了它会报
+# "Cannot find clipmap target or active camera"。
+test_terrain_camera:
+	@$(call RUN_GATE,test_terrain_camera,--fixed-fps 60)
 
 test_i18n:
 	@$(call RUN_GATE,test_i18n,--fixed-fps 60)

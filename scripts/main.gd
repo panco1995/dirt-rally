@@ -317,7 +317,13 @@ func _apply_capability(car: RallyCar, cap: Dictionary) -> void:
 
 ## 玩家的赛道进度（圈数 + 圈内比例），跟名次口径完全一致。
 ## AI 的橡皮筋靠它算「离玩家还有多远」。
+##
+## 拆世界的窗口里 AI 驱动可能还会回调到这里（节点没释放、引用已置空），
+## 所以 race 为空时兜住，别让它们撞上 null。
 func _player_race_progress() -> float:
+	# race 为空时兜住，别让 AI 驱动撞上 null。
+	if race == null:
+		return _player_progress
 	return _player_progress + float(race.completed_laps)
 
 
@@ -479,6 +485,17 @@ func _on_language_changed(_code: String) -> void:
 ## 立刻释放节点可能撞上正在处理的物理回调。
 func _teardown_world() -> void:
 	get_tree().paused = false
+	# 拆之前先把还在跑的东西按停。
+	#
+	# queue_free 是延迟的：这些节点要等到本帧末才真正释放，
+	# 而下面这些引用是**立刻**置空的。中间这一帧里，还活着的节点
+	# （比如 AI 驱动的物理帧回调 main 算橡皮筋）就会撞上 null。
+	# 先按停它们，这一帧就不会再有回调打过来。
+	for d in ai_drivers:
+		_stop_driver(d as AIDriver)
+	_stop_driver(_demo_driver as AIDriver)
+	# 地形同理：见 _shutdown_terrain 的说明。
+	_shutdown_terrain()
 	for c in get_children():
 		if _menu_layer != null and c == _menu_layer:
 			continue
@@ -507,6 +524,38 @@ func _teardown_world() -> void:
 	_env = null
 	_sun = null
 	_sky3d_mat = null
+
+
+## 按停一个 AI 驱动：关掉它的物理处理，它就不会再回调 main。
+##
+## 拆世界时用 —— 引用置空和节点真正释放之间隔着半帧，
+## 那半帧里驱动要是还在跑物理帧，算橡皮筋就会读到已置空的引用。
+func _stop_driver(drv: AIDriver) -> void:
+	if drv == null or not is_instance_valid(drv):
+		return
+	drv.active = false
+	drv.set_physics_process(false)
+
+
+## 拆世界之前先把地形跟相机断开。
+##
+## Terrain3D 靠相机决定 clipmap 的 LOD 和网格中心：
+## 它每个物理帧检查一次「相机还在不在」，相机没了就去找
+## 「视口里的当前相机」；主视口里已经没有相机时，它会报
+## "Cannot find clipmap target or active camera"。
+##
+## 关键在**顺序**：Godot 的删除队列是先进先出的，
+## 而地形和相机都是 main 的子节点，谁先被释放取决于入队顺序。
+## 相机一旦先死，只要地形还活着再跑一个物理帧就会撞上这个错。
+##
+## 所以这里主动把它的物理处理停掉 —— Terrain3D 自己找不到相机时
+## 也是这么干的（set_physics_process(false)）。停了它就不会再去
+## 满世界找相机，报错也就没有机会发生。
+func _shutdown_terrain() -> void:
+	var t3d := world.get("node") as Terrain3D
+	if t3d == null or not is_instance_valid(t3d):
+		return
+	t3d.set_physics_process(false)
 
 
 ## 调试：屏幕坐标拾取，看射线打到了什么
@@ -672,13 +721,15 @@ func _build_terrain() -> void:
 	# 碰撞也交给它 —— 跟原来手搓的 HeightMapShape3D 是同一套 Jolt 高度场，
 	# 射线查询（放车、取地面高度）行为一致。
 	var t3d := world["node"] as Terrain3D
-	add_child(t3d)
-	# 相机必须**在 Terrain3D 进树前**就交给它：
+	# 相机必须**在 Terrain3D 进树前**就建好：
 	#   Terrain3D 的 clipmap 靠相机决定 LOD 和网格中心，
 	#   进树时找不到相机会报 "Cannot find clipmap target or active camera"。
 	# 相机真正的目标（玩家车）要等 _build_cars 才有，
 	# 但 CameraRig 对 target == null 有保护，先建好架子不影响。
+	# ⚠️ 顺序不能反：Terrain3D 一进树就开始按物理帧找相机，
+	#   相机晚建哪怕一帧都会被它撞见「视口里没有相机」。
 	_ensure_camera()
+	add_child(t3d)
 	t3d.set_camera(camera)
 	# Terrain3D 的 data 是 _ready 里建的：进树后至少等一帧才能 import
 	await get_tree().process_frame
@@ -816,20 +867,20 @@ func _build_gates() -> void:
 ## 附带的好处：分叉区间里一个门都没有，走分叉抄近道就**不可能漏检**，
 ## 不再需要在分叉上配「同号门」—— 配对门那套逻辑整个没了，
 ## 玩家也不会在两条路上看到两个一模一样的检查点而怀疑自己漏了。
-static func gate_layout(path: TrackPath, gate_count: int) -> Array:
+static func gate_layout(path_pts: TrackPath, gate_total: int) -> Array:
 	var out: Array = []
-	var free := _free_gate_indices(path)
+	var free := _free_gate_indices(path_pts)
 	var m := free.size()
 	if m == 0:
 		return out
-	for i in gate_count:
+	for i in gate_total:
 		var j := 0
-		if path.closed:
+		if path_pts.closed:
 			# 闭环：0 号门 = 起跑线（free[0] 就是采样点 0），其余均分
-			j = int(round(float(i) * float(m) / float(gate_count)))
+			j = int(round(float(i) * float(m) / float(gate_total)))
 		else:
 			# 单圈：0 号门 = 起跑线，最后一个门 = 终点线
-			j = int(round(float(i) * float(m - 1) / float(gate_count - 1)))
+			j = int(round(float(i) * float(m - 1) / float(gate_total - 1)))
 		j = clampi(j, 0, m - 1)
 		out.append({"index": i, "main_idx": int(free[j])})
 	return out
@@ -840,10 +891,10 @@ static func gate_layout(path: TrackPath, gate_count: int) -> Array:
 ## 每条分叉的 [from_idx, to_idx] 区间，加上前后 GATE_BRANCH_MARGIN 米。
 ## 返回已合并的区间列表 [[lo, hi], ...]（主线下标，闭区间）。
 ## 门禁直接调它 —— 禁区怎么算只有这一份。
-static func banned_ranges(path: TrackPath) -> Array:
-	var n := path.sample_count
-	var pts := path.points
-	if n < 2 or path.branches.is_empty():
+static func banned_ranges(path_pts: TrackPath) -> Array:
+	var n := path_pts.sample_count
+	var pts := path_pts.points
+	if n < 2 or path_pts.branches.is_empty():
 		return []
 	# 主线累积弧长（采样点等距，但按弧长算最稳）
 	var cum := PackedFloat32Array()
@@ -852,8 +903,8 @@ static func banned_ranges(path: TrackPath) -> Array:
 	for i in range(1, n):
 		cum[i] = cum[i - 1] + pts[i - 1].distance_to(pts[i])
 	var ranges: Array = []
-	for b in path.branches.size():
-		var e: TrackPath.Edge = path.branches[b]
+	for b in path_pts.branches.size():
+		var e: TrackPath.Edge = path_pts.branches[b]
 		# 往前 margin 米
 		var lo := e.from_idx
 		while lo > 0 and cum[e.from_idx] - cum[lo] < GATE_BRANCH_MARGIN:
@@ -882,19 +933,19 @@ static func banned_ranges(path: TrackPath) -> Array:
 ##
 ## = 主线采样点 - 禁区。起跑线（闭环是 0 号采样点，单圈是 line_index）
 ## 和终点线（单圈的最后一个采样点）**豁免**：它们是赛制的起止，不是普通检查点。
-static func _free_gate_indices(path: TrackPath) -> PackedInt32Array:
-	var n := path.sample_count
+static func _free_gate_indices(path_pts: TrackPath) -> PackedInt32Array:
+	var n := path_pts.sample_count
 	var out := PackedInt32Array()
-	var banned := banned_ranges(path)
+	var banned := banned_ranges(path_pts)
 	var keep: Array = []
-	if path.closed:
+	if path_pts.closed:
 		keep.append(0)
 	else:
-		keep.append(path.line_index)
+		keep.append(path_pts.line_index)
 		keep.append(n - 1)
 	var i := 0
-	if not path.closed:
-		i = path.line_index
+	if not path_pts.closed:
+		i = path_pts.line_index
 	while i < n:
 		if keep.has(i) or not _in_ranges(i, banned):
 			out.append(i)
@@ -922,15 +973,15 @@ static func _in_ranges(idx: int, ranges: Array) -> bool:
 ## 门**不挂号码牌**：第几个检查点由 HUD 的「检查点 n / m」面板说，
 ## 3D 场景里挂数字反而把画面搞得像游戏里贴了个 UI 元素。
 func _make_gate(curtain_mesh: ArrayMesh, strip_mesh: ArrayMesh,
-		p: Vector3, tan: Vector3, index: int) -> Area3D:
-	var right := tan.cross(Vector3.UP).normalized()
-	var basis := Basis(right, Vector3.UP, -tan)
+		p: Vector3, tan_value: Vector3, index: int) -> Area3D:
+	var right := tan_value.cross(Vector3.UP).normalized()
+	var basis_m := Basis(right, Vector3.UP, -tan_value)
 	var gate := Area3D.new()
 	gate.name = "Gate%d" % index
 	gate.collision_layer = 0
 	gate.collision_mask = 1
 	gate.monitoring = true
-	gate.global_transform = Transform3D(basis, p)
+	gate.global_transform = Transform3D(basis_m, p)
 	var shape := BoxShape3D.new()
 	shape.size = Vector3(10.0, 7.0, 3.0)
 	var cs := CollisionShape3D.new()
@@ -1120,7 +1171,9 @@ func _build_cars() -> void:
 	# 难度只影响 AI 的强度（驾驶参数 + 轮胎），玩家车的物理一点不碰。
 	# 菜单传来的选择优先（玩家在菜单里点的就是他要的）；
 	# 无头门禁走 --nomenu 时 _selection 是空的，回落到设置文件里的值。
-	_difficulty = int(_selection.get("difficulty", GameSettings.get_difficulty()))
+	# 难度是枚举档位：菜单 / 设置文件存的是 int，这里用 as 转成枚举类型，
+	# 数值不变（越界的档位下面统一回落到中等）。
+	_difficulty = int(_selection.get("difficulty", GameSettings.get_difficulty())) as GameDifficulty.Level
 	if _difficulty < 0 or _difficulty >= GameDifficulty.count():
 		_difficulty = GameDifficulty.Level.NORMAL
 
@@ -1187,7 +1240,7 @@ func _build_cars() -> void:
 			break
 		var idx := _grid_index(i)
 		var ap := path.points[idx]
-		var atan := path.tangent_at(idx)
+		var atan_val := path.tangent_at(idx)
 		# AI 开玩家没选的那几台车，一台一个车型，场上好认
 		var spec := _ai_car_spec(i)
 		var model := CarModel.get_model(str(spec["model"]),
@@ -1209,7 +1262,7 @@ func _build_cars() -> void:
 		_apply_capability(car, cap)
 		car.max_lateral_accel *= GameDifficulty.ai_lat_accel_ratio(_difficulty)
 		car.max_brake_decel *= GameDifficulty.ai_brake_decel_ratio(_difficulty)
-		car.place_on_ground(Vector3(ap.x, 0, ap.z), _place_y(ap.x, ap.z), atan2(-atan.x, -atan.z),
+		car.place_on_ground(Vector3(ap.x, 0, ap.z), _place_y(ap.x, ap.z), atan2(-atan_val.x, -atan_val.z),
 			path.surface_normal(idx))
 		add_child(car)
 		var drv := AIDriver.new()
@@ -1720,12 +1773,18 @@ func _update_progress() -> void:
 		var n := path.sample_count
 		if path.closed:
 			var d := (idx - _player_idx + n) % n
+			# n / 2 是「半圈的采样点数」，刻意用整除（向下取整）；
+			# 改成浮点会让「过半圈」的判定差半个采样点，所以保留整数除法。
+			@warning_ignore("integer_division")
 			if d < n / 2:
 				_player_idx = idx
 			_player_progress = float(_player_idx) / float(n)
 		else:
 			# 单圈：没有绕回，索引直接比。只挡住「一下子退回很远」，
 			# 倒车 / 被撞回去几米仍然如实反映在进度里。
+			# n / 4 是「四分之一赛道的采样点数」，刻意用整除（向下取整）；
+			# 改成浮点会让回退阈值差半个采样点，所以保留整数除法。
+			@warning_ignore("integer_division")
 			if idx >= _player_idx - n / 4:
 				_player_idx = idx
 			_player_progress = float(_player_idx) / float(maxi(n - 1, 1))
@@ -1749,8 +1808,8 @@ func _on_checkpoint(_count: int, _total: int) -> void:
 	if passed >= 0 and passed < _gate_idx.size():
 		var idx := _gate_idx[passed]
 		_last_checkpoint = path.points[idx]
-		var tan := path.tangent_at(idx)
-		_last_yaw = atan2(-tan.x, -tan.z)
+		var tan_value := path.tangent_at(idx)
+		_last_yaw = atan2(-tan_value.x, -tan_value.z)
 	# 过了门要给反馈：玩家得知道「这个门算过了」。
 	# **不弹文字**：画面正中那条「已过检查点 N」压在车前面，正好挡视线。
 	# 反馈改成三样不挡路的：一声哔声 + 光幕淡掉 + 右上角「检查点 n / m」面板往前走一格。
@@ -1825,8 +1884,8 @@ func _restart() -> void:
 	for i in ai_cars.size():
 		var idx := _grid_index(i)
 		var ap := path.points[idx]
-		var atan := path.tangent_at(idx)
-		ai_cars[i].place_on_ground(Vector3(ap.x, 0, ap.z), _place_y(ap.x, ap.z), atan2(-atan.x, -atan.z),
+		var atan_val := path.tangent_at(idx)
+		ai_cars[i].place_on_ground(Vector3(ap.x, 0, ap.z), _place_y(ap.x, ap.z), atan2(-atan_val.x, -atan_val.z),
 			path.surface_normal(idx))
 	# AI 的 target_index 是**路线**上的下标（走分叉的路线比主线短，下标对不上主线），
 	# 所以放完车再按车的实际位置重新定位，不能直接抄主线索引。
