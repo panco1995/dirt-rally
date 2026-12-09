@@ -59,16 +59,20 @@ const MAP_TERRAIN_ALPHA := 0.23
 const MAP_RING := Color(0.55, 0.56, 0.60)
 const MAP_ROAD_EDGE := Color(0.20, 0.21, 0.24)
 const MAP_ROAD := Color(0.82, 0.84, 0.87)
-const MAP_AI := Color(1.0, 1.0, 1.0)
-const MAP_PLAYER := Color(0.25, 0.72, 1.0)
-## 检查点标记：参考图那个橙色的菱形（不是圆圈 —— 圆圈看着像「一个点」，
-## 菱形 + 白芯才读得出「就是这儿，目标」）
-const MAP_GATE := Color(1.0, 0.60, 0.12)
-## 菱形半宽 (px)：比路线节点大一倍多，远看就跳得出来
-const MAP_GATE_R := 11.0
-## 路线上的节点白点（参考图里路上一串小白点）：半径与间距 (px)
-const MAP_NODE_R := 4.5
-const MAP_NODE_STEP := 46.0
+## AI 车在地图上是**红点**，玩家是**绿箭头**。
+##
+## 小地图上一共只有三种「点」：红点 = 对手车，绿箭头 = 自己，黄线 = 下一个检查点。
+## 别的都不要画 —— 装饰性的点会让玩家分不清哪个是车、哪个是门
+## （以前路上那串等间距的白点就是被当成了车）。
+const MAP_AI := Color(1.0, 0.27, 0.24)
+const MAP_PLAYER := Color(0.30, 0.92, 0.45)
+## 检查点标记：一条横跨路面的黄线
+##
+## 半透明：门是「指引」不是「障碍」—— 实心黄线太抢眼，
+## 会盖住底下的路面和旁边的 AI 红点。
+const MAP_GATE := Color(1.0, 0.85, 0.18, 0.82)
+## 黄线的线宽 (px)：深色底 + 黄线叠两层才看得清
+const MAP_GATE_W := 3.5
 
 var race: RaceManager
 var player: RallyCar
@@ -463,29 +467,32 @@ func _draw_minimap(vp: Vector2) -> void:
 
 	_draw_map_roads()
 
-	# 路线上的节点白点：参考图里路上一串小白点，看着像「路标」，
-	# 顺带让路线在暗底上一节一节的，弯点位置一眼可见。
-	_draw_map_nodes()
+	# 路上的检查点**不画**。
+	#
+	# 以前这里撒过一串等间距的小圆点（装饰用，让路线看着一节一节的），
+	# 玩家一直把它们当成「检查点」或「对手车」——
+	# 那些点的数量和位置是固定的，不会跟着比赛变，一看就不是车也不是门。
+	# 现在小地图上只有：路、**下一个**检查点的黄线、红点 AI、绿箭头玩家。
 
-	# 下一个检查点：橙色的菱形（深色描边 + 白芯），比节点大一圈。
+	# 下一个检查点：一条横跨路面的细黄线。
 	# 同一个门号下的位置都画出来（分叉配对门已取消，现在每个门号只有一个门）。
 	if show_next_gate:
 		for gp3 in next_gate_positions:
 			var gp := _mpx + map_project(Vector2(gp3.x, gp3.z), _mc, _myaw, _mk)
-			if gp.distance_to(_mpx) > MAP_RADIUS - 4.0:
+			if gp.distance_to(_mpx) > MAP_RADIUS - 8.0:
 				continue
-			_draw_gate_marker(gp)
+			_draw_gate_marker(gp, gp3)
 
-	# AI 车：白点
+	# AI 车：红点（比路线节点点大一圈，凑近看也不会认错）
 	for c in ai_cars:
 		if c == null or not is_instance_valid(c):
 			continue
 		var ap := _mpx + map_project(Vector2(c.global_position.x, c.global_position.z), _mc, _myaw, _mk)
 		if ap.distance_to(_mpx) <= MAP_RADIUS - 2.0:
-			draw_circle(ap, 6.0, Color(0.05, 0.05, 0.06, 0.85))
-			draw_circle(ap, 4.0, MAP_AI)
+			draw_circle(ap, 7.0, Color(0.05, 0.05, 0.06, 0.9))
+			draw_circle(ap, 5.0, MAP_AI)
 
-	# 玩家车：蓝色箭头，指屏幕上方（地图是车头朝上的）
+	# 玩家车：绿色箭头，指屏幕上方（地图是车头朝上的）
 	if player != null:
 		var pp := _mpx + map_project(Vector2(player.global_position.x, player.global_position.z), _mc, _myaw, _mk)
 		_draw_player_arrow(pp)
@@ -557,45 +564,43 @@ func _draw_map_roads() -> void:
 		_draw_road_edge(int(item["edge"]), bool(item["wide"]))
 
 
-## 路线上的节点白点：参考图里路上一串小白点，像「路标」，
-## 顺带让路线在暗底上一节一节的，弯点位置一眼可见。
+## 检查点标记：一条横跨路面的细黄线（深色底 + 黄线叠两层）。
 ##
-## 撒点的间距按**屏幕上的弧长**算（不是赛道采样点、也不是世界距离）：
-## 按世界距离撒，地图一缩放密度就变了；按采样点撒又太密。
-func _draw_map_nodes() -> void:
-	for e in _map_edges.size():
-		var pts: PackedVector2Array = _map_edges[e]
-		var acc := MAP_NODE_STEP * 0.5      ## 离下一个点还差多少 px
-		for i in range(1, pts.size()):
-			var a := _mpx + map_project(pts[i - 1], _mc, _myaw, _mk)
-			var b := _mpx + map_project(pts[i], _mc, _myaw, _mk)
-			var seg := b - a
-			var l := seg.length()
-			if l < 0.001:
-				continue
-			var t := acc
-			while t < l:
-				var p := a + seg * (t / l)
-				if p.distance_to(_mpx) <= MAP_RADIUS - 10.0:
-					draw_circle(p, MAP_NODE_R + 1.5, Color(0.06, 0.06, 0.08, 0.9))
-					draw_circle(p, MAP_NODE_R, Color(1, 1, 1, 0.95))
-				t += MAP_NODE_STEP
-			acc = t - l
+## 为什么从菱形改成横线：菱形钉在门**点的位置**上，但玩家在地图上
+## 对不出「这个点在哪一段路上」—— 尤其弯道里，菱形看着就是路边一个标记。
+## 一条横跨路面的线直接说「从这儿过去」，跟真实赛道上检查点门的样子也对得上。
+##
+## 横跨方向要靠赛道切线算：门的位置转 90° 就是横跨方向。
+func _draw_gate_marker(p: Vector2, world_pos: Vector3) -> void:
+	var dir := _gate_cross_dir(world_pos)
+	if dir == Vector2.ZERO:
+		# 找不到赛道切线（门还没摆好）：退回画一个小点，别整段门消失
+		draw_circle(p, 3.0, MAP_GATE)
+		return
+	var c := Vector2(world_pos.x, world_pos.z)
+	var half := WorldGen.ROAD_HALF_WIDTH + 1.4
+	# 两个端点分别投影 —— 投影是旋转 + 等比缩放，垂直关系保持不变
+	var a := _mpx + map_project(c + dir * half, _mc, _myaw, _mk)
+	var b := _mpx + map_project(c - dir * half, _mc, _myaw, _mk)
+	draw_line(a, b, Color(0.08, 0.07, 0.04, 0.55), MAP_GATE_W + 2.5, true)
+	draw_line(a, b, MAP_GATE, MAP_GATE_W, true)
 
 
-## 检查点标记：橙色菱形 + 深色描边 + 白芯（参考图里那个样式）。
-## 比路线上的白点大一圈 —— 远看一眼就知道下一个门在哪儿。
-func _draw_gate_marker(p: Vector2) -> void:
-	draw_colored_polygon(_diamond(p, MAP_GATE_R + 2.5), Color(0.06, 0.05, 0.04, 0.92))
-	draw_colored_polygon(_diamond(p, MAP_GATE_R), MAP_GATE)
-	draw_colored_polygon(_diamond(p, MAP_GATE_R * 0.42), Color(1, 1, 1, 0.96))
-
-
-## 正放的菱形
-func _diamond(p: Vector2, r: float) -> PackedVector2Array:
-	return PackedVector2Array([
-		p + Vector2(0.0, -r), p + Vector2(r, 0.0),
-		p + Vector2(0.0, r), p + Vector2(-r, 0.0)])
+## 门在路面上的横跨方向（世界 XZ 平面，已归一化）。
+##
+## 找门在赛道上最近的那个采样点，取那里的切线，转 90° 就是横跨方向。
+## 找不到就返回零向量（调用方退回画点）。
+func _gate_cross_dir(gp: Vector3) -> Vector2:
+	if path == null:
+		return Vector2.ZERO
+	path.nearest(gp.x, gp.z)
+	if path.last_index < 0:
+		return Vector2.ZERO
+	var tan := path.tangent_at_edge(path.last_edge, path.last_local)
+	var d := Vector2(-tan.z, tan.x)
+	if d.length_squared() < 0.0001:
+		return Vector2.ZERO
+	return d.normalized()
 
 
 ## 画一条边（0 = 主线，其余 = 分叉）。
@@ -656,7 +661,7 @@ static func clip_to_circle(a: Vector2, b: Vector2, c: Vector2, r: float) -> Pack
 	return out
 
 
-## 玩家车的箭头：蓝色箭簇 + 白描边（指屏幕上方 = 车头方向）
+## 玩家车的箭头：绿色箭簇 + 白描边（指屏幕上方 = 车头方向）
 func _draw_player_arrow(p: Vector2) -> void:
 	var tri := PackedVector2Array([
 		p + Vector2(0.0, -12.0),     ## 箭头尖
