@@ -157,7 +157,7 @@ func _yaw() -> float:
 
 func _begin() -> void:
 	_cfg = _cases()[_case]
-	_car.reset_to(Vector3(0, -RallyCar.REST_SAG, 0), 0.0)
+	_car.reset_to(Vector3.ZERO, 0.0)
 	_car.linear_velocity = Vector3.ZERO
 	_car.angular_velocity = Vector3.ZERO
 	_car.grip = float(_cfg["grip"])

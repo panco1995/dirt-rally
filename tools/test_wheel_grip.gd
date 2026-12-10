@@ -105,7 +105,7 @@ func _place_on_ramp() -> void:
 
 ## 判据 2：坡面上必须有轮胎着地，车还得骑在坡上
 func _check_on_ramp() -> void:
-	var y: float = _car.global_position.y + RallyCar.REST_SAG
+	var y: float = _car.global_position.y
 	_ok(_car.grounded, "坡面上有轮胎着地（grounded=%s）" % ("是" if _car.grounded else "否"))
 	_ok(absf(y - _ramp_y) <= MAX_SINK, "车骑在坡面上：车底 %.2f m vs 坡面 %.2f m（差 %.2f，期望 ≤ %.2f）" % [
 		y, _ramp_y, absf(y - _ramp_y), MAX_SINK])

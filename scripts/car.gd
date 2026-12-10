@@ -19,12 +19,19 @@ signal impact(strength: float)   ## 碰撞强度 0~1（撞障碍物 / 硬着陆�
 ## 参赛车的分组名：AI 的前车避让靠它找到场上的所有车。
 const GROUP_RACE_CARS := "race_cars"
 
-## 车体原点比轮胎接地点低多少（沿地面法线）。
+## ── 车体原点的位置 ──
 ##
-## 沿用旧车的约定：车体原点在地面**下面** 9 cm，
-## 于是「车身网格按车模原坐标摆」（车模原点的地面在 y=0），
-## 「轮子射线按 origin + 半径 + 悬挂压缩量摆」，两边正好对上。
-const REST_SAG := 0.09
+## 车体原点**就在地面上**（= 轮胎接地点所在的高度，= 车模坐标系的 y=0）。
+##
+## 旧车（手工建模 + VehicleBody3D）时代这里有个 9 cm 的下沉量（REST_SAG），
+## 换 FBX 车模 + GEVP 之后没跟着改 —— 车模的地面在 y=0
+## （CarModel._normalize 把轮子接地点对齐到 y=0），车体原点却还压在地皮下 9 cm：
+##   · 车身比设计低 9 cm → 车身下半截埋进地里
+##   · 轮子按「原 + 半径 + 悬挂压缩量」摆 → 轮心比车模的轮眉高 9 cm
+##     → 轮胎顶部戳进轮眉（就是「轮子穿模到车身」那个现象）
+##
+## 改回原点贴地**不动操控**：悬挂支点的世界位置 = 原点世界位置 + 支点局部位置，
+## 两边各偏 9 cm 正好抵消，质心高度前后一样（实测 0.1775 m）。
 
 ## 路面类型。整张图只有一种路面（泥土），字典里第一个键就是默认路面。
 const SURFACE_DIRT := "Dirt"
@@ -354,8 +361,8 @@ func place_on_ground(xz: Vector3, ground_y: float, yaw: float, ground_normal: Ve
 	fwd = fwd.normalized()
 	var z_axis := -fwd
 	var x_axis := up.cross(z_axis)
-	# 沿地面法线方向下沉 REST_SAG，让车轮刚好落在地面上
-	var pos := Vector3(xz.x, ground_y, xz.z) - up * REST_SAG
+	# 沿地面法线方向摆：车体原点就在地面上（车模坐标系 y=0 = 轮胎接地点）
+	var pos := Vector3(xz.x, ground_y, xz.z)
 	reset_to_basis(pos, Basis(x_axis, up, z_axis))
 
 

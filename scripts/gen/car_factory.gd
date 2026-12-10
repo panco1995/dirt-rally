@@ -110,7 +110,13 @@ static func build_car(lib: MaterialLib, model: CarModel, car_name: String = "Car
 		# 冲得不够快就停在坡顶下不来（车头悬空、四轮不着地、油门全开也不动）。
 		w.collision_mask = 1 | PropFactory.LAYER_PROP
 		var comp := comp_front if spec.front else comp_rear
-		w.position = Vector3(spec.center.x, RallyCar.REST_SAG + spec.radius + comp, spec.center.z)
+		# 射线原点（悬挂上支点）= 车模的**轮心高度** + 静态悬挂长度。
+		#
+		# 用车模的轮心 y（spec.center.y），不用轮半径：
+		# 车模的轮眉在哪儿，轮子就该在哪儿 —— 差一截就是「轮胎戳进轮眉」。
+		# 车模归一时把轮胎接地点对齐到 y=0，所以轮心 y ≈ 该轮半径；
+		# 前后轮半径不同的车（越野胎）也能各自对上。
+		w.position = Vector3(spec.center.x, spec.center.y + comp, spec.center.z)
 		# 轮子网格挂在 wheel_node 下面：GEVP 每帧把它沿悬挂上下挪，
 		# 并绕 X 轴转（车轮的轴向就是 X，跟车模一致）。
 		var visual := Node3D.new()
@@ -175,7 +181,8 @@ static func build_car(lib: MaterialLib, model: CarModel, car_name: String = "Car
 		dust.lifetime = 0.75
 		dust.local_coords = false
 		dust.randomness = 0.7
-		dust.position = Vector3(sx, 0.12, rear_z)
+		# 扬尘贴着地面（车体原点就在地面上，所以局部 y 就是离地高度）
+		dust.position = Vector3(sx, 0.03, rear_z)
 		var pm := ParticleProcessMaterial.new()
 		pm.direction = Vector3(0, 1, 0)
 		pm.spread = 22.0

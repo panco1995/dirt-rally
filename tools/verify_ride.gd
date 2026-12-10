@@ -47,7 +47,7 @@ func _process(_delta: float) -> bool:
 	_phase_frames += 1
 	match _phase:
 		0:
-			_car.reset_to(Vector3(0, -RallyCar.REST_SAG, 0), 0.0)
+			_car.reset_to(Vector3.ZERO, 0.0)
 			_car.linear_velocity = Vector3.ZERO
 			_car.throttle_input = 1.0
 			_car.steering_input = 0.0

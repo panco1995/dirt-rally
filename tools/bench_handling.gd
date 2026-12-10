@@ -264,7 +264,7 @@ func _record() -> void:
 
 
 func _begin_case() -> void:
-	_car.reset_to(Vector3(0, -RallyCar.REST_SAG, 0), 0.0)
+	_car.reset_to(Vector3.ZERO, 0.0)
 	_car.linear_velocity = Vector3.ZERO
 	_car.grip = _opt("grip", DEFAULT_GRIP)
 	# 转角上限：只有用例**显式给了**才覆盖。

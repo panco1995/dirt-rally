@@ -204,7 +204,7 @@ func _on_impact(strength: float) -> void:
 
 ## yaw=0 朝 -Z（撞墙方向），yaw=PI 朝 +Z（甩尾方向，与墙错开）
 func _reset_car(yaw: float = 0.0) -> void:
-	_car.reset_to(Vector3(0, -RallyCar.REST_SAG, 0), yaw)
+	_car.reset_to(Vector3.ZERO, yaw)
 	_car.throttle_input = 0.0
 	_car.brake_input = 0.0
 	_car.steering_input = 0.0
