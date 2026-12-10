@@ -33,8 +33,9 @@ LOG_DIR := build/logs
 # ─────────────────────────────────────────────────────────────
 
 # 快速门禁：CI 的 gate job 每次 push / PR 都跑其中 19 个，
-# 下面这 6 个（test_surface_grip / test_previews / test_minimap /
-# test_checkpoints / test_vehicle_tuning / test_ai_rubber_band）CI 没跑，只有本地跑。
+# 下面这 7 个（test_surface_grip / test_previews / test_minimap /
+# test_checkpoints / test_vehicle_tuning / test_ai_rubber_band /
+# test_track_enclosure）CI 没跑，只有本地跑。
 #
 # 合并过的门禁（覆盖不减，跑得更快）：
 #   test_spawn   = 原 test_spawn_fit + test_countdown_hold（一次世界生成，测两件事）
@@ -52,6 +53,7 @@ GATES := \
 	test_prop_collision \
 	test_prop_slope \
 	test_wheel_grip \
+	test_track_enclosure \
 	test_audio \
 	test_menu \
 	test_menu_flow \
@@ -141,7 +143,7 @@ help:
 	@echo ""
 	@echo "门禁（失败会返回非零退出码）："
 	@echo "  make check         跑全部门禁（快速 + 完整），相当于本地跑一遍 CI"
-	@echo "  make gate          跑快速门禁（25 个；CI 的 gate job 只跑其中 19 个）"
+	@echo "  make gate          跑快速门禁（27 个；CI 的 gate job 只跑其中 19 个）"
 	@echo "  make gate-full     跑完整门禁（多地图 / 硬赛道 / 安全系数 + AI 长跑；CI 不跑 AI 长跑）"
 	@echo "  make headless      无头全量运行，检查 0 脚本错误"
 	@echo ""
@@ -236,6 +238,11 @@ test_jump_ballistic:
 # 车轮抓地门禁：轮胎射线必须能打到道具层（跳板），坡上必须有轮胎着地。
 test_wheel_grip:
 	@$(call RUN_GATE,test_wheel_grip,--fixed-fps 60)
+
+# 赛道封闭门禁：赛道两边必须全程封闭，护栏不能横进任何一条路。
+# 护栏是唯一挡车的东西 —— 墙上有个洞，车就开出去了。
+test_track_enclosure:
+	@$(call RUN_GATE,test_track_enclosure,)
 
 # 车辆稳定性门禁：手刹漂移角稳得住 / 松手刹救得回来 / 停稳不倒车 / 侧倾不翻车。
 test_stability:

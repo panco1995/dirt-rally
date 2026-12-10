@@ -76,6 +76,15 @@ static func build_jump_ramp_mesh(lib: MaterialLib) -> ArrayMesh:
 ## 三处各写一份的话，改了网格忘了改基线，门禁就会拿错基线误判。
 const RAILING_SEG_LEN := 3.40
 
+## 护栏离赛道中线的距离（米）。
+##
+## 路面平直区半宽 4 m，护栏在 6 m —— AI 跑弯时车边最远到 4.8 m，
+## 留 1.2 m 余量（太近 AI 会一路蹭墙，太远就失去「关住车」的意义）。
+## 可跑走廊 12 m，比路面宽出一半。
+##
+## ⚠️ FORK_CLEAR 必须等于这个数（= 走廊半宽），见 FORK_CLEAR 的注释。
+const RAIL_OFFSET := 6.0
+
 
 static func build_iron_railing_mesh(lib: MaterialLib) -> ArrayMesh:
 	var b := MeshBuilder.new()
@@ -119,9 +128,37 @@ const SHAPE_IRON_RAILING := {"kind": SHAPE_BOX, "size": Vector3(0.18, 1.10, 3.40
 ## 跳板：楔形凸包。size = (宽, 高, 长)，入口边在 z=0 / y=0，沿 +Z 升到 height。
 ## 不能用盒子：盒子会把坡道上方的空间也占掉，车从坡顶飞出去时会被空气墙挡住。
 const SHAPE_RAMP := {"kind": SHAPE_CONVEX, "size": Vector3(TrackPath.JUMP_WIDTH, TrackPath.JUMP_HEIGHT, TrackPath.JUMP_LENGTH), "offset": Vector3.ZERO}
-## 分叉口留空距离（米）：一条边上的道具离**另一条边**的中心线比这更近就不放。
-## 路面半宽 4 m、护栏在 6 m —— 7.5 m 保证护栏不会横在岔路上，也不会压在岔路的路面上。
-const FORK_CLEAR := 7.5
+## 分叉口让位距离（米）：一条边上的道具离**另一条边**的中心线比这更近就不放。
+##
+## 这个数必须**等于护栏自己的走廊半宽**（RAIL_OFFSET = 6 m），
+## 不是「差不多就行」的留白 —— 护栏线要正好落在**走廊并集的边界**上，
+## 差一点都不行：
+##
+##   · 护栏在离本边中线 6 m 处，绕本边一圈 = 一条 6 m 半宽的走廊。
+##     两条走廊在分叉口重叠，**并集的外轮廓**才是真正挡车的那条线。
+##   · 某个护栏位置离另一条边的中线 < 6 m → 它落在并集**内部** → 必须让位，
+##     这一段由**另一条边的护栏**接手（那条护栏正好在并集的外轮廓上）。
+##   · 离另一条边中线 ≥ 6 m → 它就在并集的**边界**上 → 照放不误。
+##
+## 曾经用 7.5 m（比走廊半宽大 1.5 m）：多让出来的那 1.5 m 让**两条边同时让位**，
+## 结果并集的外轮廓上出现一条没人管的空档 —— 沙漠图实测主线右侧缺口长达 40 m，
+## 车直接从那儿开出去了。现在让位距离 = 走廊半宽，两边交接严丝合缝。
+##
+## 切点是**插值**出来的（见 _split_runs），所以两条边的护栏接在同一个点上：
+## 既没有缝，也没有哪一段会戳进别人的路面。
+const FORK_CLEAR := 6.0
+
+## 岔口转角处两条边的护栏**故意多留一点重叠**（米）。
+##
+## 两条边的切点各自是插值出来的，理论上落在同一个交点上，
+## 但插值有误差（实测差几个厘米）→ 墙上会留下一道几厘米的缝，
+## 射线正好从缝里钻出去（门禁 test_track_enclosure 抓的就是这个）。
+##
+## 留 0.35 m 的重叠，两条边的护栏在转角处互相压一小段（像真护栏的接头），
+## 缝就没了。代价：护栏端点会往别人的走廊里探 0.35 m
+## （垂直方向 ≈ 0.35·sin(夹角) ≈ 0.17 m，实测），
+## 离对方中线还有 5.6 m 以上，够不到路面（平直区半宽 4 m）。
+const FORK_OVERLAP := 0.35
 
 
 ## 为一批道具实例生成碰撞体。
@@ -254,17 +291,29 @@ static func scatter(world_size: float, heights: PackedFloat32Array, res: int, pa
 	return {"xforms": xforms, "cols": cols}
 
 
-## 沿赛道按里程摆一串道具（旗帜 / 铁栅栏 / 弯道提示牌共用）。
+## 沿赛道摆一串护栏。
+##
+## 摆法是**弦链**，不是「每 2.68 m 放一根固定长度的直板」：
+##   先算出离中线 offset 米的**偏移折线**，再把护栏一段一段铺在上面，
+##   每段正好是折线上两个顶点之间的**弦** → 相邻段**共用端点**。
+##
+## 为什么必须这样（实测四张图，1.34 m 一个采样点）：
+##   固定长度的直板摆在弯道上会同时出两个毛病：
+##     · 弯道**外侧**：两个采样点沿偏移线的间距被拉大（最紧的弯 4.62 m），
+##       而板子只有 3.40 m → 墙上真的裂开一道 **1.20 m 的洞**（desert 实测最大）；
+##     · 弯道**内侧**：板子互相插进对方，**溢出 0.83 m**（desert 实测最大）。
+##   弦链把板长缩成弦长，内外两侧都严丝合缝，也没有「插进对方」这回事。
+##
 ##   offset      离中心线的横向距离（米）
-##   spacing     每隔几个采样点放一个
-##   both_sides  两侧都放；只放单侧时用 side（-1 左 / +1 右）
+##   spacing     一段护栏跨过几个采样点（2 = 约 2.7 m 一段）
+##   both_sides  两侧都摆；只摆单侧时用 side（-1 左 / +1 右）
 ##   yaw_follow  朝向是否跟着赛道切线
 ##   sink        往下埋多少（斜坡上防止悬空）
 ##   follow_slope 朝向是否**连坡度**一起跟（护栏要，旗帜不要）
-##   slope_len   follow_slope 时量坡度用的段长（米）：
-##                护栏自己两端的地面对齐了，横杆才跟地面平行。
-##                传 0 就退回用赛道中线的坡度（不推荐，见 _slope_basis）。
-static func along_path(path: TrackPath, heights: PackedFloat32Array, res: int, world_size: float, offset: float, spacing: int, yaw_follow: bool = true, both_sides: bool = true, side: float = 1.0, sink: float = 0.0, follow_slope: bool = false, slope_len: float = 0.0) -> Dictionary:
+##   seg_len     护栏**模型**的长度（米）：用来把模型缩放到弦长，
+##                也用来量坡度（follow_slope 时护栏自己两端的地面对齐了，
+##                横杆才跟地面平行）。传 0 = 不缩放、不跟坡度。
+static func along_path(path: TrackPath, heights: PackedFloat32Array, res: int, world_size: float, offset: float, spacing: int, yaw_follow: bool = true, both_sides: bool = true, side: float = 1.0, sink: float = 0.0, follow_slope: bool = false, seg_len: float = 0.0) -> Dictionary:
 	var xforms: Array[Transform3D] = []
 	var sides: Array[float] = []
 	if both_sides:
@@ -273,26 +322,116 @@ static func along_path(path: TrackPath, heights: PackedFloat32Array, res: int, w
 	else:
 		sides.append(side)
 	var has_forks := path.branches.size() > 0
-	# 主线和每条分叉都要摆：分叉是真正的路，两侧同样要有护栏 / 旗帜
+	# 主线和每条分叉都要摆：分叉是真正的路，两侧同样要有护栏
 	for e in path.edge_count():
-		var pts := path.edge_points(e)
-		var n := pts.size()
-		for i in range(0, n, spacing):
-			var p := pts[i]
-			var tan_v := path.tangent_at_edge(e, i)
-			var right := tan_v.cross(Vector3.UP).normalized()
-			var yaw := atan2(tan_v.x, tan_v.z)
-			for side_f in sides:
-				var q := p + right * (offset * side_f)
-				# 分叉口留空：这一段离另一条边太近，护栏会横在岔路上
-				if has_forks and path.dist_to_other(q.x, q.z, e) < FORK_CLEAR:
-					continue
-				var h := WorldGen.sample_height(heights, res, world_size, q.x, q.z)
-				var basis := Basis(Vector3.UP, yaw) if yaw_follow else Basis.IDENTITY
-				if yaw_follow and follow_slope:
-					basis = _slope_basis(heights, res, world_size, q, tan_v, slope_len)
-				xforms.append(Transform3D(basis, Vector3(q.x, h - sink, q.z)))
+		for side_f in sides:
+			# 1) 偏移折线（跟赛道采样点一一对应）
+			var offs := _offset_line(path, e, side_f, offset)
+			# 2) 切成若干段：落在别的走廊里的部分让位给另一条边
+			for run: Array in _split_runs(path, e, offs, has_forks):
+				# 3) 每段用弦铺满
+				_place_run(run, spacing, yaw_follow, sink, follow_slope, seg_len,
+					heights, res, world_size, xforms)
 	return {"xforms": xforms, "cols": []}
+
+
+## 离中线 offset 米的偏移折线（跟这条边的采样点一一对应）
+static func _offset_line(path: TrackPath, edge: int, side: float, offset: float) -> Array:
+	var pts := path.edge_points(edge)
+	var out: Array = []
+	for i in pts.size():
+		var tan_v := path.tangent_at_edge(edge, i)
+		var right := tan_v.cross(Vector3.UP).normalized()
+		out.append(Vector2(pts[i].x, pts[i].z) + Vector2(right.x, right.z) * (offset * side))
+	return out
+
+
+## 把偏移折线切成若干「该有护栏」的段（run）。
+##
+## 判据：护栏要贴着**两条走廊的并集的边界**。
+##   落在别的边的走廊里 = 并集内部 = 那边不需要护栏 → 切掉。
+##   切点用**插值**求（不是取整点）：两条边的护栏才能在同一个点上接上，
+##   既是连续的，也没有哪一段会戳进别人的路面。
+##
+## 返回：每段是偏移折线上的一段点列（首尾可能是插值出来的切点）。
+static func _split_runs(path: TrackPath, edge: int, offs: Array, has_forks: bool) -> Array:
+	if not has_forks or offs.size() < 2:
+		return [offs]
+	var runs: Array = []
+	var cur: Array = []
+	var prev_q := Vector2.ZERO
+	var prev_d := 0.0
+	var prev_inside := false
+	for i in offs.size():
+		var q: Vector2 = offs[i]
+		var d := path.dist_to_other(q.x, q.y, edge)
+		# 让位线比走廊边界往里挪 FORK_OVERLAP：两条边的护栏在转角处压一小段，
+		# 免得两个插值切点差几厘米、墙上留一道缝
+		var inside := d < FORK_CLEAR - FORK_OVERLAP
+		if i == 0:
+			prev_q = q
+			prev_d = d
+			prev_inside = inside
+			if not inside:
+				cur.append(q)
+			continue
+		if inside != prev_inside:
+			# 过渡点：d 从 prev_d 线性变到 d，在 FORK_CLEAR 处切开
+			var t := 0.0
+			if absf(prev_d - d) > 1e-6:
+				t = clampf((prev_d - FORK_CLEAR) / (prev_d - d), 0.0, 1.0)
+			var cut := prev_q.lerp(q, t)
+			if inside:
+				# 进了别人的走廊 → 这一段到此为止
+				if cur.size() >= 2:
+					cur.append(cut)
+					runs.append(cur)
+				cur = []
+			else:
+				# 出了别人的走廊 → 从切点开始新的一段
+				cur = [cut]
+		if not inside:
+			cur.append(q)
+		prev_q = q
+		prev_d = d
+		prev_inside = inside
+	if cur.size() >= 2:
+		runs.append(cur)
+	return runs
+
+
+## 把一段偏移折线用弦铺满：一段 = 折线上两个顶点之间的弦，
+## 相邻段共用端点（最后一段按剩余长度收短）。
+static func _place_run(run: Array, spacing: int, yaw_follow: bool, sink: float,
+		follow_slope: bool, seg_len: float, heights: PackedFloat32Array, res: int,
+		world_size: float, xforms: Array[Transform3D]) -> void:
+	var m := run.size()
+	if m < 2:
+		return
+	var j := 0
+	while j < m - 1:
+		var j2 := mini(j + maxi(spacing, 1), m - 1)
+		var a: Vector2 = run[j]
+		var b: Vector2 = run[j2]
+		var dv := b - a
+		var length := dv.length()
+		if length < 0.05:
+			j = j2
+			continue
+		dv /= length
+		var mid := (a + b) * 0.5
+		var yaw := atan2(dv.x, dv.y)
+		var basis := Basis(Vector3.UP, yaw) if yaw_follow else Basis.IDENTITY
+		if yaw_follow and follow_slope and seg_len > 0.0:
+			basis = _slope_basis(heights, res, world_size,
+				Vector3(mid.x, 0.0, mid.y), Vector3(dv.x, 0.0, dv.y), length)
+		if seg_len > 0.0:
+			# 模型长度缩到弦长：直板正好铺满这一段弦（缩放只作用在长度轴上）
+			var s := length / seg_len
+			basis = Basis(basis.x, basis.y, basis.z * s)
+		var h := WorldGen.sample_height(heights, res, world_size, mid.x, mid.y)
+		xforms.append(Transform3D(basis, Vector3(mid.x, h - sink, mid.y)))
+		j = j2
 
 
 ## 跳板：每块一个变换。朝向、路面坡度、往下埋 3 cm 都由 TrackPath.jump_xform() 算好了。
@@ -409,7 +548,7 @@ static func prop_types(lib: MaterialLib, seed_v: int, world_size: float, heights
 		"mesh": func() -> ArrayMesh: return build_iron_railing_mesh(lib),
 		"shape": SHAPE_IRON_RAILING,
 		"place": func() -> Dictionary:
-			return along_path(pt, hs, rs, ws, 6.0, 2, true, true, 1.0, 0.10, true, RAILING_SEG_LEN),
+			return along_path(pt, hs, rs, ws, RAIL_OFFSET, 2, true, true, 1.0, 0.10, true, RAILING_SEG_LEN),
 	})
 	return out
 

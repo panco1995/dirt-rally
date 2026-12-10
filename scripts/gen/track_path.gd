@@ -2379,20 +2379,78 @@ func surface_weight_at(x: float, z: float) -> float:
 
 ## 离 (x,z) 最近的**其它边**（不含 exclude_edge）有多远；3×3 邻域里没有就返回 1e9。
 ## 道具靠它避让分叉口：主线的护栏不能横在分叉的路上。
+##
+## 必须精确到**折线段**，不能只量到采样点：
+##   采样点间距 1.34 m，而岔口两条路的夹角能到 45°（实测）——
+##   这时候「到最近采样点」比「到折线」能差 1 m
+##   （实测 desert#22222：采样点算 6.00 m，折线其实是 4.97 m）。
+##   判据是「离另一条边 < 6 m 就让位」，差 1 m 就足以判反：
+##   护栏被留在别的路的路面里（实测戳进路面 0.15 m），或者反过来留一道 0.98 m 的缝。
 func dist_to_other(x: float, z: float, exclude_edge: int) -> float:
 	var bi := int(floor(x / _cell))
 	var bj := int(floor(z / _cell))
-	var best := 1e9
-	for idx in _neighborhood(bi, bj):
+	var neigh := _neighborhood(bi, bj)
+	# 先用采样点粗筛：最近的那个采样点周围的折线段才可能是答案。
+	# （点到折线的距离 ≥ 到采样点的距离 − 半段长，所以粗筛的下界是可靠的。）
+	var rough := 1e9
+	for idx in neigh:
 		if _all_edge[idx] == exclude_edge:
 			continue
 		var p := _all[idx]
 		var dx := p.x - x
 		var dz := p.z - z
 		var d2 := dx * dx + dz * dz
-		if d2 < best:
-			best = d2
-	return sqrt(best)
+		if d2 < rough:
+			rough = d2
+	if rough > 1e8:
+		return 1e9
+	# 只查比粗筛结果近 2 m 以内的采样点：最近的那一段的两端
+	# 离查询点最多再远 1.34 m（采样间距），所以 2 m 一定够。
+	# （粗筛量的是**平方**距离，这里的阈值也得先还原成距离再平方。）
+	var limit := (sqrt(rough) + 2.0) * (sqrt(rough) + 2.0)
+	var best := 1e9
+	var cur_edge := -1
+	var cur_pts: PackedVector3Array = PackedVector3Array()
+	for idx in neigh:
+		var e := _all_edge[idx]
+		if e == exclude_edge:
+			continue
+		var p := _all[idx]
+		var dx := p.x - x
+		var dz := p.z - z
+		if dx * dx + dz * dz > limit:
+			continue
+		if e != cur_edge:
+			cur_edge = e
+			cur_pts = edge_points(e)
+		var local := _all_local[idx]
+		var n := cur_pts.size()
+		for k: int in [local - 1, local]:
+			if k < 0 or k >= n:
+				continue
+			var j := k + 1
+			if j >= n:
+				# 闭合主线要算上「最后一点接回第一点」那一段
+				if e != 0 or not closed:
+					continue
+				j = 0
+			var d2 := _point_seg_dist2(x, z, cur_pts[k], cur_pts[j])
+			if d2 < best:
+				best = d2
+	return sqrt(best) if best < 1e8 else 1e9
+
+
+## 点到线段的平方距离（XZ 平面）
+static func _point_seg_dist2(px: float, pz: float, a: Vector3, b: Vector3) -> float:
+	var abx := b.x - a.x
+	var abz := b.z - a.z
+	var l2 := abx * abx + abz * abz
+	var t := 0.0
+	if l2 > 1e-9:
+		t = clampf(((px - a.x) * abx + (pz - a.z) * abz) / l2, 0.0, 1.0)
+	var dx := px - (a.x + abx * t)
+	var dz := pz - (a.z + abz * t)
+	return dx * dx + dz * dz
 
 
 ## 取哈希格 (bi,bj) 的 3×3 邻域里所有采样点，顺序和原来逐格扫描完全一致。
