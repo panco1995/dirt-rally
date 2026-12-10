@@ -63,38 +63,153 @@ static func build_jump_ramp_mesh(lib: MaterialLib) -> ArrayMesh:
 	return mb.build()
 
 
-## 铁栅栏的一段（3.4 m 长）：两根横梁 + 一根立柱。
+## ─────────────────────────── 围栏风格 ───────────────────────────
 ##
-## 铁栅栏是赛道的围墙：连续、撞不烂，车只能在墙里跑。
-## 摆放时每隔 2 个采样点（2.68 m）放一段，段长 3.4 m，重叠 0.72 m 接得上 ——
-## 段之间不能有缝，不然车能钻过去。
+## 赛道两边那圈挡车的东西。地图文件里用 `fence_style` 选一种（见 MapDef）。
 ##
-## ⚠️ 长轴必须在**局部 Z**：`along_path` 的 yaw_follow 让局部 Z 对齐赛道切线
-## （局部 X 是横跨赛道的方向），反了的话每段栅栏都是垂直插在路边的「栅栏牙」。
+##   railing  铁栅栏（默认）：两道横梁 + 立柱，透光，撞不烂
+##   wall     实体围墙：低矮的混凝土护墙，平顶窄顶，把赛道和两边景色隔开
+##
+## 两种风格**摆的位置完全一样**（离中线 RAIL_OFFSET = 路面半宽 + FENCE_MARGIN）。
+## 让位判据依赖这个前提：FORK_CLEAR 必须等于走廊半宽，
+## 而「两条走廊并集的外轮廓就是真正挡车的那条线」这个前提，
+## 依赖两条走廊**半宽相同**。位置一旦按风格变，让位逻辑就得按风格重算。
+## 风格只改「长什么样、什么形状的碰撞体、多高、柏油外铺什么」。
 ##
 ## 段长是**唯一的一份**：网格、摆放时的坡度测量、门禁的基线都用它，
 ## 三处各写一份的话，改了网格忘了改基线，门禁就会拿错基线误判。
-const RAILING_SEG_LEN := 3.40
+const FENCE_SEG_LEN := 3.40
 
-## 护栏离赛道中线的距离（米）。
+## 护栏离赛道**路面边缘**的距离（米）。
 ##
-## 路面平直区半宽 4 m，护栏在 6 m —— AI 跑弯时车边最远到 4.8 m，
-## 留 1.2 m 余量（太近 AI 会一路蹭墙，太远就失去「关住车」的意义）。
-## 可跑走廊 12 m，比路面宽出一半。
+## 护栏位置不是拍脑袋定的魔法数字，是**从路面宽度推出来的**：
+##   路面先生成 → 知道自己的半宽（TrackPath.ROAD_HALF_WIDTH = 4 m）
+##   → 护栏摆在「路面边缘往外 FENCE_MARGIN 米」的地方
+##   → 柏油外那一段（混凝土路缘 / 砂石路肩）也正好铺到这里，两边不留缝。
+##
+## 余量按实测定的：AI 路线离中线 2.0 m（四张图都一样），加车半宽 0.9 m
+## → 车体外沿离中线 2.9 m。护栏在 6 m，余量 3.1 m。
+const FENCE_MARGIN := 2.0
+
+## 护栏离赛道中线的距离（米）= 路面半宽 + 护栏离路面边缘的距离。
 ##
 ## ⚠️ FORK_CLEAR 必须等于这个数（= 走廊半宽），见 FORK_CLEAR 的注释。
-const RAIL_OFFSET := 6.0
+const RAIL_OFFSET := TrackPath.ROAD_HALF_WIDTH + FENCE_MARGIN
+
+## 实体围墙的尺寸（米）
+##
+## 形制照抄参考图（街头赛道那种矮护墙）：**低、平顶、侧面近乎竖直**，
+## 顶上比墙面窄一点，露出一道小檐口。
+## 之前做的是 2.2 m 高的素面灰墙 —— 形制不对（像建筑围墙不像赛道设施）、
+## 高度也不对（把两侧的景全遮了），看着另类不是模型精度问题。
+const WALL_HEIGHT := 0.95       ## 墙高
+const WALL_BOTTOM := 0.42       ## 墙面宽（底部）
+const WALL_TOP := 0.32          ## 顶面宽（比墙面窄，露出檐口）
+const WALL_CAP := 0.07          ## 顶盖高
+## 露在外面的混凝土路缘有多宽（米）：墙内侧面在 RAIL_OFFSET - WALL_BOTTOM/2，
+## 所以从路面边缘（HALF_WIDTH）到墙内侧面这一段是能看见的混凝土
+## （= FENCE_MARGIN - WALL_BOTTOM/2 = 1.79 m）。
+## 路缘本身铺到墙脚下（宽度 FENCE_MARGIN），多出来那截埋在墙底下。
 
 
+## 铁栅栏的一段（3.4 m 长）：两根横梁 + 一根立柱。
+##
+## 铁栅栏是赛道的围墙：连续、撞不烂，车只能在墙里跑。
+##
+## ⚠️ 长轴必须在**局部 Z**：`along_path` 的 yaw_follow 让局部 Z 对齐赛道切线
+## （局部 X 是横跨赛道的方向），反了的话每段栅栏都是垂直插在路边的「栅栏牙」。
 static func build_iron_railing_mesh(lib: MaterialLib) -> ArrayMesh:
 	var b := MeshBuilder.new()
 	# 不倒角：铁栅栏在峡谷图里有 1300 多段，倒角会让它的三角面翻三倍
 	# （12 → 44 面/盒），而它离镜头远、横截面只有 10 cm，看不出那点高光差别。
 	# 倒角只给**实例少、又看得清**的道具用。
-	b.add_box(Vector3(0, 0.90, 0), Vector3(0.10, 0.22, RAILING_SEG_LEN), lib.metal_mat)
-	b.add_box(Vector3(0, 0.46, 0), Vector3(0.10, 0.18, RAILING_SEG_LEN), lib.metal_mat)
+	b.add_box(Vector3(0, 0.90, 0), Vector3(0.10, 0.22, FENCE_SEG_LEN), lib.metal_mat)
+	b.add_box(Vector3(0, 0.46, 0), Vector3(0.10, 0.18, FENCE_SEG_LEN), lib.metal_mat)
 	b.add_box(Vector3(0, 0.54, 0), Vector3(0.16, 1.08, 0.16), lib.metal_mat)
 	return b.build()
+
+
+## 实体围墙的一段：墙身 + 顶上一道窄顶盖。
+##
+## 参考图里那种街边护墙：墙面近乎竖直、光滑，顶面平且比墙面窄，
+## 露出一道小檐口（远看是一道有厚度的墙，不是薄板片）。
+## 段与段之间天然有一道缝（弦链一段一个盒，只共端点），
+## 正好读成「预制块一块一块接起来」。
+static func build_wall_mesh(lib: MaterialLib) -> ArrayMesh:
+	var b := MeshBuilder.new()
+	var body_h := WALL_HEIGHT - WALL_CAP
+	b.add_box(Vector3(0, body_h * 0.5, 0),
+		Vector3(WALL_BOTTOM, body_h, FENCE_SEG_LEN), lib.concrete_mat)
+	b.add_box(Vector3(0, body_h + WALL_CAP * 0.5, 0),
+		Vector3(WALL_TOP, WALL_CAP, FENCE_SEG_LEN), lib.concrete_mat)
+	return b.build()
+
+
+## 一份围栏风格的完整描述（网格 / 碰撞形状 / 摆放参数）。
+##
+## style 认不出来时回落成铁栅栏（并报一次警告）——
+## 地图文件是人手写的，写错一个 id 不该让整张图变成没有围墙的裸赛道。
+##
+## 返回的字典里：
+##   kind = "fence"  门禁靠这个认出「这是围栏」——名字会随风格变，不能靠名字认
+##   seg_len         模型标称段长：门禁用它把实例缩放还原成实际段长
+static func fence_spec(style: String, lib: MaterialLib, hs: PackedFloat32Array,
+		rs: int, ws: float, pt: TrackPath) -> Dictionary:
+	# 先给默认值（铁栅栏），再按风格改。
+	# 埋深 sink 只写一次：规格表里的 sink 和摆放时用的 sink 必须是同一个数，
+	# 分两处写的话改了一处，墙就会浮在地上或者埋得太深。
+	var sink := 0.10
+	var nm := "IronRailings"
+	var label := "铁栅栏"
+	var shape := SHAPE_IRON_RAILING
+	var mesh_fn: Callable = func() -> ArrayMesh: return build_iron_railing_mesh(lib)
+	match style:
+		"wall":
+			# 混凝土墙埋 6 cm：墙是**立在混凝土路缘上**的，
+			# 路缘顶面比当地地面高 11 cm，墙底埋进路缘里 → 接缝没有缝。
+			# 墙露在路缘上面的高度 = 0.95 - 0.06 - 0.11 = 0.78 m。
+			sink = 0.06
+			nm = "Walls"
+			label = "实体围墙"
+			shape = SHAPE_WALL
+			mesh_fn = func() -> ArrayMesh: return build_wall_mesh(lib)
+		_:
+			if style != "railing":
+				push_warning("未知的围栏风格 '%s'，退回铁栅栏（可用：%s）" % [
+					style, str(FENCE_STYLE_IDS)])
+	return {
+		"name": nm, "label": label, "kind": "fence",
+		"mesh": mesh_fn,
+		"shape": shape,
+		"seg_len": FENCE_SEG_LEN,
+		"sink": sink,
+		"place": func() -> Dictionary:
+			return along_path(pt, hs, rs, ws, RAIL_OFFSET, 2, true, true, 1.0, sink, true, FENCE_SEG_LEN),
+	}
+
+
+## 所有围栏风格 id（地图文件里能填的值）。
+## 门禁要遍历这些 id —— 每种风格都得单独守住，不能只测默认那一种。
+const FENCE_STYLE_IDS := ["railing", "wall"]
+
+
+## 某种围栏风格在**柏油外**还要铺多宽的一段（米）：0 = 不用。
+##
+## 护墙风格要它：柏油外先铺一段混凝土，地面的景色材质（沙漠的沙 / 雪原的雪）
+## 从墙那边才开始 —— 不铺的话地面材质会一直贴到柏油边上，
+## 看着就像「景色的材质渗到赛道上」（参考图里柏油和草地之间隔着一道混凝土）。
+##
+## 宽度取 FENCE_MARGIN（护栏离路面边缘的距离）：
+## 路面边缘 4.0 m + 2.0 m = 6.0 m，正好是围栏脚下 ——
+## 中间不留一条地面材质的缝，路面边缘到墙是一整条混凝土。
+##
+## 路面着色器那边靠这个 uniform 画（见 road.gdshader 的 kerb_width）。
+static func fence_kerb_width(style: String) -> float:
+	match style:
+		"wall":
+			return FENCE_MARGIN
+		_:
+			return 0.0
 
 
 ## ─────────────────────────── 道具碰撞 ───────────────────────────
@@ -124,7 +239,11 @@ const SHAPE_BUSH := {"kind": SHAPE_SPHERE, "radius": 0.48, "height": 0.0, "offse
 ## 铁栅栏（赛道两侧的围墙）。碰撞盒跟网格同尺寸，
 ## 宁可撞得「准」也不要让车头从缝里钻过去。
 ## bounce = 0.16：撞上去会弹一下，弹开的力度随撞上去的速度变。
-const SHAPE_IRON_RAILING := {"kind": SHAPE_BOX, "size": Vector3(0.18, 1.10, 3.40), "offset": Vector3(0.0, 0.55, 0.0), "bounce": 0.16}
+const SHAPE_IRON_RAILING := {"kind": SHAPE_BOX, "size": Vector3(0.18, 1.10, FENCE_SEG_LEN), "offset": Vector3(0.0, 0.55, 0.0), "bounce": 0.16}
+## 实体围墙：碰撞盒按**墙面**给（0.42 宽 × 0.95 高）。
+## 高度 0.95 m 够挡住车（车底盘在 0.3 m 上下），又不高到把两侧的景全遮了。
+## bounce 接近 0：实心墙不该把车弹回来，弹一下反而像撞在橡皮上。
+const SHAPE_WALL := {"kind": SHAPE_BOX, "size": Vector3(WALL_BOTTOM, WALL_HEIGHT, FENCE_SEG_LEN), "offset": Vector3(0.0, WALL_HEIGHT * 0.5, 0.0), "bounce": 0.04}
 ## 跳板：楔形凸包。size = (宽, 高, 长)，入口边在 z=0 / y=0，沿 +Z 升到 height。
 ## 不能用盒子：盒子会把坡道上方的空间也占掉，车从坡顶飞出去时会被空气墙挡住。
 const SHAPE_RAMP := {"kind": SHAPE_CONVEX, "size": Vector3(TrackPath.JUMP_WIDTH, TrackPath.JUMP_HEIGHT, TrackPath.JUMP_LENGTH), "offset": Vector3.ZERO}
@@ -146,7 +265,7 @@ const SHAPE_RAMP := {"kind": SHAPE_CONVEX, "size": Vector3(TrackPath.JUMP_WIDTH,
 ##
 ## 切点是**插值**出来的（见 _split_runs），所以两条边的护栏接在同一个点上：
 ## 既没有缝，也没有哪一段会戳进别人的路面。
-const FORK_CLEAR := 6.0
+const FORK_CLEAR := RAIL_OFFSET
 
 ## 岔口转角处两条边的护栏**故意多留一点重叠**（米）。
 ##
@@ -501,10 +620,13 @@ static func _wrap_idx(i: int, n: int, closed: bool) -> int:
 ## 沙漠是仙人掌和枯木，雪原是松树和雪堆，草原是松树灌木，红岩是赤色巨石。
 ## 拦车道具和路牌跟群系无关，所有图都有。
 ##
-## 赛道两侧统一是**铁栅栏**：连续、撞不烂，车只能在墙里跑。
+## 赛道两侧统一是**围栏**：连续、撞不烂，车只能在墙里跑。
+## 风格由地图文件选（MapDef.fence_style）：铁栅栏 / 实体围墙。
 ## 以前还有第二种「木栅栏」（间隔排布、撞得够狠能撞断、撞断后车能冲出去），
-## 现在整套撞断机制删掉了 —— 铁栅栏撞不烂，两种拦车物不再并存。
-static func prop_types(lib: MaterialLib, seed_v: int, world_size: float, heights: PackedFloat32Array, res: int, path: TrackPath) -> Array:
+## 现在整套撞断机制删掉了 —— 围栏撞不烂，各种拦车物不再并存。
+##
+## fence_style 是围栏风格 id（见 FENCE_STYLE_IDS），认不出来会退回铁栅栏。
+static func prop_types(lib: MaterialLib, seed_v: int, world_size: float, heights: PackedFloat32Array, res: int, path: TrackPath, fence_style: String = "railing") -> Array:
 	var ws := world_size
 	var hs := heights
 	var rs := res
@@ -533,23 +655,16 @@ static func prop_types(lib: MaterialLib, seed_v: int, world_size: float, heights
 		},
 	])
 
-	# 铁栅栏：赛道两侧的围墙。
+	# 围栏：赛道两侧的围墙。
 	#
 	# 离中线 6.0 m：路面平直区是 4.0 m（半宽），橙色边线到 5.0 m，
-	# 栅栏落在路肩碎石带上（6.3 m 为中心）。AI 跑弯时车边最远到 4.8 m，
+	# 围栏落在路肩碎石带上（6.3 m 为中心）。AI 跑弯时车边最远到 4.8 m，
 	# 留 1.2 m 余量 —— 太近 AI 会一路蹭墙，太远就失去「关住车」的意义。
 	# 可跑走廊 12 m，比原来 8 m 的路面宽出一半，顺带解决「赛道太窄」。
 	#
-	# 铁的撞不烂：撞上去车被弹开，弹开的力度随撞上去的速度变
+	# 撞不烂：撞上去车被弹开，弹开的力度随撞上去的速度变
 	# （碰撞体给了 bounce，靠物理引擎按速度算冲量）。
-	out.append({
-		"name": "IronRailings",
-		"label": "铁栅栏",
-		"mesh": func() -> ArrayMesh: return build_iron_railing_mesh(lib),
-		"shape": SHAPE_IRON_RAILING,
-		"place": func() -> Dictionary:
-			return along_path(pt, hs, rs, ws, RAIL_OFFSET, 2, true, true, 1.0, 0.10, true, RAILING_SEG_LEN),
-	})
+	out.append(fence_spec(fence_style, lib, hs, rs, ws, pt))
 	return out
 
 

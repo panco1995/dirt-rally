@@ -84,6 +84,7 @@ var cactus_mat: StandardMaterial3D
 var wood_mat: StandardMaterial3D
 var rim_mat: StandardMaterial3D
 var metal_mat: StandardMaterial3D
+var concrete_mat: StandardMaterial3D ## 实体围墙（围栏风格之一）
 var glass_mat: StandardMaterial3D
 var light_mat: StandardMaterial3D
 var tail_mat: StandardMaterial3D
@@ -199,6 +200,14 @@ func _init(seed_v: int = 20260901, p_theme_id: String = Biome.DESERT) -> void:
 	metal_mat.metallic = 0.3
 	metal_mat.metallic_specular = 0.5
 	metal_mat.roughness = 0.58
+
+	# 混凝土：实体围墙。偏灰、糙、不反光 ——
+	# 反光的话一整面墙在夕阳下会亮成一片白，把路面压没了。
+	concrete_mat = StandardMaterial3D.new()
+	concrete_mat.albedo_color = Color(0.58, 0.57, 0.54)
+	concrete_mat.metallic = 0.0
+	concrete_mat.metallic_specular = 0.2
+	concrete_mat.roughness = 0.93
 
 	glass_mat = StandardMaterial3D.new()
 	glass_mat.albedo_color = Color(0.32, 0.45, 0.55, 0.62)

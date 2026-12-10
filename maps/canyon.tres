@@ -19,4 +19,5 @@ basin = 295.0
 length = 1550.0
 jumps = 3
 forks = 3
+fence_style = &"wall"
 scenery = SubResource("Resource_ms2tf")

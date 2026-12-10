@@ -65,20 +65,33 @@ func _check(c: Dictionary) -> void:
 	var w: Dictionary = Cases.build_world(c, lib)
 	var path: TrackPath = w["path"]
 	var world: Dictionary = w["world"]
+	# 每种围栏风格都要单独过关 —— 不能只测地图文件配的那一种：
+	# 换风格是玩家随时能做的事，风格本身漏了洞就等于留了个后门。
+	# 世界只建一次（地形最贵），风格只多摆一次护栏 + 打一遍射线。
+	for style: String in PropFactory.FENCE_STYLE_IDS:
+		_check_style(c, lib, path, world, style)
+
+
+func _check_style(c: Dictionary, lib: MaterialLib, path: TrackPath,
+		world: Dictionary, style: String) -> void:
 	# 用**生产代码**摆护栏（PropFactory.prop_types 里那一项），不抄一份逻辑 ——
 	# 抄的话改了 RAIL_OFFSET / 让位判据，门禁测的还是老逻辑，等于没测。
 	var rails: Array = []
+	var seg_len := PropFactory.FENCE_SEG_LEN
 	for spec: Dictionary in PropFactory.prop_types(lib, int(c["seed"]), float(c["world_size"]),
-			world["heights"], int(world["res"]), path):
-		if str(spec.get("name", "")) == "IronRailings":
+			world["heights"], int(world["res"]), path, style):
+		# 靠 kind 认「这是围栏」：名字会随风格变
+		# （IronRailings / Barriers），靠名字认就会漏测新风格。
+		if str(spec.get("kind", "")) == "fence":
 			rails = (spec["place"].call() as Dictionary)["xforms"]
+			seg_len = float(spec.get("seg_len", PropFactory.FENCE_SEG_LEN))
 	if rails.is_empty():
 		_bad += 1
-		print("  ✗ %s：一段护栏都没摆出来" % c["tag"])
+		print("  ✗ %s（%s）：一段护栏都没摆出来" % [c["tag"], style])
 		return
-	var segs := _as_segments(rails)
+	var segs := _as_segments(rails, seg_len)
 	var grid := _build_grid(segs)
-	print("\n── %s ──  护栏 %d 段（%d 条边）" % [c["tag"], segs.size(), path.edge_count()])
+	print("\n── %s（%s）──  护栏 %d 段（%d 条边）" % [c["tag"], style, segs.size(), path.edge_count()])
 
 	# 判据 1：从路面往外打射线，每条都要在护栏线上被挡住
 	for e in path.edge_count():
@@ -232,7 +245,9 @@ func _check_no_poke(path: TrackPath, segs: Array) -> void:
 
 
 ## 护栏段 → {a, b 两端, d 方向, half 半长}
-func _as_segments(rails: Array) -> Array:
+## seg_len 是**该风格的**模型标称段长：实例沿长度轴缩放过，
+## 靠 basis.z.length() 把它还原回实际长度。
+func _as_segments(rails: Array, seg_len: float) -> Array:
 	var segs: Array = []
 	for xf: Transform3D in rails:
 		var o := Vector2(xf.origin.x, xf.origin.z)
@@ -241,7 +256,7 @@ func _as_segments(rails: Array) -> Array:
 			continue
 		d = d.normalized()
 		# 半长 = 模型标称长度 × 实际缩放（basis 只描述朝向，模型长度是另外乘上去的）
-		var half := xf.basis.z.length() * PropFactory.RAILING_SEG_LEN * 0.5
+		var half := xf.basis.z.length() * seg_len * 0.5
 		segs.append({"a": o - d * half, "b": o + d * half, "d": d, "half": half})
 	return segs
 

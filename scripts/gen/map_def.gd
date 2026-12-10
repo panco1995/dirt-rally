@@ -8,7 +8,7 @@ extends Resource
 ## 现在合并成 maps/<id>.tres：路线参数 + 景色参数 + 外观（群系）都在一个文件里，
 ## 加一张图 = 新建一个文件，代码一行都不用动。
 ##
-## 字段（改之前先看 MapLibrary 的表，以及 README 的「地图」一节）：
+## 字段（改之前先看 MapLibrary 的表，以及 README 的「① 读地图」一节）：
 ##   id             地图 id：命令行 --map、存档、菜单都用它
 ##   name_key       i18n key：菜单上的名字
 ##   desc_key       i18n key：地图说明
@@ -49,6 +49,9 @@ extends Resource
 @export var laps := 3                 ## 跑几圈
 @export var jumps := 2                ## 跳板数量
 @export var forks := 2                ## 分叉数量
+## 赛道两侧的围栏风格：railing（铁栅栏）/ wall（实体围墙）。
+## 见 PropFactory.FENCE_STYLE_IDS。写错了会退回铁栅栏并报一次警告。
+@export var fence_style: StringName = &"railing"
 @export var max_grade := 0.0          ## 最大纵坡；0 = 用 TrackPath 的默认值
 ## 纵断面的波：每项 {"count": 波数, "amp": 振幅(米)}。
 ## 空数组 = 用 TrackPath.DEFAULT_ELEVATION_WAVES。

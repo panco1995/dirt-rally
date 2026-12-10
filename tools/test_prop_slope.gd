@@ -13,17 +13,16 @@ extends SceneTree
 ##   这样量跟「埋进地里的深度」无关，只看坡度对不对齐。
 ##
 ## 判据：
-##   1. 护栏（铁栅栏）两端的高低差必须够小（≤ 3 cm）
-##   2. 护栏的朝向必须跟路面坡度一致（夹角 ≤ 1°）
+##   1. 每种围栏风格（铁栅栏 / 实体围墙）两端的高低差必须够小（≤ 3 cm）
+##   2. 围栏的朝向必须跟路面坡度一致（夹角 ≤ 1°）
 ##   3. 竖着的道具（旗帜 / 轮胎墙）必须保持竖直 —— 别把坡度带到它们身上
-##   4. 赛道剖面必须已经建好（有 grade_profile），否则护栏会静默退回水平
+##   4. 赛道剖面必须已经建好（有 grade_profile），否则围栏会静默退回水平
+##
+## 风格逐个测：只测默认那一种的话，「换了风格就歪了」没人发现。
 ##
 ## 跑法: godot --headless --fixed-fps 60 --path . -s res://tools/test_prop_slope.gd
 
-const RAIL_OFFSET := 6.0     ## 护栏离中线的距离（跟 PropFactory 里一致）
 const RAIL_SPACING := 2      ## 每隔几个采样点放一段
-## 段长直接用 PropFactory 的常量 —— 网格、摆放时的坡度基线、这里的基线必须是同一份
-const RAIL_LEN := PropFactory.RAILING_SEG_LEN
 
 const MAX_END_STEP := 0.03    ## 两端高低差上限（米）
 const MAX_ANGLE_DEG := 1.0    ## 朝向跟路面坡度的夹角上限（度）
@@ -68,8 +67,12 @@ func _check_all() -> void:
 		return
 	print("✓ 坡度剖面已就绪（%d 个采样点）" % path.grade_profile.size())
 
-	# 判据 1~2：护栏（现在只有铁栅栏一种了）
-	_check_barrier("铁栅栏", path, heights, res, world_size, RAIL_OFFSET, RAIL_LEN)
+	# 判据 1~2：每种围栏风格的两端高低差 + 朝向。
+	# 走 PropFactory.fence_spec —— 跟生产代码同一份摆放逻辑、同一份段长，
+	# 自己重调 along_path 的话改了围栏的段长/埋深，这里测的还是老参数。
+	var lib: MaterialLib = _main.get("lib")
+	for style: String in PropFactory.FENCE_STYLE_IDS:
+		_check_fence(style, lib, path, heights, res, world_size)
 
 	# 判据 3：竖着的道具不能跟着坡度歪
 	_check_vertical("旗帜", path, heights, res, world_size, 8.2, 10)
@@ -83,8 +86,12 @@ func _check_all() -> void:
 
 
 ## 护栏：两端高低差 + 朝向跟坡度的夹角
-func _check_barrier(label: String, path: TrackPath, heights: PackedFloat32Array, res: int, world_size: float, offset: float, seg_len: float) -> void:
-	var spots := PropFactory.along_path(path, heights, res, world_size, offset, RAIL_SPACING, true, true, 1.0, 0.10, true, seg_len)
+func _check_fence(style: String, lib: MaterialLib, path: TrackPath,
+		heights: PackedFloat32Array, res: int, world_size: float) -> void:
+	var spec := PropFactory.fence_spec(style, lib, heights, res, world_size, path)
+	var label := "%s（%s）" % [str(spec.get("label", style)), style]
+	var seg_len := float(spec.get("seg_len", PropFactory.FENCE_SEG_LEN))
+	var spots: Dictionary = (spec["place"] as Callable).call()
 	var xforms: Array = spots["xforms"]
 	if xforms.is_empty():
 		_bad += 1

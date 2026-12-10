@@ -61,6 +61,8 @@ var _map_laps := 3             ## 这张图跑几圈（单圈图 = 1）
 ## 这张图的「景色参数」：崖壁 / 内场 / 远处山脊（见 MapScenery）。
 ## 来自地图文件里的 scenery 子资源。
 var _scenery: MapScenery = null
+## 这张图赛道两侧的围栏风格（见 MapDef.fence_style / PropFactory.FENCE_STYLE_IDS）。
+var _fence_style := "railing"
 ## 传给 TrackPath.generate() 的赛道参数（MapDef.spec() 的结果）
 var _track_spec: Dictionary = {}
 
@@ -240,6 +242,8 @@ func _apply_map(id: String) -> void:
 	_basin = chosen.basin
 	_map_laps = chosen.laps
 	_scenery = chosen.scenery_res()
+	# 围栏风格：写错了 PropFactory 会退回铁栅栏并报警告（这里不拦）
+	_fence_style = str(chosen.fence_style)
 	_track_spec = chosen.spec()
 	# 参数耦合自检：违反的话会生出一张「赛道插进山体」或「盆地被裁掉」的图，
 	# 而且不报错 —— 只能靠这里拦。
@@ -747,7 +751,10 @@ func _build_terrain() -> void:
 	#
 	# Terrain3D 的 clipmap 网格拿不到自定义顶点 UV，而路面贴图必须用
 	# 「赛道空间 UV」——所以路面单独一张网格（见 RoadMesh）。
-	var road := RoadMesh.build(path, world["heights"], world["res"], _world_size, lib)
+	# 混凝土路缘：护墙风格才要（柏油外铺一段混凝土，
+	# 地面的景色材质从墙那边才开始，不贴到柏油边上）。
+	var road := RoadMesh.build(path, world["heights"], world["res"], _world_size, lib,
+		PropFactory.fence_kerb_width(_fence_style))
 	var mi := MeshInstance3D.new()
 	mi.name = "Road"
 	mi.mesh = road["mesh"]
@@ -760,7 +767,7 @@ func _build_terrain() -> void:
 ## 世界边界墙：地形网格到 world_size 为止，再往外是空的。
 ##
 ## 盆地放大之后山脊会被地图边界裁掉一截，盆地外面可能只剩几米缓坡；
-## 开放赛道的木栅栏又是撞得断的 —— 车冲出去会直接开出世界掉进虚空。
+## 车要是从赛道上冲出去，会一直开进世界边缘掉进虚空。
 ## 四面各堵一堵看不见的墙（比地形高得多，飞坡也翻不过去）。
 func _build_world_walls() -> void:
 	var half := _world_size * 0.5
@@ -800,7 +807,7 @@ func _build_props() -> void:
 	# 这里只遍历类型表：加一类道具只改 PropFactory.prop_types()，不碰这个函数。
 	# 视觉 / 碰撞 / prop_spots 三者由同一份变换生成，不可能再漏掉某一条
 	# （以前漏掉 prop_spots 的话，碰撞门禁就找不到这类道具）。
-	for spec: Dictionary in PropFactory.prop_types(lib, _seed, _world_size, heights, res, path):
+	for spec: Dictionary in PropFactory.prop_types(lib, _seed, _world_size, heights, res, path, _fence_style):
 		var nm: String = spec["name"]
 		# 软道具（灌木）不建碰撞体，也不登记进 prop_spots / prop_types_seen：
 		# 撞上去不该把车弹停，而碰撞门禁只测登记过的道具。

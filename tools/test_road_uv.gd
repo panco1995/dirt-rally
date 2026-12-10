@@ -40,6 +40,7 @@ func _initialize() -> void:
 	var road := RoadMesh.build(path, hf["heights"], hf["res"], ws, lib)
 	var arrays: Array = (road["mesh"] as ArrayMesh).surface_get_arrays(0)
 	_check_material_params(lib, path, fails)
+	_check_lift(fails)
 	_check_all_vertices(arrays, path, fails)
 	_check_track_uv(arrays, path, fails)
 	_check_road_normals(arrays, path, fails)
@@ -140,6 +141,49 @@ func _check_all_vertices(arrays: Array, path: TrackPath, fails: Array[String]) -
 	# 横向偏移就是 OFFSETS 里写死的那几个值，不该超出路面带宽度
 	if max_lat > RoadMesh.HALF_WIDTH + RoadMesh.SHOULDER + 0.01:
 		fails.append("横向偏移最大 %.2f m，超出路面带宽度" % max_lat)
+
+
+## 1c) 路面 ribbon 永远不能跟地形共面
+##
+## 共面 = 两张网格抢深度 = 地形赢的那一帧，柏油边缘闪出地面的材质
+## （就是「两边的景色材质渗到赛道上」那个现象，护墙风格尤其明显：
+##  混凝土路缘会被地形网格整段盖掉，变成岩土色）。
+##
+## 两种风格的要求不一样：
+##   路面本体（|d| ≤ 半宽）  必须一直抬着 —— 任何一段掉到 0 就是共面
+##   有路缘的整条 ribbon      必须一直抬着 —— 路缘被盖掉就没有混凝土了
+##   没有路缘的路肩外沿      要往地形里沉（相交线），不能停在共面上
+func _check_lift(fails: Array[String]) -> void:
+	print("--- 抬升（防 z-fighting）---")
+	for style: String in PropFactory.FENCE_STYLE_IDS:
+		var kw := PropFactory.fence_kerb_width(style)
+		var offsets := RoadMesh.offsets_for(kw)
+		if offsets.size() != RoadMesh.OFFSETS.size():
+			fails.append("%s 风格的横向顶点数（%d）跟默认的（%d）不一致" % [
+				style, offsets.size(), RoadMesh.OFFSETS.size()])
+		var min_lift := 999.0
+		for off: float in offsets:
+			min_lift = minf(min_lift, RoadMesh.lift_at(absf(off), kw))
+		print("  %-8s 路缘宽 %.2f m  最小抬升 %+.3f m" % [style, kw, min_lift])
+		if RoadMesh.lift_at(0.0, kw) <= 0.0:
+			fails.append("%s 风格：路面中心没有抬升，跟地形共面" % style)
+		if RoadMesh.lift_at(RoadMesh.HALF_WIDTH, kw) <= 0.0:
+			fails.append("%s 风格：路面边缘没有抬升，地形材质会渗到柏油上" % style)
+		if kw > 0.0:
+			# 有路缘：整条 ribbon 都要压在地形之上
+			if min_lift <= 0.0:
+				fails.append("%s 风格：路缘有一段跟地形共面（最小抬升 %+.3f m），地形会盖住混凝土" % [
+					style, min_lift])
+			# 外沿要落在围栏脚下
+			var outer: float = absf(offsets[offsets.size() - 1])
+			if absf(outer - (RoadMesh.HALF_WIDTH + kw)) > 0.01:
+				fails.append("%s 风格：路缘外沿 %.2f m，不在围栏脚下（%.2f m）" % [
+					style, outer, RoadMesh.HALF_WIDTH + kw])
+		else:
+			# 没有路缘：外沿要沉进地形，交界是相交线而不是共面带
+			if min_lift >= 0.0:
+				fails.append("%s 风格：路肩外沿没有沉进地形（最小抬升 %+.3f m），会跟地形抢深度" % [
+					style, min_lift])
 
 
 ## 3) 赛道空间 UV：横向偏移 + 沿赛道里程

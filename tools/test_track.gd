@@ -174,6 +174,13 @@ func _check_config(m: MapDef, r: Dictionary) -> Array[String]:
 	if not Biome.THEMES.has(theme):
 		fails.append("未知群系 %s（会静默回落到沙漠）" % theme)
 
+	# 围栏风格：写错 id 会静默退回铁栅栏（只报一次警告，玩家看不到）——
+	# 这张图就长成了另一种围栏的图，跟群系写错一个性质。
+	var fence := str(m.fence_style)
+	if not PropFactory.FENCE_STYLE_IDS.has(fence):
+		fails.append("未知围栏风格 %s（会静默退回铁栅栏，可用：%s）" % [
+			fence, str(PropFactory.FENCE_STYLE_IDS)])
+
 	# 景色参数：区间写反了地形会静默变形（smoothstep 的两个边界反了就是一层台阶），
 	# 不会报错，也不会有人立刻看出来 —— 所以在这儿拦。
 	var sc := m.scenery_res()

@@ -15,17 +15,32 @@ extends RefCounted
 ##   也不会在弯道处穿插。代价是路面精度跟地形一样是 1 m ——
 ##   这跟改造前（路面就是地形网格的一部分）完全一致，不是退步。
 ##
-## 抬升：路面区整体抬 LIFT，避免跟地形网格 z-fighting；
-##   抬升量往路肩方向衰减到 0，所以路缘是一道 5 cm 的微凸，不是台阶。
-
-## 路面平直区半宽（跟 WorldGen.ROAD_HALF_WIDTH 一致）
-const HALF_WIDTH := 4.0
-## 路肩带宽度（米）：从路面边缘往外
+## 抬升：路面区整体抬 LIFT，避免跟地形网格 z-fighting。
+##
+## ⚠️ 抬升**不能衰减到 0**：路面 ribbon 有一段跟地形网格**共面**，
+##   共面就是深度打架 —— 地形网格赢的那一帧，柏油边缘会闪出地面的材质
+##   （就是「两边的景色材质渗到赛道上」那个现象）。
+##   所以抬升分成两种：
+##     · 有路缘（护墙风格）：柏油到路缘**整段抬着**，永远压在地形之上；
+##     · 没路缘（铁栅栏风格）：路肩从路面边缘一路**落回**地面高度，
+##       外沿再往地形里沉 3 cm —— 交界是相交线，不是共面带。
+##
+## 路面平直区半宽 —— 唯一出处是 TrackPath.ROAD_HALF_WIDTH，
+##   护栏位置（PropFactory.RAIL_OFFSET）也是从它推出来的，见那儿的注释。
+const HALF_WIDTH := TrackPath.ROAD_HALF_WIDTH
+## 路肩带宽度（米）：从路面边缘往外（只在没有路缘时用）
 const SHOULDER := 3.0
 ## 路面抬升（米）
 const LIFT := 0.05
+## 混凝土路缘比路面再高多少（米）：路缘要是一块**凸起来的台**，
+##   贴着路面走一段斜坡再走平，参考图里那种马路牙子。
+const KERB_RISE := 0.06
+## 路肩外沿往地形里沉多少（米）：不沉的话外沿跟地形共面，
+##   那一条窄带上两边抢深度 —— 看着像「地面材质渗到路肩上」。
+const EDGE_SINK := 0.03
 
-## 横向顶点位置（米，带符号）：路面边缘、路肩中点、路肩外沿
+## 横向顶点位置（米，带符号）：路面边缘、路肩中点、路肩外沿。
+## 铁栅栏风格用这个（砂石路肩一直铺到 7 m，比护栏还远 1 m）。
 const OFFSETS := [-7.0, -5.5, -4.0, 0.0, 4.0, 5.5, 7.0]
 
 ## ── 路面材质：全线统一柏油 ──
@@ -40,20 +55,27 @@ const OFFSETS := [-7.0, -5.5, -4.0, 0.0, 4.0, 5.5, 7.0]
 
 ## 生成路面网格。
 ##
+## kerb_width：柏油外多宽的一段是**混凝土路缘**（米），0 = 柏油直接接地面贴图。
+## 护墙风格要它：柏油外先铺一段混凝土，地面的景色材质（沙 / 雪）从墙那边才开始，
+## 不然地面材质会一直贴到柏油边上，看着像「渗到路面上」。
+##
 ## 返回 {"mesh": ArrayMesh, "material": ShaderMaterial}
 static func build(path: TrackPath, heights: PackedFloat32Array, res: int,
-		world_size: float, lib: MaterialLib) -> Dictionary:
+		world_size: float, lib: MaterialLib, kerb_width: float = 0.0) -> Dictionary:
 	var verts := PackedVector3Array()
 	var norms := PackedVector3Array()
 	var uvs := PackedVector2Array()
 	var uv2 := PackedVector2Array()
 	var idx := PackedInt32Array()
 
+	# 横向顶点表按有没有路缘选两套（列数一样，行内索引不用改）
+	var offsets := offsets_for(kerb_width)
+
 	# --- 主线 ---
 	var n := path.sample_count
 	if n >= 2:
 		_append_edge(path, path.total_length, 0.0, path.points, path.grade_profile,
-			true, heights, res, world_size, verts, norms, uvs, uv2, idx)
+			true, heights, res, world_size, verts, norms, uvs, uv2, idx, offsets, kerb_width)
 
 	# --- 分叉 ---
 	#
@@ -70,7 +92,7 @@ static func build(path: TrackPath, heights: PackedFloat32Array, res: int,
 		var base_arc := path.total_length * float(e.from_idx) / float(maxi(n, 1))
 		var blen := e.length if e.length > 0.0 else _poly_length(e.points)
 		_append_edge(path, blen, base_arc, e.points, e.grade,
-			false, heights, res, world_size, verts, norms, uvs, uv2, idx)
+			false, heights, res, world_size, verts, norms, uvs, uv2, idx, offsets, kerb_width)
 
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
@@ -91,8 +113,52 @@ static func build(path: TrackPath, heights: PackedFloat32Array, res: int,
 	var road_tiles := maxi(1, roundi(len_m * road_scale))
 	mat.set_shader_parameter("road_scale", float(road_tiles) / len_m)
 	mat.set_shader_parameter("track_length", path.total_length)
+	# 路宽由代码写进 shader：uniform 里的默认值只是兜底，
+	# 忘了赋值的话着色器还在按 4.0 画，改了路宽也不会跟着变（静默出错）。
+	mat.set_shader_parameter("road_half_width", HALF_WIDTH)
+	# 混凝土路缘：宽度 > 0 才画（护墙风格）。颜色跟实体围墙同一份混凝土。
+	mat.set_shader_parameter("kerb_width", kerb_width)
+	mat.set_shader_parameter("kerb_color", lib.concrete_mat.albedo_color)
 	mesh.surface_set_material(0, mat)
 	return {"mesh": mesh, "material": mat}
+
+
+## 横向顶点表（米，带符号）。
+##
+## 两套布局**列数一样**（7 列），行内索引不用改：
+##   kerb_width = 0   铁栅栏风格：砂石路肩铺到 7 m（比护栏还远 1 m）
+##   kerb_width > 0   护墙风格：混凝土路缘铺到墙脚（4 + kerb_width）
+##
+## 外沿都从 HALF_WIDTH 推出来，所以改路宽只改 TrackPath.ROAD_HALF_WIDTH 一处。
+static func offsets_for(kerb_width: float) -> PackedFloat32Array:
+	if kerb_width <= 0.0:
+		return PackedFloat32Array(OFFSETS)
+	var e := HALF_WIDTH + kerb_width
+	# 路缘中间再插一个点：路面边缘 → 路缘顶面之间走一段斜坡（马路牙子）
+	var mid := HALF_WIDTH + minf(1.0, kerb_width * 0.5)
+	return PackedFloat32Array([-e, -mid, -HALF_WIDTH, 0.0, HALF_WIDTH, mid, e])
+
+
+## 某个横向偏移处的抬升量（米）。
+##
+## 三种情形：
+##   路面内（|ao| ≤ 半宽）   恒定 LIFT：柏油整体抬 5 cm，压在地形之上
+##   路缘（kerb_width > 0）   恒定 LIFT + KERB_RISE：整段路缘都压在地形之上
+##   路肩（无路缘）           从 LIFT 一路落回地形高度，再往里沉 EDGE_SINK
+##
+## ⚠️ 中间那种「恒定抬升」是防 z-fighting 的关键：
+##   路面跟地形共面时地形网格会赢，那一帧柏油边缘就闪出地面的材质。
+static func lift_at(ao: float, kerb_width: float) -> float:
+	if ao <= HALF_WIDTH:
+		return LIFT
+	if kerb_width > 0.0:
+		return LIFT + KERB_RISE
+	# 路肩：从路面边缘落回地面，外沿再沉进地形一点，
+	# 交界是一条**相交线**而不是共面带 —— 抢深度的事就不会发生。
+	var fall := LIFT * (1.0 - smoothstep(HALF_WIDTH, HALF_WIDTH + SHOULDER, ao))
+	var sink := EDGE_SINK * smoothstep(HALF_WIDTH + SHOULDER * 0.6,
+		HALF_WIDTH + SHOULDER, ao)
+	return fall - sink
 
 
 ## 追加一条边的 ribbon。closed = 主线首尾相接。
@@ -105,11 +171,12 @@ static func _append_edge(path: TrackPath, arc_len: float, arc0: float,
 		heights: PackedFloat32Array, res: int, world_size: float,
 		verts: PackedVector3Array, norms: PackedVector3Array,
 		uvs: PackedVector2Array, uv2: PackedVector2Array,
-		idx: PackedInt32Array) -> void:
+		idx: PackedInt32Array, offsets: PackedFloat32Array,
+		kerb_width: float) -> void:
 	var cnt := pts.size()
 	if cnt < 2:
 		return
-	var row := OFFSETS.size()
+	var row := offsets.size()
 	# ⚠️ 必须是**顶点偏移**，不是行号：
 	#   verts.size() 是顶点数，除以 row 得到的是「第几条边」，
 	#   当成顶点偏移用会让分叉的三角形指到主线中间的顶点上
@@ -136,14 +203,12 @@ static func _append_edge(path: TrackPath, arc_len: float, arc0: float,
 		var cs := cos(ang)
 		var sn := sin(ang)
 		for k in row:
-			var off: float = OFFSETS[k]
+			var off: float = offsets[k]
 			var wp := p + right * off
 			# 高度 = 地形高度（碰撞面的高度）+ 路面抬升
 			var h := WorldGen.sample_height(heights, res, world_size, wp.x, wp.z)
 			var ao := absf(off)
-			# 抬升往路肩方向衰减到 0
-			var w := 1.0 - smoothstep(HALF_WIDTH - 0.6, HALF_WIDTH, ao)
-			h += LIFT * w
+			h += lift_at(ao, kerb_width)
 			verts.append(Vector3(wp.x, h, wp.z))
 			norms.append(nrm)
 			# 赛道空间 UV：

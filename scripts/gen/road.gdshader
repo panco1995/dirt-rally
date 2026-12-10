@@ -41,6 +41,14 @@ uniform float asphalt_mix = 1.0;
 // 路肩碎石带
 uniform vec3 shoulder_color : source_color = vec3(0.80, 0.75, 0.60);
 
+// 混凝土路缘（护墙风格用）：柏油外先铺一段混凝土，
+// 地面的**景色材质**（沙漠的沙 / 雪原的雪）从墙那边才开始。
+// 不铺这一段的话，地面材质会一直贴到柏油边上 —— 看着就像「渗到路面上」。
+// 宽度 0 = 不用（柏油直接接地面贴图）。
+uniform float kerb_width = 0.0;
+uniform vec3 kerb_color : source_color = vec3(0.58, 0.57, 0.54);
+uniform float kerb_rough = 0.92;
+
 // 路面标线（颜色按真实公路取：黄中线 + 白边线）
 uniform vec3 center_line_color : source_color = vec3(0.93, 0.72, 0.10);
 uniform vec3 edge_line_color : source_color = vec3(0.92, 0.92, 0.90);
@@ -115,10 +123,29 @@ void fragment() {
 	vec3 base = mix(road_col, ground_c.rgb, m);
 	float rough = mix(mix(road_rough, asphalt_rough, tarmac), ground_rough, m);
 
+	// --- 1b) 混凝土路缘 ---
+	//
+	// 护墙风格用。柏油外先铺一段混凝土，地面的景色材质从墙那边才开始 ——
+	// 参考图里柏油和草地之间隔着一道混凝土，就是这个。
+	// 宽度 0 时整段跳过（铁栅栏风格：柏油直接接地面）。
+	//
+	// 外沿的淡出放在**带宽之外**：路缘这一段的 ribbon 顶点就在带宽边上，
+	// 淡出要是压在边上，最后 3 cm 会露出地面色 —— 混凝土带就断了一小截。
+	float km = 0.0;
+	if (kerb_width > 0.001) {
+		km = smoothstep(road_half_width - 0.03, road_half_width + 0.03, ao)
+			* (1.0 - smoothstep(road_half_width + kerb_width,
+								 road_half_width + kerb_width + 0.25, ao));
+		base = mix(base, kerb_color, km);
+		rough = mix(rough, kerb_rough, km);
+	}
+
 	// --- 2) 路肩碎石带：路面与地面之间压出一圈浅色带 ---
+	//
+	// 路缘盖住的地方不再画碎石带（否则混凝土上又压一道浅色，像脏了）。
 	float sh_center = road_half_width + 1.4;
 	float sh = 1.0 - smoothstep(0.0, 1.1, abs(ao - sh_center));
-	base = mix(base, shoulder_color, sh * 0.55);
+	base = mix(base, shoulder_color, sh * 0.55 * (1.0 - km));
 
 	// --- 3) 路面标线：中间黄线（分道线）+ 两侧白边线 ---
 	//

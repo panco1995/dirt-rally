@@ -2,7 +2,7 @@ class_name WorldGen
 extends RefCounted
 ## 世界生成：地形网格 / 高度场碰撞 / 赛道带 / 小地图贴图，全部代码生成。
 
-const ROAD_HALF_WIDTH := 4.0      ## 路面平直区半宽
+const ROAD_HALF_WIDTH := TrackPath.ROAD_HALF_WIDTH   ## 路面平直区半宽（唯一出处）
 const ROAD_FEATHER := 15.0        ## 平直区向外过渡到自然地形的距离
 static func height_at(field: TerrainField, path: TrackPath, x: float, z: float) -> float:
 	return _height_at(field, path, x, z)

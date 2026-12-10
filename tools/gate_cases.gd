@@ -43,6 +43,9 @@ static func _expand(m: MapDef, tag: String, is_menu: bool) -> Dictionary:
 		"laps": m.laps,
 		"theme": str(m.theme),
 		"scenery": m.scenery_res(),
+		# 围栏风格：门禁要按地图文件实际配的那一种摆护栏，
+		# 不能自己挑一种默认的 —— 那测的就不是玩家玩的图了。
+		"fence_style": str(m.fence_style),
 	}
 
 

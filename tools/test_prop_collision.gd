@@ -23,6 +23,7 @@ extends SceneTree
 ## 现在 main 建了哪些道具，这里就测哪些。
 const LABELS := {
 	"IronRailings": "铁栅栏",
+	"Walls": "实体围墙",
 	# 群系道具（按群系换，见 Biome.THEMES）
 	"Rocks": "岩石", "Cacti": "仙人掌", "Pines": "松树",
 	"RedRocks": "红岩", "Boulders": "巨石", "SnowRocks": "雪堆",
@@ -46,6 +47,9 @@ var _hit := false
 var _hit_dist := 0.0
 var _seen: Array[String] = []
 var _bad := 0
+## 围栏风格用例临时建的碰撞体（当前这一例的），用完就释放 ——
+## 一次建三种风格的碰撞体会有几千个碰撞形状，Jolt 扛不住。
+var _fence_body: StaticBody3D = null
 
 
 func _initialize() -> void:
@@ -114,6 +118,29 @@ func _collect_cases() -> Array:
 			print("  ✗ %s 登记在类型表里，但一个实例都没撒出来 —— 撒点条件太苛刻" % LABELS.get(nm, nm))
 	if not declared.is_empty():
 		print("  类型表 %d 类 / 实际生成 %d 类" % [declared.size(), out.size()])
+	out.append_array(_fence_cases())
+	return out
+
+
+## 每种围栏风格都要能被撞住 ——
+##
+## 当前这张图只配了**一种**风格（地图文件里的 fence_style），
+## 其余风格没人测过就等于没测：「加了新风格忘了给碰撞体」
+## 是那种悄无声息、玩家开出去才发现的缺陷。
+## 这里把三种风格各摆一遍，各撞一次。
+func _fence_cases() -> Array:
+	var out: Array = []
+	var lib: MaterialLib = _main.get("lib")
+	var path: TrackPath = _main.get("path")
+	var world: Dictionary = _main.get("world")
+	var spots: Dictionary = _main.get("prop_spots")
+	for style: String in PropFactory.FENCE_STYLE_IDS:
+		var spec := PropFactory.fence_spec(style, lib, world["heights"], int(world["res"]),
+			float(world["world_size"]), path)
+		# 这张图正好配了这种风格 → prop_spots 里那一条已经测过，不重复
+		if spots.has(str(spec.get("name", ""))):
+			continue
+		out.append({"style": style, "label": str(spec.get("label", style))})
 	return out
 
 
@@ -137,18 +164,28 @@ func _check_car_mask() -> void:
 ## 搭一个撞击盒，冲向目标道具
 func _start_case() -> void:
 	var spec: Dictionary = _cases[_case]
-	# 道具位置从 main.prop_spots 拿，不能读 MultiMesh：
-	# headless 下 Dummy 渲染服务器不存实例变换，get_instance_transform 恒返回单位变换。
-	var spots: Array = _main.get("prop_spots").get(spec["node"], [])
-	if spots.is_empty():
-		print("  %s: 找不到道具 %s" % [spec["label"], spec["node"]])
-		# _bad 由 _finish_case 统一累加，这里不要再加（否则会重复计数）
-		_finish_case(false)
-		return
+	var dir := DIR
+	if spec.has("style"):
+		# 围栏风格用例：自己摆一遍这种风格，在场里建碰撞体，瞄其中一段
+		var fs := _make_fence_case(str(spec["style"]))
+		if fs.is_empty():
+			print("  %s: 这种风格一段都没摆出来" % spec["label"])
+			_finish_case(false)
+			return
+		_target = fs["target"]
+		dir = fs["dir"]
+	else:
+		# 道具位置从 main.prop_spots 拿，不能读 MultiMesh：
+		# headless 下 Dummy 渲染服务器不存实例变换，get_instance_transform 恒返回单位变换。
+		var spots: Array = _main.get("prop_spots").get(spec["node"], [])
+		if spots.is_empty():
+			print("  %s: 找不到道具 %s" % [spec["label"], spec["node"]])
+			# _bad 由 _finish_case 统一累加，这里不要再加（否则会重复计数）
+			_finish_case(false)
+			return
+		_target = (spots[0] as Transform3D).origin
 
-	_target = (spots[0] as Transform3D).origin
-
-	var start := _target - DIR * START_BACK
+	var start := _target - dir * START_BACK
 	# 高度对齐目标道具的碰撞体中心（道具实例原点）——
 	# 探针只与道具层碰撞，所以不会被地形顶偏，从任何高度都能撞到目标。
 	start.y = _target.y
@@ -172,12 +209,40 @@ func _start_case() -> void:
 	root.add_child(_box)
 	# 必须在入树之后设置 global_position —— 没入树时读它是报错
 	_box.global_position = start
-	_box.linear_velocity = DIR * SPEED
+	_box.linear_velocity = dir * SPEED
 
 	_hit = false
 	_hit_dist = 0.0
 	_seen.clear()
 	_frame = 0
+
+
+## 围栏风格用例：按生产代码摆一遍这种风格，在场里建碰撞体，瞄其中一段。
+##
+## 瞄准方向取「从路心指向围栏」的反方向 —— 从赛道外侧垂直撞上去：
+## 固定方向（+X）撞的话，围栏正好跟撞的方向平行时就会擦过去，
+## 判不出「到底有没有碰撞体」。
+func _make_fence_case(style: String) -> Dictionary:
+	var lib: MaterialLib = _main.get("lib")
+	var path: TrackPath = _main.get("path")
+	var world: Dictionary = _main.get("world")
+	var spec := PropFactory.fence_spec(style, lib, world["heights"], int(world["res"]),
+		float(world["world_size"]), path)
+	var xforms: Array = (spec["place"] as Callable).call()["xforms"]
+	if xforms.is_empty():
+		return {}
+	# 碰撞体走**生产代码**那一套（PropFactory.make_collision_body），
+	# 自己搭一个形状的话，测的就不是玩家撞到的那面墙了。
+	var body := PropFactory.make_collision_body("FenceProbe_" + style, xforms, spec["shape"])
+	root.add_child(body)
+	_fence_body = body
+	var target := (xforms[0] as Transform3D).origin
+	path.nearest(target.x, target.z)
+	var center := path.last_point
+	var outward := Vector3(target.x - center.x, 0.0, target.z - center.z)
+	if outward.length() < 0.01:
+		outward = Vector3(0.0, 0.0, 1.0)
+	return {"target": target, "dir": -outward.normalized()}
 
 
 ## 查撞击盒撞到了谁：撞到非地形的 StaticBody3D 才算「被障碍挡住」
@@ -206,6 +271,10 @@ func _finish_case(ok: bool) -> bool:
 		root.remove_child(_box)
 		_box.queue_free()
 		_box = null
+	if _fence_body != null and is_instance_valid(_fence_body):
+		root.remove_child(_fence_body)
+		_fence_body.queue_free()
+		_fence_body = null
 
 	_case += 1
 	_frame = 0
