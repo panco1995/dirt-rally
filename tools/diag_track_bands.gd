@@ -14,6 +14,15 @@ var ws: float
 
 const Cases := preload("res://tools/gate_cases.gd")
 
+## 分层数值以 road.gdshader 为准：
+##   路面（柏油）  |d| < road_half_width
+##   中间黄线      |d| <= line_width/2（0.075 m）—— 分道线
+##   白边线        |d - (road_half_width - line_width/2)| <= line_width/2
+##   碎石路肩      road_half_width + 1.4 ± 1.1
+##   野地          d >= road_half_width + 0.7（地面贴图淡入结束）
+const LINE_HALF := 0.075
+const STEP := 0.1
+
 
 func _initialize() -> void:
 	var built := Cases.build_world(Cases.menu_case("desert"), MaterialLib.new(20260901))
@@ -24,12 +33,13 @@ func _initialize() -> void:
 	ws = world["world_size"]
 
 	var half := WorldGen.ROAD_HALF_WIDTH
-	var fade := 3.4
-	var edge_c := half + 0.625
-	var sh_c := half + 2.3
+	var fade := 0.7
+	var edge_c := half - LINE_HALF      ## 白边线中心
+	var sh_c := half + 1.4              ## 碎石路肩带中心
 
 	print("=== 赛道横截面（垂直于中心线方向采样）===")
-	print("泥土路面半宽 = %.2f m   边线中心 = %.2f m   路肩中心 = %.2f m" % [half, edge_c, sh_c])
+	print("柏油路面半宽 = %.2f m   白边线中心 = %.2f m   路肩中心 = %.2f m   中间黄线 = 0.00 m" % [
+		half, edge_c, sh_c])
 	print("")
 
 	# 取 6 个采样点做横截面
@@ -43,14 +53,14 @@ func _initialize() -> void:
 	for idx in idxs:
 		var p := path.points[idx]
 		var tan := path.tangent_at(idx)
-		var right := tan.cross(Vector3.UP).normalized()
+		var right := TrackPath.right_of(tan)
 		# 垂直步进，记录 d 的变化
 		var prev_d := -1.0
 		var row := "  截面@%3d: " % idx
 		var prev_band := ""
 		var got := {}
-		for step in 24:
-			var off := float(step) * 0.5
+		for step in 120:
+			var off := float(step) * STEP
 			var q := p + right * off
 			path.nearest(q.x, q.z)
 			var d := path.last_dist
@@ -64,18 +74,17 @@ func _initialize() -> void:
 			if not got.has(band):
 				got[band] = off
 			samples += 1
-		first_edge += float(got["橙"])
-		first_shoulder += float(got["肩"])
-		first_sand += float(got["沙"])
+		first_edge += float(got.get("白", 0.0))
+		first_shoulder += float(got.get("肩", 0.0))
+		first_sand += float(got.get("沙", 0.0))
 		print(row)
 
 	var k := float(idxs.size())
 	print("")
 	print("--- 实测色带边界（6 个截面平均，单位 m）---")
-	print("  泥土路面 : 0.00 ~ %.2f" % (first_edge / k))
-	print("  橙色边线 : %.2f ~ %.2f  (宽 %.2f)" % [first_edge / k, first_shoulder / k, (first_shoulder - first_edge) / k])
-	print("  碎石路肩 : %.2f ~ %.2f  (宽 %.2f)" % [first_shoulder / k, first_sand / k, (first_sand - first_shoulder) / k])
-	print("  沙地     : %.2f ~ 12.00" % (first_sand / k))
+	print("  白边线   : %.2f" % (first_edge / k))
+	print("  碎石路肩 : %.2f" % (first_shoulder / k))
+	print("  野地起点 : %.2f" % (first_sand / k))
 	print("")
 	print("--- 距离场健康度 ---")
 	print("  采样点          : %d" % samples)
@@ -84,16 +93,16 @@ func _initialize() -> void:
 	quit()
 
 
+## 某个横向距离 d 落在哪条色带（数值与 road.gdshader 对齐）
 func _band(d: float, half: float, fade: float, edge_c: float, sh_c: float) -> String:
-	# 分层数值以 terrain.gdshader 为准：橙边线中心 = road_half_width + edge_width × 0.5
-	# = 4.50 m（edge_width = 1.0），实心到 ±0.34、淡出到 ±0.60；
-	# 这里的 edge_c / ±0.425 还是按旧边线宽度取的，中心比 shader 偏 0.125 m。
-	if absf(d - edge_c) <= 0.425:
-		return "橙"
-	if absf(d - sh_c) <= 1.25 and d > half:
-		return "肩"
+	if absf(d) <= LINE_HALF:
+		return "黄"          # 中间分道线
+	if absf(d - edge_c) <= LINE_HALF:
+		return "白"          # 白边线
+	if absf(d - sh_c) <= 1.1 and d > half:
+		return "肩"          # 碎石路肩
 	if d < half:
-		return "泥"
+		return "柏"          # 柏油路面
 	if d >= half + fade:
-		return "沙"
-	return "泥"
+		return "沙"          # 野地
+	return "柏"

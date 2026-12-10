@@ -1206,7 +1206,8 @@ func _build_cars() -> void:
 	player.set_headlights(lights_on)
 	_apply_capability(player, cap)
 	var start_idx := path.start_index
-	var sp := path.points[start_idx]
+	# 靠右行驶：车发在**右车道**（路面中线往右一个车道），不是中线上
+	var sp := path.lane_point(start_idx)
 	var stan := path.tangent_at(start_idx)
 	player.place_on_ground(Vector3(sp.x, 0, sp.z), _place_y(sp.x, sp.z), atan2(-stan.x, -stan.z),
 		path.surface_normal(start_idx))
@@ -1239,7 +1240,8 @@ func _build_cars() -> void:
 		if _is_time_trial():
 			break
 		var idx := _grid_index(i)
-		var ap := path.points[idx]
+		# 靠右行驶：AI 也排在右车道（跟玩家同一条线）
+		var ap := path.lane_point(idx)
 		var atan_val := path.tangent_at(idx)
 		# AI 开玩家没选的那几台车，一台一个车型，场上好认
 		var spec := _ai_car_spec(i)
@@ -1807,7 +1809,7 @@ func _on_checkpoint(_count: int, _total: int) -> void:
 		passed = (passed + GATE_COUNT) % GATE_COUNT
 	if passed >= 0 and passed < _gate_idx.size():
 		var idx := _gate_idx[passed]
-		_last_checkpoint = path.points[idx]
+		_last_checkpoint = path.lane_point(idx)
 		var tan_value := path.tangent_at(idx)
 		_last_yaw = atan2(-tan_value.x, -tan_value.z)
 	# 过了门要给反馈：玩家得知道「这个门算过了」。
@@ -1874,7 +1876,8 @@ func _restart() -> void:
 	_set_gate_highlight(0)
 	var start_idx := path.start_index
 	_player_idx = 0
-	var sp := path.points[start_idx]
+	# 靠右行驶：车发在**右车道**（路面中线往右一个车道），不是中线上
+	var sp := path.lane_point(start_idx)
 	var stan := path.tangent_at(start_idx)
 	player.place_on_ground(Vector3(sp.x, 0, sp.z), _place_y(sp.x, sp.z), atan2(-stan.x, -stan.z),
 		path.surface_normal(start_idx))
@@ -1883,7 +1886,8 @@ func _restart() -> void:
 	player.park()
 	for i in ai_cars.size():
 		var idx := _grid_index(i)
-		var ap := path.points[idx]
+		# 靠右行驶：AI 也排在右车道（跟玩家同一条线）
+		var ap := path.lane_point(idx)
 		var atan_val := path.tangent_at(idx)
 		ai_cars[i].place_on_ground(Vector3(ap.x, 0, ap.z), _place_y(ap.x, ap.z), atan2(-atan_val.x, -atan_val.z),
 			path.surface_normal(idx))

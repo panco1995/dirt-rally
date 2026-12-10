@@ -114,12 +114,12 @@ func _init(seed_v: int = 20260901, p_theme_id: String = Biome.DESERT) -> void:
 		rname = "dirt"
 		road_tex = _load_tex("raw_dirt_albedo.png")
 		road_nrm = _load_tex("raw_dirt_normal.png")
-	# 柏油：高速段铺它，跟土路按弯道半径混合（见 RoadMesh._surface_mask）。
+	# 柏油：路面本体全线用它（不再按弯道半径混材质，见 road.gdshader）。
 	# 柏油是全场统一的 —— 不按群系分。
 	asphalt_tex = _load_tex("raw_asphalt_albedo.png")
 	asphalt_nrm = _load_tex("raw_asphalt_normal.png")
 	if asphalt_tex == null:
-		# 没有柏油素材就全走土路（权重会被材质层降下来，见 road.gdshader）
+		# 没有柏油素材就全走土路（材质层把权重降下来，见 road.gdshader）
 		push_warning("柏油贴图缺失，路面退回全土路（跑 tools/pack_terrain3d_textures.py 生成）")
 
 	rock = _pbr(TextureGen.rock_set(128, seed_v + 11))
@@ -159,7 +159,6 @@ func _init(seed_v: int = 20260901, p_theme_id: String = Biome.DESERT) -> void:
 	road_mat.set_shader_parameter("asphalt_mix", 1.0 if asphalt_tex != null else 0.0)
 	road_mat.set_shader_parameter("ground_scale", ground_uv_scale)
 	road_mat.set_shader_parameter("shoulder_color", theme.get("shoulder", Color(0.80, 0.75, 0.60)))
-	road_mat.set_shader_parameter("edge_color", theme.get("edge", Color(0.96, 0.42, 0.07)))
 	road_mat.set_shader_parameter("road_rough", float(theme.get("road_rough", 0.86)))
 	road_mat.set_shader_parameter("asphalt_rough", float(theme.get("asphalt_rough", 0.58)))
 	road_mat.set_shader_parameter("ground_rough", float(theme.get("ground_rough", 0.97)))

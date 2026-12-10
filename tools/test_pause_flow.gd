@@ -270,8 +270,10 @@ func _verify_restarted() -> void:
 			race.race_time, race.completed_laps, race.next_gate])
 		return
 	# 车要回到起点
+	# ⚠️ 起点是**右车道**上的那个点（靠右行驶，见 TrackPath.lane_point），
+	#    不是赛道中线 —— 拿中线比会差整整一个车道（2 m）。
 	var start_idx := _main.path.start_index
-	var sp := _main.path.points[start_idx]
+	var sp := _main.path.lane_point(start_idx)
 	var p := _main.player.global_position
 	if Vector2(p.x - sp.x, p.z - sp.z).length() > 1.0:
 		_fail("重新开始之后车没回起点：%s（起点 %s）" % [str(p), str(sp)])

@@ -61,7 +61,7 @@ func _initialize() -> void:
 func _check_textures(fails: Array[String]) -> void:
 	print("--- 贴图 ---")
 	var lib := MaterialLib.new(SEED)
-	for pair in [["地面", lib.ground_tex], ["路面", lib.road_tex]]:
+	for pair in [["地面", lib.ground_tex], ["路面", lib.asphalt_tex]]:
 		var tex: Texture2D = pair[1]
 		if tex == null:
 			fails.append("%s贴图没加载到" % pair[0])
@@ -262,58 +262,41 @@ func _check_winding(arrays: Array, fails: Array[String]) -> void:
 		fails.append("有 %d 个顶点的法线朝下（光照会反）" % bad_n)
 
 
-## 6) 柏油权重（UV2.x）：高速直道铺柏油，弯道和越野支线留土路。
+## 6) 路面材质：全线统一柏油。
 ##
-## 判据按**弯道半径**核对，而不是「看起来对不对」：
-##   * 半径 ≥ ASPHALT_R_HI 的采样点（真直道）→ 权重必须高
-##   * 半径 ≤ ASPHALT_R_LO 的采样点（急弯）→ 权重必须低
-##   * 分叉（岔出去的越野支线）→ 全程低权重
-## 权重超界（不在 0~1）也要判红：那会让着色器 clamp 出硬边。
+## 以前这里是「高速直道铺柏油、弯道和越野支线留土路」（UV2.x 是逐点权重）。
+## 现在路面是**一整条柏油路**，UV2.x 恒为 1 ——
+## 这条检查就是守着「别又有人把逐点混合加回来」：
+## 一旦混回来，直道和弯道的贴图会变回两种，路面看起来像两截路拼的。
 func _check_asphalt(arrays: Array, path: TrackPath, lib: MaterialLib, fails: Array[String]) -> void:
-	print("--- 柏油权重 ---")
+	print("--- 路面材质 ---")
 	var uv2: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV2]
 	var row := RoadMesh.OFFSETS.size()
 	var n := path.sample_count
-	var bad_range := 0
-	var s_sum := 0.0
-	var s_cnt := 0
-	var c_sum := 0.0
-	var c_cnt := 0
-	for i in n:
-		var m := uv2[i * row].x
-		if m < -0.001 or m > 1.001:
-			bad_range += 1
-		var r := path.radius_profile[i]
-		if r >= TrackPath.ASPHALT_R_HI:
-			s_sum += m
-			s_cnt += 1
-		elif r <= TrackPath.ASPHALT_R_LO:
-			c_sum += m
-			c_cnt += 1
-	var straight := s_sum / float(maxi(s_cnt, 1))
-	var corner := c_sum / float(maxi(c_cnt, 1))
+	var bad_weight := 0
 	# 分叉：从主线的顶点数往后
 	var base := n * row
-	var b_max := 0.0
+	var b_bad := 0
 	var b_cnt := 0
 	for e: TrackPath.Edge in path.branches:
 		var m2 := e.points.size() * row
 		for k in m2:
-			b_max = maxf(b_max, uv2[base + k].x)
+			if absf(uv2[base + k].x - 1.0) > 0.001:
+				b_bad += 1
 			b_cnt += 1
 		base += m2
-	print("  直道平均权重 %.3f（%d 点）   急弯平均权重 %.3f（%d 点）   分叉最高权重 %.3f（%d 点）" % [
-		straight, s_cnt, corner, c_cnt, b_max, b_cnt])
-	if bad_range > 0:
-		fails.append("有 %d 个顶点的柏油权重不在 0~1 之间" % bad_range)
-	if straight < 0.60:
-		fails.append("高速直道的柏油权重只有 %.3f，直道没有铺上柏油" % straight)
-	if corner > 0.40:
-		fails.append("急弯的柏油权重有 %.3f，弯道应该留土路" % corner)
-	if b_max > 0.50:
-		fails.append("分叉（越野支线）的柏油权重最高到 %.3f，支线不该铺柏油" % b_max)
+	for i in n:
+		for k in row:
+			if absf(uv2[i * row + k].x - 1.0) > 0.001:
+				bad_weight += 1
+	print("  主线权重≠1 的顶点 %d 个   分叉权重≠1 的顶点 %d 个（共 %d）" % [
+		bad_weight, b_bad, b_cnt])
+	if bad_weight > 0:
+		fails.append("有 %d 个主线路面顶点的材质权重不是 1 —— 路面又变回逐点混合了" % bad_weight)
+	if b_bad > 0:
+		fails.append("有 %d 个分叉路面顶点的材质权重不是 1（支线也该是柏油）" % b_bad)
 	if lib.asphalt_tex == null:
-		fails.append("柏油贴图没加载到，高速段会退回全土路")
+		fails.append("柏油贴图没加载到，路面会退回全土路")
 
 
 ## 横向偏移对应的列号

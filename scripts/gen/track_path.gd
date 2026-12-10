@@ -154,27 +154,25 @@ const ROAD_BLEND_HALF := 18.0
 const PROFILE_LOOK_M := 18.0     ## 半径估计的基线弧长（米）
 const PROFILE_SMOOTH := 5        ## 半径剖面平滑窗口半径（采样点）
 
-## ── 路面材质混合：高速段柏油，弯道与越野支线留土路 ──
+## ── 路面：全线一条普通公路 ──
 ##
-## 判据是**平面曲率半径**（弯道半径）：
-##   半径大 = 几乎不拐 = 高速直道 → 铺柏油
-##   半径小 = 急弯 → 留土路（柏油弯道抓地反而不如土路）
-## NFS6 那种「高速环线 + 越野支线」的结构就是这么来的：
-##   主线的长直道是柏油高速路，弯道和岔出去的近道是土路。
+## 以前是「高速段柏油、弯道与越野支线留土路」，判据是弯道半径。
+## 现在路面**全线统一成柏油**，那套权重表删掉了 ——
+## 一条路一会儿柏油一会儿土，看起来像两截路拼的。
 ##
-## ⚠️ 这份权重是**视觉和物理共用的同一份数据**：
-##   路面 ribbon 把它写进 UV2.x 给着色器混材质，
-##   轮胎也按它插值摩擦系数（见 surface_weight_at）。
-##   写成两份的话，早晚会出现「看着是柏油、踩着是土路」。
-const ASPHALT_R_LO := 90.0    ## 半径小于这个值：纯土路
-const ASPHALT_R_HI := 200.0   ## 半径大于这个值：纯柏油
-## 沿赛道抹一遍的窗口（采样点）：1.34 m 一格 → ±20 点 ≈ ±27 m。
-## 没有这一遍的话「直道→弯道」会是一条硬边，真实道路不会那样。
-const ASPHALT_SMOOTH_SAMPLES := 20
-## 路面平直区半宽（米）：柏油只铺在路面范围内，路肩（4~7 m）算土路。
+## 现在只分两种：路面上（柏油）和路面外（野地 / 路肩）。
+## 视觉（路面着色器）和物理（轮胎摩擦）读的是同一条边界，见 surface_weight_at。
+##
+## 路面平直区半宽（米）：路面之外（4~7 m 的路肩）算野地，抓地按土路算。
 ## ⚠️ 必须跟 RoadMesh.HALF_WIDTH / WorldGen.ROAD_HALF_WIDTH 一致（都是 4.0），
 ##    门禁 test_surface_grip 会核对这三者相等。
 const ROAD_HALF_WIDTH := 4.0
+
+## ── 靠右行驶 ──
+##
+## 路面中线是**分道线**（黄色实线），车全走它右边那条车道。
+## 路面半宽 4 m → 一条车道 4 m → 车道中心在中线右侧 2 m。
+const RIGHT_LANE_OFFSET := 2.0
 
 
 ## 一条边（分叉用；主线的数据直接放在 TrackPath 的成员上）
@@ -194,9 +192,15 @@ var sample_count := 0
 var total_length := 0.0
 var radius_profile := PackedFloat32Array()  ## 主线每个采样点的局部弯道半径（米）
 var grade_profile := PackedFloat32Array()   ## 主线每个采样点的纵向坡度（dy/ds）
-## 主线每个采样点的柏油权重（0 = 土路，1 = 柏油）。
-## 视觉（路面 UV2.x）和物理（轮胎摩擦）读的是同一份，见 surface_weight_at。
-var surface_mask := PackedFloat32Array()
+## 测试钩子：把路面权重整体强制成某个值（1 = 全柏油，0 = 全野地）。
+## -1 = 按实际位置算（正常运行永远是 -1）。
+##
+## 为什么需要它：门禁要测的是「同样的转向，柏油摩擦的极限比野地高」。
+## 而这条 8 m 宽的赛道上做不了持续饱和的转弯 ——
+## 满舵时车 0.5 秒就开出路肩（实测第 24 帧权重就掉到 0.5），
+## 之后测到的其实是野地。旧门禁靠直接改写权重表实现这件事，
+## 权重表没了就留一个明确的开关（只给 tools/test_surface_grip.gd 用）。
+var surface_force := -1.0
 var branches: Array[Edge] = []
 ## 跳板：{edge, start, lip, length}。edge 0 = 主线，k+1 = 第 k 条分叉
 var jumps: Array[Dictionary] = []
@@ -315,9 +319,6 @@ static func generate(spec: Dictionary) -> TrackPath:
 	for i in n:
 		tp.points[i] = Vector3(m2[i].x, 0.0, m2[i].y)
 	tp.radius_profile = build_profiles_for(tp.points, is_closed, tp.total_length)[0]
-	# 柏油权重：按弯道半径算，再沿赛道抹一遍。
-	# 必须在 radius_profile 之后 —— 权重就是从半径剖面来的。
-	tp.surface_mask = _surface_mask(tp.radius_profile, n, is_closed)
 	# 发车格 / 起跑线：闭合环在 0 号点前后；单圈留出终点前的缓冲
 	tp.line_index = 0 if is_closed else mini(34, n - 1)
 	tp.start_index = (n - 8) % n if is_closed else mini(12, n - 1)
@@ -486,7 +487,10 @@ func build_route(take: Dictionary = {}) -> TrackRoute:
 	var res := _resample3(dense, dense_main, SAMPLE_SPACING, closed, float(n))
 	var r := TrackRoute.new()
 	r.closed = closed
-	r.points = res[0]
+	# 靠右行驶：路线整体往右挪一个车道。
+	# 挪完再算长度和剖面 —— 右车道的弯道半径跟中线差 ±2 m，
+	# 速度剖面必须按**真正要走的那条线**算，否则弯里会算快。
+	r.points = shift_right(res[0], closed)
 	r.main_index = res[1]
 	r.sample_count = r.points.size()
 	r.total_length = _polyline_length3(r.points, closed)
@@ -2334,47 +2338,22 @@ func nearest(x: float, z: float) -> void:
 		_set_last(best_i, best)
 
 
-## 每个采样点的柏油权重（0 = 土路，1 = 柏油）。
+## 某个世界坐标处的「在路面上」权重（0 = 野地，1 = 路面）。
 ##
-## 两步：先按半径算出「这一段有多直」，再沿赛道做一次滑动平均，
-## 让材质在直道与弯道之间**渐变**过去，而不是一刀切。
-static func _surface_mask(radius: PackedFloat32Array, n: int, closed_loop: bool) -> PackedFloat32Array:
-	var raw := PackedFloat32Array()
-	raw.resize(n)
-	for i in n:
-		var r := radius[i] if i < radius.size() else 0.0
-		raw[i] = smoothstep(ASPHALT_R_LO, ASPHALT_R_HI, r)
-	var win := ASPHALT_SMOOTH_SAMPLES
-	var out := PackedFloat32Array()
-	out.resize(n)
-	for i in n:
-		var acc := 0.0
-		var cnt := 0
-		for k in range(-win, win + 1):
-			var j := i + k
-			if closed_loop:
-				j = (j + n) % n
-			elif j < 0 or j >= n:
-				continue
-			acc += raw[j]
-			cnt += 1
-		out[i] = acc / float(maxi(cnt, 1))
-	return out
-
-
-## 某个世界坐标处的柏油权重（0 = 土路，1 = 柏油）。
-##
-## 视觉和物理走的是**同一个函数**：
-##   路面 ribbon 把 surface_mask 写进 UV2.x，着色器据此混柏油/土路贴图；
+## 视觉和物理走的是**同一条边界**：
+##   路面着色器按「横向偏移 |lateral| ≤ road_half_width」画柏油，
 ##   轮胎按这个权重插值摩擦系数（见 car.gd 的 _update_surface_grip）。
 ## 所以「看着是柏油」和「踩着是柏油」永远是同一件事。
 ##
-## 横向也算进去：路面宽度之外（路肩、路外）不是柏油 ——
-## 边界跟着色器里 `smoothstep(road_half_width, road_half_width + 0.7, |lateral|)`
-## 是同一条，路面边缘不会出现「柏油到一半突然变土路」。
+## 边界在路面宽度之外 0.7 m 内淡出，跟着色器里
+## `smoothstep(road_half_width, road_half_width + 0.7, |lateral|)` 是同一条，
+## 路面边缘不会出现「柏油到一半突然变土路」。
+##
+## 主线和分叉一视同仁：路面全线统一成柏油，支线不再是土路。
 func surface_weight_at(x: float, z: float) -> float:
-	if surface_mask.is_empty():
-		return 0.0
+	# 测试钩子：整体强制（见 surface_force 的注释）。正常运行时是 -1，走下面的查询。
+	if surface_force >= 0.0:
+		return surface_force
 	# 最近点查询的结果是**共享状态**（last_* 是成员变量）。
 	# 这里用完就还原，免得把别处的查询结果冲掉
 	# （tire_marks / hud / main 的进度查询都靠它）。
@@ -2385,13 +2364,10 @@ func surface_weight_at(x: float, z: float) -> float:
 	var s_qx := _qx
 	var s_qz := _qz
 	nearest(x, z)
+	# 离任何一条边（主线或分叉）都够远 → 不在路面上
 	var out := 0.0
-	if last_index >= 0 and last_edge == 0:
-		# 主线：按该采样点的柏油权重
-		var i := clampi(last_local, 0, surface_mask.size() - 1)
-		# 横向：路面宽度之外（路肩、路外）不是柏油
-		out = surface_mask[i] * (1.0 - smoothstep(ROAD_HALF_WIDTH, ROAD_HALF_WIDTH + 0.7, last_dist))
-	# 分叉（越野支线）全程土路；离赛道太远也查不到 → 保持 0
+	if last_index >= 0:
+		out = 1.0 - smoothstep(ROAD_HALF_WIDTH, ROAD_HALF_WIDTH + 0.7, last_dist)
 	last_index = s_index
 	last_edge = s_edge
 	last_local = s_local
@@ -2691,6 +2667,43 @@ func _arc_of(edge: int, pos: float) -> float:
 ## 沿线方向的前进向量（XZ 平面，主线）
 func tangent_at(index: int) -> Vector3:
 	return _tangent3(points, closed, index)
+
+
+## 行驶方向的**水平右向量**。
+##
+## 「右」按 Godot 的车体约定算：车头朝 -Z 时右手边是 +X。
+## 推导：右 = 前方向 × 上（(fx,0,fz) × (0,1,0) = (-fz, 0, fx)）。
+## 跟 AIDriver._probe_blocker 里的 right 是同一个算法 —— 两处必须一致，
+## 否则「靠右」在 AI 那边和在发车那边会差个方向。
+static func right_of(dir: Vector3) -> Vector3:
+	var r := Vector3(-dir.z, 0.0, dir.x)
+	if r.length_squared() < 1e-6:
+		return Vector3.RIGHT
+	return r.normalized()
+
+
+## 主线上某个采样点**靠右车道中心**的位置（中线往右挪 RIGHT_LANE_OFFSET）。
+##
+## 发车、复位、跳板这些「车该待的地方」都用它 —— 靠右行驶不是只在 AI 那里
+## 挪一下，整条链路（车怎么发、往哪复位）都得在同一条车道上。
+func lane_point(index: int) -> Vector3:
+	if points.is_empty():
+		return Vector3.ZERO
+	var i := clampi(index, 0, points.size() - 1)
+	return points[i] + right_of(tangent_at(i)) * RIGHT_LANE_OFFSET
+
+
+## 把一条折线整体往「右」挪 RIGHT_LANE_OFFSET 米。
+##
+## 用来把 AI 走的那条路线推到右车道：
+## 路线（TrackRoute）是 AI 真正追的那条线，挪过去「靠右行驶」就是自带的，
+## AI 代码里不用再写一套横向偏移 —— 寻线、速度剖面、救援复位全都跟着挪。
+static func shift_right(pts: PackedVector3Array, closed_loop: bool) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	out.resize(pts.size())
+	for i in pts.size():
+		out[i] = pts[i] + right_of(_tangent3(pts, closed_loop, i)) * RIGHT_LANE_OFFSET
+	return out
 
 
 ## 某条边上的前进向量（XZ 平面）

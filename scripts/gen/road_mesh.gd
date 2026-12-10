@@ -28,18 +28,14 @@ const LIFT := 0.05
 ## 横向顶点位置（米，带符号）：路面边缘、路肩中点、路肩外沿
 const OFFSETS := [-7.0, -5.5, -4.0, 0.0, 4.0, 5.5, 7.0]
 
-## ── 路面材质混合：高速段柏油，弯道与越野支线留土路 ──
+## ── 路面材质：全线统一柏油 ──
 ##
-## 权重在 **TrackPath** 里算（见 TrackPath._surface_mask / ASPHALT_R_*）：
-## 判据是**平面曲率半径**（弯道半径）——
-##   半径大 = 几乎不拐 = 高速直道 → 铺柏油
-##   半径小 = 急弯 → 留土路（柏油弯道抓地反而不如土路）
-## NFS6 那种「高速环线 + 越野支线」的结构就是这么来的：
-##   主线的长直道是柏油高速路，弯道和岔出去的近道是土路。
+## 以前是「高速段柏油、弯道与越野支线留土路」，权重按弯道半径算。
+## 现在一条路就是一条普通柏油路 —— 视觉统一，抓地力也跟着统一
+## （见 TrackPath.surface_weight_at：路面内柏油、路面外野地）。
 ##
-## ⚠️ 权重存在 TrackPath.surface_mask 里，**不是这里算的** ——
-##   轮胎插值摩擦系数也要用它（TrackPath.surface_weight_at），
-##   两边共用一份才不会出现「看着是柏油、踩着是土路」。
+## 路面标线（中线黄线 + 两侧白边线）由着色器按横向偏移画，
+## 不需要额外贴图，也不需要在这里多铺几排顶点。
 
 
 ## 生成路面网格。
@@ -56,10 +52,8 @@ static func build(path: TrackPath, heights: PackedFloat32Array, res: int,
 	# --- 主线 ---
 	var n := path.sample_count
 	if n >= 2:
-		# 柏油权重直接用 TrackPath 算好的那份（轮胎插值摩擦也用它）
-		var main_mask := path.surface_mask
 		_append_edge(path, path.total_length, 0.0, path.points, path.grade_profile,
-			true, main_mask, heights, res, world_size, verts, norms, uvs, uv2, idx)
+			true, heights, res, world_size, verts, norms, uvs, uv2, idx)
 
 	# --- 分叉 ---
 	#
@@ -75,17 +69,8 @@ static func build(path: TrackPath, heights: PackedFloat32Array, res: int,
 			continue
 		var base_arc := path.total_length * float(e.from_idx) / float(maxi(n, 1))
 		var blen := e.length if e.length > 0.0 else _poly_length(e.points)
-		# 分叉是抄近道的**越野支线**，全程土路。
-		#
-		# ⚠️ 不能按分叉自己的半径算：岔路是一段弦，两端的曲率算出来是 0
-		# （半径无穷大）→ 按半径算会得到满权重的柏油，
-		# 于是「切弯近道」反而变成一条柏油路，跟越野支线的设定相反。
-		# 轮胎那边也一样（TrackPath.surface_weight_at 对分叉直接返回 0）。
-		var bm := PackedFloat32Array()
-		bm.resize(e.points.size())
-		bm.fill(0.0)
 		_append_edge(path, blen, base_arc, e.points, e.grade,
-			false, bm, heights, res, world_size, verts, norms, uvs, uv2, idx)
+			false, heights, res, world_size, verts, norms, uvs, uv2, idx)
 
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
@@ -114,10 +99,9 @@ static func build(path: TrackPath, heights: PackedFloat32Array, res: int,
 ##
 ## arc_len = 这条边**自己的**长度（里程推进的速率；分叉要用分叉自己的长度）
 ## arc0   = 这条边起点的全局里程（分叉 = 岔出点的主线里程）
-## mask   = 每个采样点的柏油权重（0 = 土路，1 = 柏油），见 TrackPath.surface_mask
 static func _append_edge(path: TrackPath, arc_len: float, arc0: float,
 		pts: PackedVector3Array,
-		grade: PackedFloat32Array, closed: bool, mask: PackedFloat32Array,
+		grade: PackedFloat32Array, closed: bool,
 		heights: PackedFloat32Array, res: int, world_size: float,
 		verts: PackedVector3Array, norms: PackedVector3Array,
 		uvs: PackedVector2Array, uv2: PackedVector2Array,
@@ -151,7 +135,6 @@ static func _append_edge(path: TrackPath, arc_len: float, arc0: float,
 		var ang := TAU * arc / denom
 		var cs := cos(ang)
 		var sn := sin(ang)
-		var tarmac := mask[i] if i < mask.size() else 0.0
 		for k in row:
 			var off: float = OFFSETS[k]
 			var wp := p + right * off
@@ -166,9 +149,9 @@ static func _append_edge(path: TrackPath, arc_len: float, arc0: float,
 			# 赛道空间 UV：
 			#   UV.x         = 横向偏移（米，带符号）
 			#   (UV.y,UV2.y) = 沿赛道里程的单位圆编码
-			#   UV2.x        = 柏油权重（0 = 土路，1 = 柏油）
+			#   UV2.x        = 恒为 1（全线柏油，不再逐点混材质）
 			uvs.append(Vector2(off, cs))
-			uv2.append(Vector2(tarmac, sn))
+			uv2.append(Vector2(1.0, sn))
 
 	# 索引：相邻两行连三角带
 	#

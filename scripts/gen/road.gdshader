@@ -8,7 +8,7 @@ render_mode diffuse_burley, specular_schlick_ggx;
 // 沿世界坐标投影的话，赛道一拐弯纹理就相对车身拧动。
 //
 // 横向分带（UV.x = 到赛道中心线的横向偏移，单位米）：
-//   |x| <= road_half_width      路面：赛道空间 UV 采样路面贴图
+//   |x| <= road_half_width      路面：赛道空间 UV 采样路面贴图（柏油）
 //   road_half_width < |x|       路肩：世界坐标 UV 采样地面贴图
 //
 // ⚠️ 路肩的世界坐标 UV 必须跟 Terrain3D 的公式**一字不差**：
@@ -16,14 +16,15 @@ render_mode diffuse_burley, specular_schlick_ggx;
 //   （见 addons/terrain_3d/extras/shaders/lightweight.gdshader）
 // 否则路肩外沿会出现一条纹理错位的接缝。
 //
-// 路面本身是**两种材质混出来的**（NFS6 式「高速环线 + 越野支线」）：
-//   UV2.x = 柏油权重（0 = 土路，1 = 柏油）
-//   权重由 RoadMesh 按**弯道半径**算出来：直道是柏油，弯道和岔路是土路。
+// 路面本身是**一整条柏油路**（不再是「直道柏油 + 弯道土路」的混合）。
+// 路面标线按横向偏移直接画在着色器里：
+//   中间黄线（实线）—— 路面中线就是分道线，车全走它右边那条车道
+//   两侧白边线     —— 路面边缘，标出路的边界
 
-uniform sampler2D road_tex : source_color, filter_linear_mipmap, repeat_enable;      // 土路
-uniform sampler2D asphalt_tex : source_color, filter_linear_mipmap, repeat_enable;   // 柏油
+uniform sampler2D road_tex : source_color, filter_linear_mipmap, repeat_enable;      // 柏油缺失时的备用土路
+uniform sampler2D asphalt_tex : source_color, filter_linear_mipmap, repeat_enable;   // 路面本体：柏油
 uniform sampler2D ground_tex : source_color, filter_linear_mipmap, repeat_enable;
-uniform sampler2D road_nrm : filter_linear_mipmap, repeat_enable;      // 土路细节法线
+uniform sampler2D road_nrm : filter_linear_mipmap, repeat_enable;      // 备用土路细节法线
 uniform sampler2D asphalt_nrm : filter_linear_mipmap, repeat_enable;   // 柏油细节法线
 
 uniform float road_scale = 0.12;     // 路面贴图：每米重复几块
@@ -34,14 +35,20 @@ uniform float road_rough = 0.86;
 uniform float asphalt_rough = 0.58;
 uniform float ground_rough = 0.97;
 uniform float specular_amount = 0.08;
-// 柏油总开关：素材缺失时置 0，权重归零 → 全走土路（否则空采样器会画出白路）
+// 柏油总开关：素材缺失时置 0 → 全走土路（否则空采样器会画出白路）
 uniform float asphalt_mix = 1.0;
 
-// 路肩碎石带 / 赛道边线
+// 路肩碎石带
 uniform vec3 shoulder_color : source_color = vec3(0.80, 0.75, 0.60);
-uniform vec3 edge_color : source_color = vec3(0.96, 0.42, 0.07);
-uniform float edge_width = 1.0;
-uniform float edge_strength = 0.88;
+
+// 路面标线（颜色按真实公路取：黄中线 + 白边线）
+uniform vec3 center_line_color : source_color = vec3(0.93, 0.72, 0.10);
+uniform vec3 edge_line_color : source_color = vec3(0.92, 0.92, 0.90);
+uniform float line_width = 0.15;         // 标线宽度（米）：真实公路 10~15 cm
+uniform float line_strength = 0.95;      // 标线的不透明度
+// 标线离远处要淡出：15 cm 宽的线在远处会闪（一个像素宽，采样点跳来跳去）
+uniform float line_fade_start = 90.0;
+uniform float line_fade_end = 220.0;
 
 // 细节法线的世界坐标尺度（路面 / 地面各一张法线，混着用）
 uniform float detail_scale = 0.15;
@@ -89,7 +96,8 @@ void fragment() {
 	float view_dist = length((VIEW_MATRIX * vec4(wpos, 1.0)).xyz);
 	float lateral = UV.x;            // 横向偏移（米，带符号）
 	float ao = abs(lateral);
-	float tarmac = clamp(UV2.x, 0.0, 1.0) * clamp(asphalt_mix, 0.0, 1.0);   // 柏油权重
+	// 路面材质：全线统一柏油（asphalt_mix 是素材缺失时的总开关）
+	float tarmac = clamp(asphalt_mix, 0.0, 1.0);
 
 	// --- 1) 路面 / 路肩 ---
 	vec2 tuv;
@@ -112,12 +120,19 @@ void fragment() {
 	float sh = 1.0 - smoothstep(0.0, 1.1, abs(ao - sh_center));
 	base = mix(base, shoulder_color, sh * 0.55);
 
-	// --- 3) 橙色连续边线：赛道内外两侧各一条，画出明确边界 ---
-	float e_center = road_half_width + edge_width * 0.5;
-	float e = 1.0 - smoothstep(edge_width * 0.34, edge_width * 0.60, abs(ao - e_center));
-	// 远处边线过窄会闪烁，随距离淡出（远处靠旗帜 / 围栏提供方位）
-	float fade = 1.0 - smoothstep(70.0, 150.0, view_dist);
-	base = mix(base, edge_color, e * edge_strength * fade);
+	// --- 3) 路面标线：中间黄线（分道线）+ 两侧白边线 ---
+	//
+	// 靠右行驶：中间线把路分成两条车道，车走右边那条。
+	// 黄线画在路面正中间（横向偏移 0），白边线画在路面边缘内侧一点。
+	// 远处淡出：15 cm 宽的线在远处只有一个像素宽，不淡出会闪成虚线。
+	float lf = 1.0 - smoothstep(line_fade_start, line_fade_end, view_dist);
+	float half_w = line_width * 0.5;
+	// 中间黄线
+	float cy = 1.0 - smoothstep(half_w, half_w * 1.6, abs(lateral));
+	// 白边线：在路面边缘（road_half_width）内侧 half_w 处
+	float ex = 1.0 - smoothstep(half_w, half_w * 1.6, abs(ao - (road_half_width - half_w)));
+	base = mix(base, center_line_color, cy * line_strength * lf);
+	base = mix(base, edge_line_color, ex * line_strength * lf);
 
 	ALBEDO = base;
 

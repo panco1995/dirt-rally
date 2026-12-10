@@ -27,7 +27,7 @@ const MEADOW := "meadow"   ## 草原：草地 + 松林 + 湿润的绿调
 ##   ground_scale     地面贴图每米重复的块数（越大纹理越碎）
 ##   road_scale       路面贴图每米重复的块数
 ##   vertex_low/high  地形顶点色：低处 / 高处的色偏（主色还是贴图给）
-##   shoulder / edge  路肩碎石带、赛道边线的颜色
+##   shoulder        路肩碎石带的颜色
 ##   road_rough       路面粗糙度（被碾实的路面更光）
 ##   ground_rough     地面粗糙度
 ##   specular         高光强度
@@ -48,7 +48,7 @@ const THEMES := {
 		"ground": "sand", "road": "dirt",
 		"ground_scale": 0.08, "road_scale": 0.12,
 		"vertex_low": Color(0.98, 0.92, 0.84), "vertex_high": Color(0.80, 0.82, 0.90),
-		"shoulder": Color(0.80, 0.75, 0.60), "edge": Color(0.96, 0.42, 0.07),
+		"shoulder": Color(0.80, 0.75, 0.60),
 		"road_rough": 0.86, "ground_rough": 0.97, "specular": 0.08, "detail": 0.50,
 		"dust": Color(0.86, 0.74, 0.54, 0.26), "tire": Color(0.115, 0.075, 0.048),
 		"props": ["rocks", "cacti"],
@@ -71,7 +71,7 @@ const THEMES := {
 		"ground": "redrock", "road": "red_dirt",
 		"ground_scale": 0.07, "road_scale": 0.12,
 		"vertex_low": Color(1.00, 0.86, 0.74), "vertex_high": Color(0.84, 0.62, 0.52),
-		"shoulder": Color(0.72, 0.46, 0.34), "edge": Color(0.96, 0.42, 0.07),
+		"shoulder": Color(0.72, 0.46, 0.34),
 		"road_rough": 0.88, "ground_rough": 0.95, "specular": 0.07, "detail": 0.55,
 		"dust": Color(0.80, 0.52, 0.36, 0.26), "tire": Color(0.14, 0.07, 0.05),
 		"props": ["redrocks", "boulders"],
@@ -95,7 +95,7 @@ const THEMES := {
 		"ground": "snow", "road": "snow_road",
 		"ground_scale": 0.06, "road_scale": 0.10,
 		"vertex_low": Color(0.97, 0.99, 1.00), "vertex_high": Color(0.80, 0.87, 1.00),
-		"shoulder": Color(0.88, 0.92, 0.98), "edge": Color(0.98, 0.48, 0.08),
+		"shoulder": Color(0.88, 0.92, 0.98),
 		"road_rough": 0.72, "ground_rough": 0.90, "specular": 0.12, "detail": 0.40,
 		"dust": Color(0.95, 0.97, 1.00, 0.30), "tire": Color(0.30, 0.36, 0.46),
 		"props": ["pines", "snowrocks"],
@@ -118,7 +118,7 @@ const THEMES := {
 		"ground": "grass", "road": "dirt",
 		"ground_scale": 0.10, "road_scale": 0.12,
 		"vertex_low": Color(0.94, 1.00, 0.88), "vertex_high": Color(0.72, 0.86, 0.70),
-		"shoulder": Color(0.66, 0.62, 0.42), "edge": Color(0.96, 0.42, 0.07),
+		"shoulder": Color(0.66, 0.62, 0.42),
 		"road_rough": 0.84, "ground_rough": 0.96, "specular": 0.09, "detail": 0.50,
 		"dust": Color(0.66, 0.56, 0.38, 0.24), "tire": Color(0.10, 0.08, 0.05),
 		"props": ["pines", "bushes", "rocks"],
