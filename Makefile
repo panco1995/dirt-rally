@@ -51,6 +51,7 @@ GATES := \
 	test_race \
 	test_prop_collision \
 	test_prop_slope \
+	test_wheel_grip \
 	test_audio \
 	test_menu \
 	test_menu_flow \
@@ -231,6 +232,10 @@ test_mesh_winding:
 # 跳板弹道门禁：落点必须和解析解一致（数值解算错不会报错，只会默默放错跳板）。
 test_jump_ballistic:
 	@$(call RUN_GATE,test_jump_ballistic,)
+
+# 车轮抓地门禁：轮胎射线必须能打到道具层（跳板），坡上必须有轮胎着地。
+test_wheel_grip:
+	@$(call RUN_GATE,test_wheel_grip,--fixed-fps 60)
 
 # 车辆稳定性门禁：手刹漂移角稳得住 / 松手刹救得回来 / 停稳不倒车 / 侧倾不翻车。
 test_stability:

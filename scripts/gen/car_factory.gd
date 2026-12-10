@@ -102,6 +102,13 @@ static func build_car(lib: MaterialLib, model: CarModel, car_name: String = "Car
 		var spec := model.wheels[i] as CarModel.WheelSpec
 		var w := Wheel.new()
 		w.name = _wheel_name(spec)
+		# 车轮射线要能打到**道具层**（跳板就是道具）。
+		#
+		# 默认 mask 只有第 1 层（地形）：跳板表面离下面的地形有 1.4 m，
+		# 射线根本够不着，轮胎在坡上等于没有抓地 —— 车是用底盘「蹭」上去的。
+		# 实测坡上减速 9.6 m/s²（只有底盘摩擦、没有轮胎力），
+		# 冲得不够快就停在坡顶下不来（车头悬空、四轮不着地、油门全开也不动）。
+		w.collision_mask = 1 | PropFactory.LAYER_PROP
 		var comp := comp_front if spec.front else comp_rear
 		w.position = Vector3(spec.center.x, RallyCar.REST_SAG + spec.radius + comp, spec.center.z)
 		# 轮子网格挂在 wheel_node 下面：GEVP 每帧把它沿悬挂上下挪，
