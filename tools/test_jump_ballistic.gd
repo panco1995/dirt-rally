@@ -135,9 +135,11 @@ func _ramp_geometry() -> void:
 	print("── 坡道几何 ──")
 	var slope := TrackPath.JUMP_HEIGHT / TrackPath.JUMP_LENGTH
 	_n += 1
-	if slope < 0.15 or slope > 0.40:
+	# 下限 12%：纵断面改成路线自造之后，路面是平滑的，坡道越陡飞得越远，
+	# 14% 的坡道是「落点还留在直道上」的上限（见 TrackPath.JUMP_HEIGHT 的注释）。
+	if slope < 0.12 or slope > 0.40:
 		_bad += 1
-		print("  ✗ 坡度 %.1f%% 超出 15%%~40%%（太小不是跳台，太大放不下跳板）" % [slope * 100.0])
+		print("  ✗ 坡度 %.1f%% 超出 12%%~40%%（太小不是跳台，太大放不下跳板）" % [slope * 100.0])
 	else:
 		print("  ✓ 坡度 %.1f%%（%.1f m 长 / %.2f m 高，%.1f°）" % [
 			slope * 100.0, TrackPath.JUMP_LENGTH, TrackPath.JUMP_HEIGHT, rad_to_deg(atan(slope))])

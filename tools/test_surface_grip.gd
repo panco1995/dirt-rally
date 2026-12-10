@@ -55,9 +55,7 @@ func _initialize() -> void:
 	print("=== 路面抓地力门禁 ===")
 	_check_constants()
 	for c: Dictionary in Cases.menu_cases():
-		_check_mask(TrackPath.generate(
-			TerrainField.new(int(c["seed"]), float(c["rim_start"]), float(c["rim_width"]),
-				Biome.terrain_of(str(c.get("theme", Biome.DESERT)))), c["spec"]), str(c["tag"]))
+		_check_mask(TrackPath.generate(c["spec"]), str(c["tag"]))
 	if not _fails.is_empty():
 		_finish()
 		return
@@ -160,9 +158,7 @@ func _check_mask(path: TrackPath, tag: String) -> void:
 ## 物理层：一张平整试验场 + 一台真的车。
 func _build() -> void:
 	var c := Cases.menu_case("desert")
-	var field := TerrainField.new(int(c["seed"]), float(c["rim_start"]), float(c["rim_width"]),
-		Biome.terrain_of(str(c.get("theme", Biome.DESERT))))
-	_path = TrackPath.generate(field, c["spec"])
+	_path = TrackPath.generate(c["spec"])
 
 	# 平整试验场：顶面在 y=0
 	var body := StaticBody3D.new()

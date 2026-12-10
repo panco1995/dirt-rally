@@ -6,8 +6,10 @@ extends SceneTree
 ##   最紧弯 R >= 17.5 m   生成器的构造下限（发卡弯两段 90° 圆弧 + S 弯振幅收窄）
 ##   纵坡 <= 14.5%        生成器目标 14%，留 0.5% 浮点余量
 ##   剖面最低速 >= 10 m/s 再低 AI 会像在爬行
-##   挖深 / 填高 <= 6 m   再深就是在切峡谷 / 堆路堤
-##   平均挖填偏离 <= 3 m
+##   路肩带高差 <= 2 m    路面边缘到过渡带末端（d=4→15 m）的高差
+##                       （地形跟着路线长之后没有「挖填」了，
+##                         现在的硬约束是：路边不能是一道土坎）
+##   路肩带平均高差 <= 1 m
 ##   路面实测坡度 <= 20%
 ##   不相邻路段间距 >= 32 m
 ##   分叉：两端和主线同高、比主线那一段短至少 12 m、最紧弯 >= 18.5 m、整个留在盆地里
@@ -36,12 +38,17 @@ const A_ACCEL := 5.5             ## 实测起步加速度 m/s²
 # --- 硬约束 ---
 const MAX_GRADE := 0.145         ## 纵向坡度上限（生成器 14% + 浮点余量）
 const MIN_PROFILE_SPEED := 10.0  ## 速度剖面最低点
-const MAX_CUT := 6.0             ## 最大挖方深度（m）
-const MAX_FILL := 6.0            ## 最大填方高度（m）
-const MAX_AVG_DEV := 3.0         ## 平均挖填偏离（m）
+## 路肩带（路面边缘 d=4 → 过渡带末端 d=15）的高差上限（米）。
+##
+## 地形跟着路线长之后没有「挖方 / 填方」了 —— 路面两侧的地面本来就是
+## 按路面高程长出来的。现在的硬约束是：**路边不能是一道土坎**。
+## 差 2 m 就是 2/11 = 18% 的横坡，车压上去会颠；差 0.5 m 才是正常路肩。
+const MAX_SHOULDER_DEV := 2.0
+const MAX_SHOULDER_AVG := 1.0
 ## 路肩第一米（d = 4→5 m）实测坡度上限。
 ## 原来定的是 15%，那是在没有分叉的时候：当时它兼作「挖填别太深」的代理指标
-## （挖填 6 m 时这一格是 0.0233 × 6 = 14%），而挖填已经有 MAX_CUT / MAX_FILL 把关了。
+## （以前是「挖填 6 m 时这一格是 0.0233 × 6 = 14%」，
+##   现在路肩带的高差由 MAX_SHOULDER_DEV 把关）。
 ## 分叉的岔口里两条路有夹角 θ，岛上的高差 ≈ 主线纵坡 × tan(θ/2) × 距离，
 ## 摊开后的横坡约 1.4 × 14% × tan(θ/2) = 11~19%，和过渡带宽度无关 —— 放宽到 20% 才装得下。
 ## 台阶改由 MAX_ROAD_KINK 抓（坡度突变），它对平缓的岛坡不敏感。
@@ -85,8 +92,8 @@ const EXTRA_CASES := [
 
 func _initialize() -> void:
 	print("=== 赛道校验（几何剖面 + 速度剖面 + 路基形态 + 分叉 + 跳板）===")
-	print("  硬约束: 最紧弯 R >= %.1f m   纵坡 <= %.1f%%   剖面最低速 >= %.0f m/s   挖深 / 填高 <= %.0f m   平均偏离 <= %.0f m" % [
-		MIN_CORNER_RADIUS, MAX_GRADE * 100.0, MIN_PROFILE_SPEED, MAX_CUT, MAX_AVG_DEV])
+	print("  硬约束: 最紧弯 R >= %.1f m   纵坡 <= %.1f%%   剖面最低速 >= %.0f m/s   路肩带高差 <= %.1f m   平均 <= %.1f m" % [
+		MIN_CORNER_RADIUS, MAX_GRADE * 100.0, MIN_PROFILE_SPEED, MAX_SHOULDER_DEV, MAX_SHOULDER_AVG])
 	print("  分叉: 半径 >= %.1f m   至少省 %.0f m   两端和主线同高     跳板: 坡道底下路面是平面（容差 %.0f mm）" % [
 		MIN_FORK_RADIUS, MIN_FORK_SAVING, JUMP_PLANAR_TOL * 1000.0])
 	print("  跳板弹道: 按 %.0f m/s 飞出去落点在 %.0f~%.0f m 内，且落地区偏离起跳方向 <= %.1f m" % [
@@ -94,7 +101,7 @@ func _initialize() -> void:
 	print("  路面: 路肩第一米坡度 <= %.0f%%   相邻两米坡度突变 <= %.2f（抓台阶）" % [MAX_ROAD_GRADE * 100.0, MAX_ROAD_KINK])
 	print("")
 	print("  %-22s %8s %7s %8s %9s %7s %7s %7s %7s %7s %6s %5s %5s  %s" % [
-		"用例", "长度", "最紧弯R", "剖面最低速", "全程用时", "最大坡度", "最大挖深", "最大填高", "平均偏离", "路肩坡度", "坡度突变", "分叉", "跳板", "判定"])
+		"用例", "长度", "最紧弯R", "剖面最低速", "全程用时", "最大坡度", "路肩下沉", "路肩抬升", "路肩均差", "路肩坡度", "坡度突变", "分叉", "跳板", "判定"])
 
 	var bad := 0
 	var total := 0
@@ -104,7 +111,9 @@ func _initialize() -> void:
 		# 地形参数按地图配置来，起伏幅度按群系给 ——
 		# 门禁必须用**玩家实际会用的那份地形**，
 		# 否则「雪原图在门禁里是平地、在游戏里是坡地」，测的就不是那张图了。
-		var r := _analyze(str(m["id"]), spec, float(m["basin"]), true, _menu_field(m))
+		var r := _analyze(str(m["id"]), spec, float(m["basin"]), true,
+			int(m["seed"]), float(m["world_size"]), str(m.get("theme", Biome.DESERT)),
+			m.get("scenery", {}) if m.get("scenery", {}) is Dictionary else {})
 		total += 1
 		var fails := _check(r)
 		fails.append_array(_check_config(m, r))
@@ -114,9 +123,9 @@ func _initialize() -> void:
 	for c: Dictionary in EXTRA_CASES:
 		var spec := TrackPath.spec_of(c)
 		var tag := "%d %s %.0f/%.0f" % [int(c["seed"]), str(c["layout"]), float(c["basin"]), float(c["length"])]
-		# 随机组合没有地图配置，山脊参数按生成器的约定推（和 gate_cases.from_spec 一致）
-		var field := TerrainField.new(int(c["seed"]), float(c["basin"]) + 18.0, 45.0)
-		var r := _analyze(tag, spec, float(c["basin"]), false, field)
+		# 随机组合没有地图配置，地形参数用默认的
+		var r := _analyze(tag, spec, float(c["basin"]), false,
+			int(c["seed"]), 2.0 * (float(c["basin"]) + 90.0), Biome.DESERT, {})
 		total += 1
 		var fails := _check(r)
 		if not fails.is_empty():
@@ -133,7 +142,7 @@ func _print_row(r: Dictionary, fails: Array[String]) -> void:
 	print("  %-22s %7.1f m %6.1f m %7.2f m/s %8.1f s %6.1f%% %6.2f m %6.2f m %6.2f m %6.1f%% %6.3f %5d %5d  %s" % [
 		str(r["tag"]), float(r["length"]), float(r["min_radius"]), float(r["min_profile_speed"]),
 		float(r["lap_phys"]), float(r["max_grade"]) * 100.0,
-		float(r["max_cut"]), float(r["max_fill"]), float(r["avg_dev"]),
+		float(r["shoulder_cut"]), float(r["shoulder_fill"]), float(r["shoulder_avg"]),
 		float(r["road_grade"]) * 100.0, float(r["road_kink"]),
 		int(r["forks"]), int(r["jumps"]),
 		"通过" if fails.is_empty() else "未达标: " + ", ".join(fails)])
@@ -144,16 +153,6 @@ func _menu_map(id: String) -> Dictionary:
 		if str(m["id"]) == id:
 			return m
 	return {}
-
-
-## 菜单图的地形场：山脊参数取地图配置，起伏幅度取群系的。
-##
-## 为什么不能用统一值：门禁测的必须是**玩家实际会用的那份地形**，
-## 否则「雪原图在门禁里是平地、在游戏里是坡地」，测的就不是那张图了。
-func _menu_field(m: Dictionary) -> TerrainField:
-	var theme := str(m.get("theme", Biome.DESERT))
-	return TerrainField.new(int(m["seed"]), float(m["rim_start"]), float(m["rim_width"]),
-		Biome.terrain_of(theme))
 
 
 ## 地图配置体检（原 test_maps.gd 的内容）：配置完整性 + 参数耦合 + 赛道边界。
@@ -228,12 +227,12 @@ func _check(r: Dictionary) -> Array[String]:
 		fails.append("纵坡 %.1f%%>%.1f%%" % [float(r["max_grade"]) * 100.0, MAX_GRADE * 100.0])
 	if float(r["min_profile_speed"]) < MIN_PROFILE_SPEED:
 		fails.append("剖面最低速 %.1f<%.0f" % [float(r["min_profile_speed"]), MIN_PROFILE_SPEED])
-	if float(r["max_cut"]) > MAX_CUT:
-		fails.append("挖深 %.1f>%.0f" % [float(r["max_cut"]), MAX_CUT])
-	if float(r["max_fill"]) > MAX_FILL:
-		fails.append("填高 %.1f>%.0f" % [float(r["max_fill"]), MAX_FILL])
-	if float(r["avg_dev"]) > MAX_AVG_DEV:
-		fails.append("平均偏离 %.1f>%.0f" % [float(r["avg_dev"]), MAX_AVG_DEV])
+	if float(r["shoulder_cut"]) > MAX_SHOULDER_DEV:
+		fails.append("路肩带下沉 %.1f>%.0f" % [float(r["shoulder_cut"]), MAX_SHOULDER_DEV])
+	if float(r["shoulder_fill"]) > MAX_SHOULDER_DEV:
+		fails.append("路肩带抬升 %.1f>%.0f" % [float(r["shoulder_fill"]), MAX_SHOULDER_DEV])
+	if float(r["shoulder_avg"]) > MAX_SHOULDER_AVG:
+		fails.append("路肩带平均高差 %.1f>%.0f" % [float(r["shoulder_avg"]), MAX_SHOULDER_AVG])
 	if float(r["road_grade"]) > MAX_ROAD_GRADE:
 		fails.append("路肩坡度 %.1f%%>%.0f%%" % [float(r["road_grade"]) * 100.0, MAX_ROAD_GRADE * 100.0])
 	if float(r["road_kink"]) > MAX_ROAD_KINK:
@@ -254,14 +253,29 @@ func _check(r: Dictionary) -> Array[String]:
 	return fails
 
 
-## 分析一条赛道：几何剖面 + 速度剖面 + 用时估算 + 路基形态 + 分叉 / 跳板
+## 岔口 / 并口附近的采样点下标（主线口径）：这些点不参与路肩带统计。
 ##
-## 路基形态的测量方法：
+## radius 是采样点数（40 个点 ≈ 54 m）。
+func _junction_ranges(path: TrackPath, radius: int) -> Dictionary:
+	var out := {}
+	for e: TrackPath.Edge in path.branches:
+		for idx: int in [e.from_idx, e.to_idx]:
+			for k in range(idx - radius, idx + radius + 1):
+				out[k] = true
+	return out
+
+
+## 分析一条赛道：几何剖面 + 速度剖面 + 用时估算 + 路肩带 + 分叉 / 跳板
+##
+## 路肩带的测量方法：
 ##   坡度一律用 WorldGen.height_at() 取「真实地形高度」再差分，间距 1 m
 ##   —— 和世界生成的网格分辨率（world_size + 1，即 1 m 一格）对齐，
 ##   量到的就是车真正压着的那个面，而不是解析公式的纸面值。
-func _analyze(tag: String, spec: Dictionary, basin: float, is_menu: bool, field: TerrainField) -> Dictionary:
-	var path := TrackPath.generate(field, spec)
+func _analyze(tag: String, spec: Dictionary, basin: float, is_menu: bool,
+		seed_v: int, world_size: float, theme: String, scenery: Dictionary) -> Dictionary:
+	# 顺序跟游戏里一样：**先路线，后地形**。
+	var path := TrackPath.generate(spec)
+	var field := TerrainField.new(seed_v, path, world_size, scenery, Biome.terrain_of(theme))
 	var n := path.sample_count
 	var ds := path.spacing()
 	var closed := path.closed
@@ -303,25 +317,39 @@ func _analyze(tag: String, spec: Dictionary, basin: float, is_menu: bool, field:
 		min_profile = minf(min_profile, v[i])
 		t_total += ds / maxf(v[i], 1.0)
 
-	# ---------- 4) 路基形态（挖填深度）----------
-	# 基准路径：同样的 x/z，但路面高度 = 原始地形高度（零偏离版本）
-	var base_path := TrackPath.generate(field, spec)
-	for i in n:
-		var bp := base_path.points[i]
-		base_path.points[i] = Vector3(bp.x, field.base_height(bp.x, bp.z), bp.z)
-
-	var max_cut := 0.0        ## 挖方深度（正数）：路面低于自然地形
-	var max_fill := 0.0       ## 填方高度（正数）：路面高于自然地形
+	# ---------- 4) 路肩带（路面边缘 → 过渡带末端）----------
+	#
+	# 地形改成**跟着路线长**之后，「挖方 / 填方」这个概念没了：
+	# 两侧地形本来就是按路面高程生成的，路面永远贴着地面。
+	# 现在要量的是**路肩带**：路面边缘（d=4）到过渡带末端（d=15）之间，
+	# 地面抬升 / 下沉了多少 —— 这段要是差得太多，路边就是一道土坎。
+	#
+	# ⚠️ 岔口 / 并口附近不算：那里两条路叠在一起，
+	# 地面本来就该在两条路的高度之间过渡（谁离得近算谁的），
+	# 拿「离最近那条路」的高程去比路面高度，量到的不是路肩，是岔口。
+	var near_junction := _junction_ranges(path, 40)
+	var max_cut := 0.0        ## 路面边缘比过渡带末端低多少（正数 = 往下掉）
+	var max_fill := 0.0       ## 路面边缘比过渡带末端高多少（正数 = 往上翘）
 	var dev_sum := 0.0
+	var measured := 0
 	for i in n:
+		if near_junction.has(i):
+			continue
 		var p := path.points[i]
-		var base := field.base_height(p.x, p.z)
-		var dev := p.y - base
-		dev_sum += absf(dev)
-		if dev < 0.0:
-			max_cut = maxf(max_cut, -dev)
-		else:
-			max_fill = maxf(max_fill, dev)
+		var tan := path.tangent_at(i)
+		var nrm := Vector3(-tan.z, 0.0, tan.x)
+		for side: float in [-1.0, 1.0]:
+			var h_edge := WorldGen.height_at(field, path,
+				p.x + nrm.x * 4.0 * side, p.z + nrm.z * 4.0 * side)
+			var h_out := WorldGen.height_at(field, path,
+				p.x + nrm.x * 15.0 * side, p.z + nrm.z * 15.0 * side)
+			var dev := h_out - h_edge
+			dev_sum += absf(dev)
+			measured += 1
+			if dev < 0.0:
+				max_cut = maxf(max_cut, -dev)
+			else:
+				max_fill = maxf(max_fill, dev)
 
 	# ---------- 5) 路面横断面（主线 + 每条分叉）----------
 	# 横着量 d = 0..6 m（1 m 一格，和高度场网格对齐）：0~4 是路面平直区，4~6 是路肩头两米。
@@ -378,9 +406,9 @@ func _analyze(tag: String, spec: Dictionary, basin: float, is_menu: bool, field:
 		"min_profile_speed": min_profile,
 		"max_grade": max_grade,
 		"lap_phys": t_total,
-		"max_cut": max_cut,
-		"max_fill": max_fill,
-		"avg_dev": dev_sum / float(maxi(n, 1)),
+		"shoulder_cut": max_cut,
+		"shoulder_fill": max_fill,
+		"shoulder_avg": dev_sum / float(maxi(measured, 1)),
 		"road_grade": road_grade,
 		"road_kink": road_kink,
 		"min_sep": _min_separation(path),

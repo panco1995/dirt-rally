@@ -401,8 +401,7 @@ func _check_map_preview() -> void:
 		var seed_v := int(m["seed"])
 		var spec := TrackPath.spec_of(m)
 		var outline := TrackPath.outline_for(spec)
-		var field := TerrainField.new(seed_v, float(m["rim_start"]), float(m["rim_width"]))
-		var path := TrackPath.generate(field, spec)
+		var path := TrackPath.generate(spec)
 		var op: PackedVector3Array = outline["points"]
 		if path.points.size() != op.size():
 			_fail("%s 的采样点数不一致：正式 %d，预览 %d" % [m["id"], path.points.size(), op.size()])

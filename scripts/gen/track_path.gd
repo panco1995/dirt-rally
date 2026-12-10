@@ -65,15 +65,21 @@ const BASIN_MARGIN := 6.0
 
 ## 跳板：楔形坡道。长度 / 高度 / 宽度是道具网格的尺寸
 ##
-## 坡度 = 高度 / 长度 = 22%（12.4°）。这个值是**弹道仿真和选址算法一起框出来的**，
-## 不是随便挑的：坡度决定起飞角，起飞角决定飞多远，飞多远决定落地段要有多长多直。
-## 坡度越大，落地段的要求越苛刻，赛道上放得下跳板的位置就越少。
-## 实测（test_track，菜单三张图 + 6 组随机参数）：
-##   12.5% → 三张图都有跳板；22% → 三张图都有跳板（沙漠图 1 个，和 12.5% 时一样）；
-##   25% 起沙漠图**一个都放不下**（整张图只有 3 个候选坡顶，25% 全被判废）。
-## 所以 22% 是当前赛道几何下的上限，再陡就必须先改赛道或者加落地坡。
+## 坡度 = 高度 / 长度 = 14%（8.0°）。
+##
+## 为什么从 22% 降到 14%：纵断面改成「路线自己造」之后，路面是**平滑**的，
+## 没有旧模型（纵断面 = 地形采样）那种「坡顶后面突然翘一下」的折角。
+## 折角会把落点往前拉近几十米 —— 旧模型里最理想的一处是 61.3 m。
+## 平滑剖面上坡道越陡飞得越远：22% 的坡道在平路上要飞 77 m，
+## 落点那 60 多米还得「不偏出路面 3 m」——
+## 沙漠图能放跳板的那段是 R≈620 m 的大半径缓弯，偏出去 4.4 m，不合格。
+## 实测（直道候选点，四张菜单图）：22% 的坡道分别有 0 / 24 / 4 / 2 个合格点，
+## 沙漠图**一个都没有**；坡道压到 14% 之后飞行距离回到 50~68 m，
+## 沙漠图重新有 3 个合格点。
+##
+## 代价：跳板矮了 0.8 m、起飞角小了 4.4°、滞空从约 2.0 s 变成约 1.5 s。
 const JUMP_LENGTH := 10.0
-const JUMP_HEIGHT := 2.2
+const JUMP_HEIGHT := 1.4
 const JUMP_WIDTH := 7.0
 ## 跳板前面要留的直道（米）：车要摆正了再上坡
 const JUMP_APPROACH := 20.0
@@ -83,7 +89,14 @@ const JUMP_STRAIGHT_R := 250.0
 const JUMP_FLIGHT_SPEED := 40.0
 ## 落点距离下限 / 上限（米）：太短等于没跳，太长会飞出赛道
 const JUMP_FLIGHT_MIN := 20.0
-const JUMP_FLIGHT_MAX := 60.0
+## 落点距离上限（米）。
+##
+## 60 → 70 的原因：纵断面改成「路线自己造」之后，路面是**平滑**的，
+## 没有旧模型（纵断面 = 地形采样）那种「坡顶后面突然翘一下」的折角，
+## 而折角会把落点往前拉近几十米 —— 旧模型里最理想的一处是 61.3 m。
+## 平滑剖面上按 40 m/s、14% 坡道算，飞行距离落在 47~68 m（中位约 57 m），
+## 60 m 的上限会把沙漠图那一段（唯一还能放的地方）判废。
+const JUMP_FLIGHT_MAX := 70.0
 ## 落地区允许偏离起跳方向的最大距离（米）：路面平直区半宽 4 m，留 1 m 余量
 const JUMP_LANDING_DEV := 3.0
 ## 重力加速度（m/s²）：项目没有改 Godot 默认的 default_gravity
@@ -91,10 +104,10 @@ const GRAVITY := 9.8
 ## 两个跳板之间至少隔多远（米）
 const JUMP_MIN_GAP := 150.0
 ## 两个跳板之间的硬性最小间距（米，按坡顶到坡顶算）：
-## 玩家 40 m/s 从 22% 的坡道上飞出去，落点在 20~50 m 之间（落地段是上坡就短、
+## 玩家 40 m/s 从 14% 的坡道上飞出去，落点在 20~70 m 之间（落地段是上坡就短、
 ## 是下坡就长 —— 弹道仿真按真实纵断面算，不是常数），
 ## 落地必须在下一个坡道**之前**，所以要 ≥ 飞行距离 + 坡道长度 + 一段重新摆正的距离
-const JUMP_HARD_GAP := 80.0
+const JUMP_HARD_GAP := 105.0
 
 ## 分叉
 const FORK_MIN_DEV := 16.0      ## 分叉中段离主线至少多远（米），否则只是「路变宽了」
@@ -111,6 +124,21 @@ const FORK_SHRINK := 4.0        ## 分叉的发卡弯比主线收紧多少米：
 const FORK_EXEMPT := 40
 
 const DEFAULT_MAX_GRADE := 0.14  ## 赛道最大纵坡（14%）
+
+## 纵断面的默认波形（沿里程的正弦叠加）
+##
+## count = 一圈里走几个波（**闭合环必须是整数**，否则首尾接不上，y(0) != y(n)）
+## amp   = 振幅（米）
+##
+## 为什么自己造而不是从地形采样：路线是**第一位**的，地形是跟着路线长的。
+## 从地形采样等于「地形决定路怎么爬」—— 路线就离不开噪声地形，
+## 手绘路线、换地图都得迁就那片噪声。
+const DEFAULT_ELEVATION_WAVES := [
+	{"count": 2, "amp": 8.0},
+	{"count": 3, "amp": 4.5},
+	{"count": 5, "amp": 2.0},
+]
+
 ## 分叉口两条路的路面高度混合范围（米）：第二条路的中心线在这个距离内才参与混合。
 ## 比路面过渡带（WorldGen.ROAD_FEATHER = 15 m）宽一点：两条路之间那个岛要摊开高差。
 ## 不能超过 32 m —— 另一条边的搜索只看 5×5 个哈希格（每格 16 m）。
@@ -225,6 +253,7 @@ static func spec_of(m: Dictionary) -> Dictionary:
 		"jumps": int(m.get("jumps", 2)),
 		"forks": int(m.get("forks", 2)),
 		"max_grade": float(m.get("max_grade", DEFAULT_MAX_GRADE)),
+		"elevation_waves": m.get("elevation_waves", []),
 	}
 
 
@@ -262,7 +291,10 @@ static func outline_for(spec: Dictionary) -> Dictionary:
 
 
 ## 生成赛道。spec 见 spec_of()。
-static func generate(field: TerrainField, spec: Dictionary) -> TrackPath:
+##
+## ⚠️ 不再吃地形：纵断面是自己生成的（见 _elevation_profile）。
+## 地形跟着路线长（见 RouteField / TerrainField），不是反过来。
+static func generate(spec: Dictionary) -> TrackPath:
 	var tp := TrackPath.new()
 	var plan := _plan(spec)
 	var is_closed: bool = plan["closed"]
@@ -291,10 +323,11 @@ static func generate(field: TerrainField, spec: Dictionary) -> TrackPath:
 	tp.start_index = (n - 8) % n if is_closed else mini(12, n - 1)
 
 	# 主线纵断面（要先算：跳板选址要看它 —— 坡道底下那段路面不能太陡）
-	var ys := PackedFloat32Array()
-	ys.resize(n)
-	for i in n:
-		ys[i] = field.base_height(m2[i].x, m2[i].y)
+	#
+	# 纵断面**不来自地形**：自己按里程造一组起伏波，再交给 _shape_profile 削坡。
+	# 这样路线是自洽的，地形之后跟着路线长（RouteField / TerrainField）。
+	var ys := _elevation_profile(n, ds, tp.total_length, is_closed,
+		int(spec.get("seed", 20260901)), spec)
 	ys = _shape_profile(ys, ds, max_grade, is_closed)
 
 	# 跳板选址：直道（几何）+ 按玩家极速飞出去能落在路面上（弹道），且避开起终点与分叉区
@@ -326,20 +359,54 @@ static func generate(field: TerrainField, spec: Dictionary) -> TrackPath:
 		e.radius = build_profiles_for(e.points, false, e.length)[0]
 		var by := PackedFloat32Array()
 		var to_main := PackedFloat32Array()   ## 每个分叉点到主线中心线的距离
+		var main_y := PackedFloat32Array()    ## 分叉点投影到主线上的路面高度
 		by.resize(m)
 		to_main.resize(m)
-		for k in m:
-			by[k] = field.base_height(b2[k].x, b2[k].y)
-		by = _shape_profile(by, ds_b, max_grade, false)
-		# 目标剖面：岔口 / 并口附近贴主线，中间用自己的剖面。
-		# 两条路在岔口是**叠在一起**的：分叉的高度必须贴近同一位置主线的路面高度，
-		# 否则「离哪条路近就用哪条路的高度」会在两条路的交界处留下一道台阶。
-		# 中段也要往主线靠一靠：试过只在 20 m 以内贴（其余用自己的剖面），
-		# 结果分叉中段和主线差出两米多，两条路之间的岛成了一道 21% 的陡坡。
+		main_y.resize(m)
 		for k in m:
 			var q := _project_on(tp.points, is_closed, b2[k].x, b2[k].y)
 			to_main[k] = q.y
-			by[k] = lerpf(by[k], q.x, 1.0 - smoothstep(JUNCTION_R, 30.0, q.y))
+			main_y[k] = q.x
+		# 岔路的原始纵断面 = **两端（岔口 / 并口）高度之间的一条直线**。
+		#
+		# 为什么不是「主线在岔路这一段投影处的高度」：岔路是主线弯道内侧的一段弦，
+		# 沿岔路走 1 m 对应主线 1.3~1.6 m —— 主线 14% 的坡到了岔路上就是 18~23%
+		# （实测 20.7%，直接超上限）。地形跟着路线长，岔路没有自己的地形可采，
+		# 就用两端高度连线：平滑、坡度可控，中间那段大致也就是主线的走势，
+		# 两条路之间那个岛不会被拉成陡坡。
+		var ja := tp.points[e.from_idx].y
+		var jb := tp.points[e.to_idx].y
+		# 这条岔路**建得出来吗**：两端高差必须能在坡度上限内爬完。
+		#
+		# 岔路是主线弯道内侧的一段弦 —— 长度只有主线那一段的 60~80%，
+		# 两端高差却一样：主线爬 12% 的坡，岔路上最低也得 18.7%（实测）。
+		# 两端的高度是钉死的（岔口必须和主线接上），中间爬不上去就是建不出来，
+		# 这种岔路直接不要 —— 与其给一条 20% 的坡，不如不给这条岔路。
+		if absf(jb - ja) / maxf(e.length, 0.001) > max_grade:
+			continue
+		# 岔路的原始纵断面 = **主线在岔路这一段所在位置的高度**。
+		#
+		# 为什么不是「两端高度连线」：连线切的是主线的弦，
+		# 主线在弦上方鼓起来的地方（剖面上的一个包），岔路就比主线低了那一截 ——
+		# 两条路挨得最近的地方正好是弯道中段（那儿主线最高），
+		# 于是两条路之间那个岛变成一道几米高的土坎（实测 3.4 m）。
+		#
+		# 跟主线同一位置的高度，岔路和主线就齐平了，岛是平的。
+		# 代价：投影点沿岔路走得比岔路本身快（1.3~1.6 倍），
+		# 主线的坡度到了岔路上会被放大 —— 削坡（_shape_profile）会把它压回上限内。
+		for k in m:
+			by[k] = main_y[k]
+		by = _shape_profile(by, ds_b, max_grade, false)
+		# 岔口 / 并口附近贴主线：两条路在岔口是**叠在一起**的，
+		# 分叉的高度必须贴近同一位置主线的路面高度，
+		# 否则「离哪条路近就用哪条路的高度」会在两条路的交界处留下一道台阶。
+		#
+		# 只在两路**重叠**的范围里贴（30 m 之外用自己的剖面）：
+		# 贴太远会把主线那 1.3~1.6 倍的坡度放大带进岔路中段，又超上限了
+		# （实测 20.7%）。地形是跟着路线长的，岔路没有自己的地形可采，
+		# 所以两端高度连线就是它的「地形」。
+		for k in m:
+			by[k] = lerpf(by[k], main_y[k], 1.0 - smoothstep(0.0, JUNCTION_R, to_main[k]))
 		by[0] = tp.points[e.from_idx].y
 		by[m - 1] = tp.points[e.to_idx].y
 		# 贴着主线的那两段（岔口 / 并口）：从端点往里**跟着主线走**，每一步的坡度封顶。
@@ -1709,6 +1776,55 @@ static func _apply_pads(y: PackedFloat32Array, ds: float, jumps_list: Array, max
 
 
 # ================================================================ 纵断面
+
+## 纵断面自己造：一组沿里程的正弦波叠加。
+##
+## 闭合环用**整数波数**：s 走到一圈时相位必须回到起点，
+## 否则 y(0) != y(n)，赛道首尾接不上会留一个台阶。
+##
+## 振幅先按「最大坡度不超过上限的 85%」归一化：后面的 _shape_profile
+## 还要做平滑 + 削坡 + 竖曲线，原始剖面太陡会被削得很平，起伏性格就没了。
+##
+## 波数 / 振幅可以由地图配置给（spec["elevation_waves"]），
+## 不同群系可以有各自的爬坡性格；不给就用 DEFAULT_ELEVATION_WAVES。
+static func _elevation_profile(n: int, ds: float, length: float, is_closed: bool,
+		seed_value: int, spec: Dictionary) -> PackedFloat32Array:
+	var waves: Array = spec.get("elevation_waves", [])
+	if waves.is_empty():
+		waves = DEFAULT_ELEVATION_WAVES
+	# 单独的随机源：跳板选址用的是 generate() 里那个 rng，
+	# 这里动一下会让跳板位置整张图漂移，没必要。
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value + 1013
+	var phases := PackedFloat32Array()
+	phases.resize(waves.size())
+	for k in waves.size():
+		phases[k] = rng.randf() * TAU
+	var len_m := maxf(length, 1.0)
+	var ys := PackedFloat32Array()
+	ys.resize(n)
+	for i in n:
+		var s := float(i) * ds
+		var y := 0.0
+		for k in waves.size():
+			var w: Dictionary = waves[k]
+			var cnt := float(w.get("count", 2))
+			var amp := float(w.get("amp", 5.0))
+			y += amp * sin(TAU * cnt * s / len_m + phases[k])
+		ys[i] = y
+	# 归一化：最大坡度压到上限的 85%
+	var segs := n if is_closed else maxi(n - 1, 1)
+	var max_s := 0.0
+	for i in segs:
+		var j := (i + 1) % n
+		max_s = maxf(max_s, absf(ys[j] - ys[i]) / maxf(ds, 0.0001))
+	var target := float(spec.get("max_grade", DEFAULT_MAX_GRADE)) * 0.85
+	if max_s > target and max_s > 0.0001:
+		var k2 := target / max_s
+		for i in n:
+			ys[i] *= k2
+	return ys
+
 
 ## 纵向剖面整形：把坡度限制在 max_grade 以内，同时保住起伏性格。
 ##

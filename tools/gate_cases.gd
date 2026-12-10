@@ -8,8 +8,7 @@ extends RefCounted
 ## 用法：
 ##   const Cases := preload("res://tools/gate_cases.gd")
 ##   var c: Dictionary = Cases.all()[i]
-##   var field := TerrainField.new(int(c["seed"]), float(c["rim_start"]), float(c["rim_width"]))
-##   var path := TrackPath.generate(field, c["spec"])
+##   var path := TrackPath.generate(c["spec"])
 ##   var world := Cases.build_world(c, lib)["world"]
 ##
 ## 为什么不用 class_name：preload 不依赖全局类缓存，CI 上不用为它多跑一次 --import。
@@ -117,9 +116,7 @@ static func from_spec(spec: Dictionary, tag: String) -> Dictionary:
 
 ## 按用例建赛道（不含世界）：返回 TrackPath
 static func build_path(c: Dictionary) -> TrackPath:
-	var field := TerrainField.new(int(c["seed"]), float(c["rim_start"]), float(c["rim_width"]),
-		Biome.terrain_of(str(c.get("theme", Biome.DESERT))))
-	return TrackPath.generate(field, c["spec"])
+	return TrackPath.generate(c["spec"])
 
 
 ## 按用例建赛道 + 地形（要真跑物理的门禁用）：返回 {field, path, world}
@@ -129,9 +126,9 @@ static func build_path(c: Dictionary) -> TrackPath:
 ##   跟用哪个渲染引擎没关系。手搓高度场是 float32，Terrain3D 内部是 16 bit 定点
 ##   （量化步长不到 1 mm），两者行为一致但门禁不引入渲染依赖 —— 无头跑得更快。
 static func build_world(c: Dictionary, lib: MaterialLib) -> Dictionary:
-	var field := TerrainField.new(int(c["seed"]), float(c["rim_start"]), float(c["rim_width"]),
+	var path := TrackPath.generate(c["spec"])
+	var field := TerrainField.new(int(c["seed"]), path, float(c["world_size"]),
 		Biome.terrain_of(str(c.get("theme", Biome.DESERT))))
-	var path := TrackPath.generate(field, c["spec"])
 	var hf := WorldGen.build_heightfield(field, path, float(c["world_size"]))
 	var shape := HeightMapShape3D.new()
 	shape.map_width = hf["res"]

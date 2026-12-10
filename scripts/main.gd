@@ -60,6 +60,9 @@ var _basin := 175.0
 var _rim_start := 193.0
 var _rim_width := 45.0
 var _map_laps := 3             ## 这张图跑几圈（单圈图 = 1）
+## 这张图的「景色参数」：崖壁 / 内场 / 远处山脊（见 TerrainField.DEFAULT_SCENERY）。
+## 地图配置里写 "scenery": {...} 就能逐张覆盖。
+var _scenery: Dictionary = {}
 ## 传给 TrackPath.generate() 的赛道参数（TrackPath.spec_of(地图配置) 的结果）
 var _track_spec: Dictionary = {}
 
@@ -237,24 +240,23 @@ func _apply_map(id: String) -> void:
 	_rim_start = float(chosen["rim_start"])
 	_rim_width = float(chosen["rim_width"])
 	_map_laps = int(chosen.get("laps", 3))
+	var sc: Variant = chosen.get("scenery", {})
+	_scenery = sc if sc is Dictionary else {}
 	_track_spec = TrackPath.spec_of(chosen)
 	# 参数耦合自检：违反的话会生出一张「赛道插进山体」或「盆地被裁掉」的图，
 	# 而且不报错 —— 只能靠这里拦。
 	#   盆地（赛道 + 护栏 + 路面过渡带）必须整个落在世界方形里；
-	#   山脊起点必须在盆地之外（否则山直接压在赛道上）；
-	#   山脊起点还要在世界半宽以内，否则盆地外面一圈全是平地。
+	#   山脊起点必须在盆地之外（否则山直接压在赛道上）。
+	#
+	# ⚠️ 山脊参数（rim_start / rim_width）现在**不再影响地形**：
+	# 外圈的山改成从路线的外包络长出来（见 RouteField / TerrainField）。
+	# 这里保留检查只是当配置自洽性的一道保险，等地图抽成单文件时一起清掉。
 	if _basin >= _world_size * 0.5:
 		push_error("地图 %s 参数不合理：盆地半径 %.1f m 超出世界半宽 %.1f m" % [
 			map_id, _basin, _world_size * 0.5])
 	if _rim_start < _basin:
 		push_error("地图 %s 参数不合理：山脊起点 %.1f m 压在盆地（半径 %.1f m）里面" % [
 			map_id, _rim_start, _basin])
-	if _rim_start >= _world_size * 0.5:
-		push_warning("地图 %s：山脊起点 %.1f m 已经在世界半宽 %.1f 之外，盆地外面没有山" % [
-			map_id, _rim_start, _world_size * 0.5])
-	elif _rim_start + _rim_width * 0.5 > _world_size * 0.5:
-		push_warning("地图 %s：山脊（%.1f + %.1f）有一半以上在世界半宽 %.1f 之外，外圈会被裁掉" % [
-			map_id, _rim_start, _rim_width, _world_size * 0.5])
 
 
 ## 套用菜单里选的时间档位。
@@ -373,8 +375,12 @@ func _build_world() -> void:
 	await _stage(I18n.t("load.textures"))
 	lib = MaterialLib.new(_seed, _map_theme)
 	await _stage(I18n.t("load.path"))
-	field = TerrainField.new(_seed, _rim_start, _rim_width, Biome.terrain_of(_map_theme))
-	path = TrackPath.generate(field, _track_spec)
+	# 顺序：**先路线，后地形**。
+	# 路线自带纵断面（不采样地形），地形再跟着路线长出来 ——
+	# 崖壁、内场、远处山脊都是从这条路线派生的（见 RouteField / TerrainField）。
+	path = TrackPath.generate(_track_spec)
+	field = TerrainField.new(_seed, path, Terrain3DWorld.REGION_EXTENT, _scenery,
+		Biome.terrain_of(_map_theme))
 	_make_race()
 	await _stage(I18n.t("load.terrain"))
 	world = Terrain3DWorld.create(field, path, lib, _world_size)

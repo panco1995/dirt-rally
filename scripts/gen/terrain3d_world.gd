@@ -25,6 +25,9 @@ extends RefCounted
 const REGION_SIZE := 1024
 ## 米 / 顶点。1.0 = 跟原来手搓高度场一样 1 m 一格。
 const SPACING := 1.0
+## 地形覆盖的世界边长（米）：路线场（RouteField）也是按这个范围建的，
+## 超出这个范围就没有「离路多远」可查了。
+const REGION_EXTENT := float(REGION_SIZE) * SPACING
 
 
 ## 算出高度场 + 贴图，**不碰引擎节点**。
@@ -45,17 +48,25 @@ static func create(field: TerrainField, path: TrackPath, lib: MaterialLib,
 
 	# --- 1) 高度图 ---
 	#
-	# 先整张铺自然地形（地图外那圈），再把地图内的精确高度场盖上去。
+	# 先铺自然地形（地图外那圈），再把地图内的精确高度场盖上去。
 	# 反过来做会多算一遍噪声 —— base_height 要跑三层 FastNoiseLite，
 	# 一百万次调用不便宜。
+	#
+	# 地图内那圈**直接跳过**：算出来的值马上会被盖掉，白算。
+	# （地图 520 m 见方 = 27 万格，省下的是 base_height 里三层噪声 +
+	#  一次路线场采样。）
 	var raw := PackedFloat32Array()
 	raw.resize(REGION_SIZE * REGION_SIZE)
-	for j in REGION_SIZE:
-		var z := origin.z + float(j) * SPACING
-		for i in REGION_SIZE:
-			raw[j * REGION_SIZE + i] = field.base_height(origin.x + float(i) * SPACING, z)
 	# 地图内的偏移：地图左下角在图片里的像素位置
 	var off := int(round((-origin.x - half) / SPACING))
+	var off2 := off + res
+	for j in REGION_SIZE:
+		var z := origin.z + float(j) * SPACING
+		var inside_row := j >= off and j < off2
+		for i in REGION_SIZE:
+			if inside_row and i >= off and i < off2:
+				continue
+			raw[j * REGION_SIZE + i] = field.base_height(origin.x + float(i) * SPACING, z)
 	for j in res:
 		var pj := off + j
 		if pj < 0 or pj >= REGION_SIZE:

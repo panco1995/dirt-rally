@@ -36,6 +36,9 @@ const MEADOW := "meadow"   ## 草原：草地 + 松林 + 湿润的绿调
 ##   tire             胎痕的颜色
 ##   props            这片地上撒什么（见 PropFactory.prop_types）
 ##   terrain          地形起伏幅度（见 TerrainField）
+##                    ⚠️ 里面的 "ridge" 现在只是**山脊高度的缩放系数**：
+##                    外圈山改成从路线的外包络长出来（见 RouteField），
+##                    不再是「按世界原点半径长的山」
 ##   env              天空、雾、太阳（见 MainGame._build_environment）
 ##                    sky_top / sky_horizon / sky_curve / ground_* 只给 --procsky 的程序化天空用；
 ##                    atm_* / sky_ground / cumulus_coverage / cirrus_coverage 给 Sky3D 天空着色器用。

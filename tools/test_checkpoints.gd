@@ -48,8 +48,7 @@ func _ok(cond: bool, title: String, detail: String = "") -> void:
 
 
 func _check(c: Dictionary) -> void:
-	var field := TerrainField.new(int(c["seed"]), float(c["rim_start"]), float(c["rim_width"]))
-	var path := TrackPath.generate(field, c["spec"])
+	var path := TrackPath.generate(c["spec"])
 	var layout := MainGame.gate_layout(path, GATE_COUNT)
 	var banned := MainGame.banned_ranges(path)
 	print("[%s] 采样点 %d  分叉 %d  禁区 %s" % [

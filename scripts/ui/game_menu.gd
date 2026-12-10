@@ -142,8 +142,11 @@ const CARS := [
 ##   world_size  世界边长（米）。地形网格是 world_size+1 个顶点，即 1 m 一格。
 ##   basin       盆地半径（米）。赛道整个留在里面 —— 赛道要变长只能靠把盆地做大
 ##               （蛇形折返得在盆地里来回掉头，见 TrackPath._serpentine_radius）。
-##   rim_start   外圈山脊的起始半径。地形在 dist > rim_start 处开始隆起。
+##   rim_start   外圈山脊的起始半径。
 ##   rim_width   山脊从 rim_start 到完全成型的宽度。
+##               ⚠️ 这两个参数现在**不再影响地形**：外圈的山改成从路线的外包络
+##               长出来（见 RouteField）。留着只是配置自洽性的保险，
+##               地图抽成单文件时会换成下面的 scenery。
 ##   length      目标赛道长度（米）。生成器挑最接近的（腿数, 腿间距）组合。
 ##   layout      "loop"   闭合环：跑 laps 圈
 ##               "sprint" 单圈：起点到终点不闭合，过完最后一个检查点即完赛
@@ -153,6 +156,8 @@ const CARS := [
 ##   jumps       放几个飞车跳板（只放在按玩家极速飞出去还能落在路面上的位置，放不下就少放）
 ##   forks       放几条分叉路线（切发卡弯的近道：更短但更急）
 ##   theme       这片地的「皮肤」：地面/路面贴图、天空、道具、扬尘颜色（见 scripts/gen/biome.gd）
+##   scenery     这片地的「景色」：崖壁 / 内场 / 远处山脊（见 TerrainField.DEFAULT_SCENERY）。
+##               不写就用默认值，逐张图覆盖时只写要改的那几项。
 ##
 ## 约束：basin < rim_start < world_size * 0.5，且山脊至少有一半落在世界里面。
 ## 山脊被地图边界裁掉的话盆地外面就是一片平地，车（现在全是铁栅栏，只能靠跳板飞出去）
