@@ -166,6 +166,16 @@ static func native_color(model: CarModel, spec: Dictionary) -> Color:
 	return Color(1, 1, 1)
 
 
+## 这个材质名是不是这台车的漆面。
+##
+## 公开出来给门禁用：判定「哪些 surface 应该是漆色」得跟 CarPaint 自己
+## 用同一套匹配，不然规则一改门禁就跟不上了（门禁会拿旧规则去套新实现）。
+static func is_paint_material(mat_name: String, spec: Dictionary) -> bool:
+	if spec.is_empty():
+		return false
+	return _matches(mat_name, spec.get("materials", []))
+
+
 ## 目标色 ÷ 漆面基色 = 要挂在 albedo_color 上的因子。
 ##
 ## 全程在线性空间：着色器里贴图和 albedo_color 都是 sRGB→线性之后才相乘的。

@@ -90,6 +90,8 @@ static func build_car(lib: MaterialLib, model: CarModel, car_name: String = "Car
 			mi.mesh = part["mesh"]
 			mi.transform = part["xform"]
 			CarPaint.apply(mi, paint)
+			# 车窗玻璃：素材里是不透明的灰板，换成半透明 + 镜面（见 CarGlass）
+			CarGlass.apply(mi)
 			body_root.add_child(mi)
 
 	# 轮子：GEVP 的 Wheel（射线）。射线原点 = 悬挂上支点，

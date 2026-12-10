@@ -62,6 +62,7 @@ func build_display_node(paint: Dictionary = {}) -> Node3D:
 		mi.mesh = part["mesh"]
 		mi.transform = part["xform"]
 		CarPaint.apply(mi, paint)
+		CarGlass.apply(mi)
 		root.add_child(mi)
 	for w in wheels:
 		var spec := w as WheelSpec

@@ -154,6 +154,11 @@ func _run_checks() -> void:
 ##   纯色漆面（RS6 没有贴图）→ 替换材质的颜色应该**就是目标色**
 ##   带贴图的漆面（911 / E30）→ 颜色是「目标色 ÷ 漆面基色」的因子，
 ##     而且因子可能大于 1（红底车染蓝）—— 白色就说明没归一化
+##
+## **车窗玻璃走另一套判定**：玻璃也被换过材质（半透明 + 镜面，见 CarGlass），
+## 但玻璃不是漆面 —— 拿漆色去卡它会误报。分开判定之后，这条门禁顺手
+## 盯住了玻璃：玻璃必须真的是半透明 + 镜面，而且一块都不能少
+## （规则失配的话玻璃会静悄悄退回死灰板，界面上完全看不出来）。
 func _check_paint() -> void:
 	var checked := 0
 	for c: Dictionary in GameMenu.CARS:
@@ -169,6 +174,7 @@ func _check_paint() -> void:
 		var before := _albedo_snapshot(model)
 		var node := model.build_display_node(spec)
 		var hit := 0
+		var glass_hit := 0
 		for child in node.get_children():
 			var mi := child as MeshInstance3D
 			if mi == null or mi.mesh == null:
@@ -177,12 +183,33 @@ func _check_paint() -> void:
 				var ov := mi.get_surface_override_material(s)
 				if ov == null:
 					continue
-				hit += 1
 				var ovb := ov as BaseMaterial3D
 				if ovb == null:
 					_fail("%s 的替换材质不是 BaseMaterial3D" % id)
 					return
-				var baseb := mi.mesh.surface_get_material(s) as BaseMaterial3D
+				var base_mat := mi.mesh.surface_get_material(s)
+				var base_name := base_mat.resource_name if base_mat != null else ""
+				# 车窗玻璃：不是漆面，换的是半透明 + 镜面（见 CarGlass）
+				if CarGlass.looks_like_glass(base_name):
+					glass_hit += 1
+					if ovb.transparency != BaseMaterial3D.TRANSPARENCY_ALPHA:
+						_fail("%s 的玻璃不是半透明（素材里的玻璃是死灰板，必须换掉）" % id)
+						return
+					# 这里**不能拿 CarGlass.ALPHA 当期望值**：那是实现自己的常量，
+					# 拿它比自己等于什么都没查（把 ALPHA 改成 1.0 照样通过）。
+					# 玻璃要能透出内饰（太透像没装玻璃）、也不能不透明（死灰板），
+					# 所以卡一个区间。
+					var a := ovb.albedo_color.a
+					if a <= 0.15 or a >= 0.85:
+						_fail("%s 的玻璃透明度不对（要半透明 0.2~0.8，实际 %.2f）" % [id, a])
+						return
+					if ovb.roughness > 0.2:
+						_fail("%s 的玻璃不够镜面（粗糙度 %.2f，应该 ≤ 0.2）" % [
+							id, ovb.roughness])
+						return
+					continue
+				hit += 1
+				var baseb := base_mat as BaseMaterial3D
 				var textured := baseb != null and baseb.albedo_texture != null
 				if textured:
 					if ovb.albedo_color.is_equal_approx(Color(1, 1, 1)):
@@ -196,6 +223,9 @@ func _check_paint() -> void:
 		if hit == 0:
 			_fail("%s 配了车漆染色，但一个 surface 都没染上（材质名对不上？）" % id)
 			return
+		if glass_hit == 0:
+			_fail("%s 一块玻璃都没换（材质名规则失配？玻璃会退回不透明的死灰板）" % id)
+			return
 		if _albedo_snapshot(model) != before:
 			_fail("%s 的原始材质被改了（导入资源是共享的，改了会污染全场同款车）" % id)
 			return
@@ -203,7 +233,7 @@ func _check_paint() -> void:
 	if checked == 0:
 		_fail("没有任何车型配了车漆染色")
 		return
-	_ok("%d 台车的漆面材质都换对了，原材质没被动过" % checked)
+	_ok("%d 台车的漆面材质都换对了，玻璃是半透明镜面，原材质没被动过" % checked)
 
 
 ## 选车页的改漆栏：色板数量、默认选中第一个、点一下会不会记下来并让预览跟着换。
@@ -293,17 +323,25 @@ func _check_paint_row() -> void:
 	_ok("挑完颜色，预览里的车就是选中的车（%s）" % car_id)
 
 	# 预览里的车漆必须真的换了（不是还画着老颜色）
+	#
+	# 只数**漆面**的 override：玻璃也换了材质（半透明 + 镜面），
+	# 混进来数的话这条日志报的数字会虚高，看着像车漆换了一堆面。
 	var preview_car := _menu._car_preview._car
 	var hit := 0
+	var car := _car_dict(car_id)
+	var spec := CarPaint.build_spec(car, target) if not car.is_empty() else {}
 	if preview_car != null:
 		for child in preview_car.get_children():
 			var mi := child as MeshInstance3D
 			if mi == null or mi.mesh == null:
 				continue
 			for s in mi.mesh.get_surface_count():
-				if mi.get_surface_override_material(s) != null:
+				if mi.get_surface_override_material(s) == null:
+					continue
+				var mat := mi.mesh.surface_get_material(s)
+				var mat_name := mat.resource_name if mat != null else ""
+				if CarPaint.is_paint_material(mat_name, spec):
 					hit += 1
-	var car := _car_dict(car_id)
 	if not car.is_empty() and not car.get("paint", {}).is_empty() and target != "original" and hit == 0:
 		_fail("色板点了 %s，但预览里一个漆面材质都没换" % target)
 		_menu._paint_choice.erase(car_id)
