@@ -46,7 +46,7 @@ const SKY3D_WIND_FACTOR := 0.01
 ## 当前地图的几何参数。
 ##
 ## 以前这几个是 const，被 10 处直接引用，等于「一张地图焊死在代码里」。
-## 现在从 GameMenu.MAPS 里按菜单选择的 id 查表，赋值给这几个成员变量。
+## 现在按菜单选择的 id 去地图文件（maps/*.tres）里查，赋值给这几个成员变量。
 ## 默认值 = 沙漠图，保证 --nomenu 直连（无头门禁）走的是同一条参数路径。
 var map_id := "desert"
 ## 当前地图的群系（外观）：地面/路面贴图、天空、道具、扬尘颜色全由它决定。
@@ -57,13 +57,11 @@ var _world_size := 460.0
 ## 盆地半径（米）：赛道必须整个留在里面（见 TrackPath._serpentine_radius）。
 ## 赛道变长只能靠把盆地做大 —— 蛇形折返要在里面来回掉头。
 var _basin := 175.0
-var _rim_start := 193.0
-var _rim_width := 45.0
 var _map_laps := 3             ## 这张图跑几圈（单圈图 = 1）
-## 这张图的「景色参数」：崖壁 / 内场 / 远处山脊（见 TerrainField.DEFAULT_SCENERY）。
-## 地图配置里写 "scenery": {...} 就能逐张覆盖。
-var _scenery: Dictionary = {}
-## 传给 TrackPath.generate() 的赛道参数（TrackPath.spec_of(地图配置) 的结果）
+## 这张图的「景色参数」：崖壁 / 内场 / 远处山脊（见 MapScenery）。
+## 来自地图文件里的 scenery 子资源。
+var _scenery: MapScenery = null
+## 传给 TrackPath.generate() 的赛道参数（MapDef.spec() 的结果）
 var _track_spec: Dictionary = {}
 
 var lib: MaterialLib
@@ -221,42 +219,38 @@ func _is_time_trial() -> bool:
 ## 按菜单选的地图 id 套用几何参数。
 ##
 ## 为什么要有这个函数而不是直接在 _build_world 里查表：
-##   1) 地图 id 可能来自旧存档 / 测试脚本 / 命令行，需要兜底到第一张图；
+##   1) 地图 id 可能来自旧存档 / 测试脚本 / 命令行，需要兜底到一张默认图；
 ##   2) 无头门禁走 --nomenu，_selection 是空字典，必须有一条确定的回落路径，
 ##      否则门禁跑的是「未初始化的参数」，测出来的东西没有意义；
-##   3) 参数之间的耦合（见 GameMenu.MAPS 的注释）集中在这里校验一次。
+##   3) 参数之间的耦合集中在这里校验一次。
+##
+## 地图定义在 maps/*.tres 里（见 MapDef / MapLibrary）。
 func _apply_map(id: String) -> void:
-	var chosen: Dictionary = GameMenu.MAPS[0]
-	for m: Dictionary in GameMenu.MAPS:
-		if str(m["id"]) == id:
-			chosen = m
-			break
-	map_id = str(chosen["id"])
+	var chosen := MapLibrary.by_id(id)
+	if chosen == null:
+		chosen = MapLibrary.default()
+		if chosen == null:
+			push_error("没有可用地图：%s 目录里读不到任何 .tres" % MapLibrary.DIR)
+			return
+	map_id = str(chosen.id)
 	# 群系：未知 id 会被 Biome 自己回落到沙漠
-	_map_theme = str(chosen.get("theme", Biome.DESERT))
-	_seed = int(chosen["seed"])
-	_world_size = float(chosen["world_size"])
-	_basin = float(chosen["basin"])
-	_rim_start = float(chosen["rim_start"])
-	_rim_width = float(chosen["rim_width"])
-	_map_laps = int(chosen.get("laps", 3))
-	var sc: Variant = chosen.get("scenery", {})
-	_scenery = sc if sc is Dictionary else {}
-	_track_spec = TrackPath.spec_of(chosen)
+	_map_theme = str(chosen.theme)
+	_seed = chosen.random_seed
+	_world_size = chosen.world_size
+	_basin = chosen.basin
+	_map_laps = chosen.laps
+	_scenery = chosen.scenery_res()
+	_track_spec = chosen.spec()
 	# 参数耦合自检：违反的话会生出一张「赛道插进山体」或「盆地被裁掉」的图，
 	# 而且不报错 —— 只能靠这里拦。
-	#   盆地（赛道 + 护栏 + 路面过渡带）必须整个落在世界方形里；
-	#   山脊起点必须在盆地之外（否则山直接压在赛道上）。
+	#   盆地（赛道 + 护栏 + 路面过渡带）必须整个落在世界方形里。
 	#
-	# ⚠️ 山脊参数（rim_start / rim_width）现在**不再影响地形**：
-	# 外圈的山改成从路线的外包络长出来（见 RouteField / TerrainField）。
-	# 这里保留检查只是当配置自洽性的一道保险，等地图抽成单文件时一起清掉。
+	# ⚠️ 这里**不再**检查「山脊起点在盆地之外」：
+	# 外圈的山改成从路线的外包络长出来（见 RouteField / TerrainField），
+	# 山脊不再按世界原点的半径长，那条约束已经没有对应的参数了。
 	if _basin >= _world_size * 0.5:
 		push_error("地图 %s 参数不合理：盆地半径 %.1f m 超出世界半宽 %.1f m" % [
 			map_id, _basin, _world_size * 0.5])
-	if _rim_start < _basin:
-		push_error("地图 %s 参数不合理：山脊起点 %.1f m 压在盆地（半径 %.1f m）里面" % [
-			map_id, _rim_start, _basin])
 
 
 ## 套用菜单里选的时间档位。

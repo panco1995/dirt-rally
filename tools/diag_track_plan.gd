@@ -15,8 +15,8 @@ func _initialize() -> void:
 	var args := OS.get_cmdline_user_args()
 	if args.is_empty():
 		# 不带参数：菜单里三张图各画一张
-		for m: Dictionary in GameMenu.MAPS:
-			_run(TrackPath.spec_of(m), int(m["seed"]), str(m["layout"]), float(m["basin"]), str(m["id"]))
+		for m: MapDef in MapLibrary.all():
+			_run(m.spec(), m.random_seed, m.layout, m.basin, str(m.id))
 		quit()
 		return
 	var spec: Dictionary
@@ -25,21 +25,17 @@ func _initialize() -> void:
 	var basin := 120.0
 	var tag := ""
 	if not args[0].is_valid_int():
-		# 按地图 id：直接用菜单里那张图的配置（跟实际跑的赛道完全一致）
-		var found := {}
-		for m: Dictionary in GameMenu.MAPS:
-			if str(m["id"]) == args[0]:
-				found = m
-				break
-		if found.is_empty():
-			print("没有这张图：%s（可选：%s）" % [args[0], str(GameMenu.MAPS.map(func(x: Dictionary) -> String: return str(x["id"])))])
+		# 按地图 id：直接用地图文件里那张图的配置（跟实际跑的赛道完全一致）
+		var found := MapLibrary.by_id(str(args[0]))
+		if found == null:
+			print("没有这张图：%s（可选：%s）" % [args[0], str(MapLibrary.ids())])
 			quit(1)
 			return
-		spec = TrackPath.spec_of(found)
-		seed_v = int(found["seed"])
-		layout = str(found["layout"])
-		basin = float(found["basin"])
-		tag = args[0]
+		spec = found.spec()
+		seed_v = found.random_seed
+		layout = found.layout
+		basin = found.basin
+		tag = str(args[0])
 	else:
 		seed_v = int(args[0])
 		layout = str(args[1]) if args.size() > 1 else "loop"

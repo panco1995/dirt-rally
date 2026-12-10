@@ -1,0 +1,83 @@
+class_name MapDef
+extends Resource
+## 一张地图的全部定义 —— **一个文件就是一张图**。
+##
+## 以前地图配置散在三处：GameMenu.MAPS 那张大表（路线 + 几何）、
+## TerrainField.DEFAULT_SCENERY（景色）、Biome.THEMES（外观）。
+## 改一张图要跨三个文件找，改完还得同步改门禁里的期望值。
+## 现在合并成 maps/<id>.tres：路线参数 + 景色参数 + 外观（群系）都在一个文件里，
+## 加一张图 = 新建一个文件，代码一行都不用动。
+##
+## 字段（改之前先看 MapLibrary 的表，以及 README 的「地图」一节）：
+##   id             地图 id：命令行 --map、存档、菜单都用它
+##   name_key       i18n key：菜单上的名字
+##   desc_key       i18n key：地图说明
+##   enabled        false = 菜单里灰掉、不能选（留着但先不开）
+##   order          菜单里的排序，小的在前
+##   theme          群系（外观）：地面/路面贴图、天空、道具、扬尘（见 biome.gd）
+##   random_seed    随机种子：换种子 = 换一条完全不同的赛道
+##   world_size     世界边长（米）。地形网格是 world_size+1 个顶点，即 1 m 一格
+##   basin          盆地半径（米）：赛道整个留在里面。赛道变长只能靠把盆地做大
+##   length         目标赛道长度（米）：生成器挑最接近的（腿数, 腿间距）组合
+##   layout         "loop" = 闭合环（跑 laps 圈）；"sprint" = 单圈（过完最后检查点即完赛）
+##   style          路线风格："circuit" = 长直道 + 大弯；"serpentine" = 蛇形折返
+##   laps           跑几圈（sprint 固定 1）
+##   jumps          放几个飞车跳板（只放在按玩家极速飞出去还能落在路面上的位置）
+##   forks          放几条分叉路线（切发卡弯的近道：更短但更急）
+##   max_grade      最大纵坡；0 = 用 TrackPath.DEFAULT_MAX_GRADE（14%）
+##   elevation_waves 纵断面的波（见 TrackPath._elevation_profile）；空 = 用默认那三组
+##   scenery        景色参数（见 MapScenery）
+
+## 菜单里的排序（小在前）。用显式数字而不是靠文件名排 ——
+## 文件名排序会让「canyon」排到「desert」前面，菜单顺序跟着变。
+@export var order := 10
+@export var id: StringName = &""      ## 地图 id
+@export var name_key := ""            ## i18n key：地图名
+@export var desc_key := ""            ## i18n key：地图说明
+@export var enabled := true           ## 关掉 = 菜单里灰掉、不能选
+@export var theme: StringName = &"desert"  ## 群系（外观），见 biome.gd
+## 随机种子。
+##
+## 不能叫 seed：GDScript 有个全局函数 seed()，成员变量同名会把函数遮掉，
+## 编译时一堆 SHADOWED_GLOBAL_IDENTIFIER 警告。
+@export var random_seed := 20260901
+@export var world_size := 460.0       ## 世界边长（米）
+@export var basin := 175.0            ## 盆地半径（米）
+@export var length := 900.0           ## 目标赛道长度（米）
+@export var layout := "loop"          ## loop = 闭合环 / sprint = 单圈
+@export var style := "circuit"        ## 路线风格
+@export var laps := 3                 ## 跑几圈
+@export var jumps := 2                ## 跳板数量
+@export var forks := 2                ## 分叉数量
+@export var max_grade := 0.0          ## 最大纵坡；0 = 用 TrackPath 的默认值
+## 纵断面的波：每项 {"count": 波数, "amp": 振幅(米)}。
+## 空数组 = 用 TrackPath.DEFAULT_ELEVATION_WAVES。
+@export var elevation_waves: Array = []
+@export var scenery: MapScenery = null  ## 景色参数；没配就用 MapScenery 的默认值
+
+
+## 赛道参数（TrackPath.generate 的入参）。
+##
+## 走 TrackPath.spec_of 而不是自己拼：spec 的默认值（默认纵坡、默认波数）
+## 只有那一份，在那儿改就够；别的地方再抄一遍迟早对不上。
+func spec() -> Dictionary:
+	return TrackPath.spec_of({
+		"seed": random_seed,
+		"layout": layout,
+		"style": style,
+		"basin": basin,
+		"length": length,
+		"jumps": jumps,
+		"forks": forks,
+		"max_grade": max_grade if max_grade > 0.0 else TrackPath.DEFAULT_MAX_GRADE,
+		"elevation_waves": elevation_waves,
+	})
+
+
+## 景色参数（TerrainField 的入参）。
+## 没配（.tres 里没写 scenery 子资源）就用 MapScenery 的默认值 —— 不会因为
+## 忘了写就得到一片平地。
+func scenery_res() -> MapScenery:
+	if scenery == null:
+		scenery = MapScenery.new()
+	return scenery

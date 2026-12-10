@@ -21,20 +21,9 @@ extends RefCounted
 ## 外圈山脊改成**从路线的外包络长出来**（见 RouteField 的 outside + 崖壁 / 山脊），
 ## 只拿它当山脊高度的缩放系数（不同群系的山不一样高）。
 
-## 景色的默认参数（地图配置可以逐张覆盖）
-const DEFAULT_SCENERY := {
-	"cliff_start": 20.0,      ## 离路中心多远开始起坡（路面半宽 4 + 过渡带 15 = 19）
-	"cliff_end": 62.0,        ## 到多远爬到崖顶
-	"cliff_height": 13.0,     ## 崖顶比路面高多少（米）
-	"ridge_start": 150.0,     ## 远处山脊从离路多远开始抬（米）
-	"ridge_end": 330.0,       ## 到多远抬满
-	"ridge_height": 26.0,     ## 远处山脊比路面高多少（米）
-	"infield_start": 18.0,    ## 内场从离路多远开始下沉
-	"infield_end": 90.0,      ## 到多远沉满
-	"infield_drop": 4.0,      ## 内场比路面低多少（米）
-	"noise_fade_start": 15.0, ## 离路多远开始叠自然噪声（过渡带末端）
-	"noise_fade_end": 60.0,   ## 到多远叠满
-}
+## 景色的默认参数在 MapScenery 里（地图文件 maps/*.tres 的 scenery 子资源）。
+## 这里只拿着用，不再另抄一份 —— 抄一份迟早对不上，两处数字不一样的时候
+## 谁也不知道该信哪个。
 
 var seed_value: int = 0
 var route: RouteField = null      ## 路线场（离路多远 / 路线高程 / 里外）
@@ -50,18 +39,9 @@ var amp_medium := 3.4
 var amp_detail := 0.55
 var amp_ridge := 26.0
 
-# 场景参数（来自 DEFAULT_SCENERY + 地图配置覆盖）
-var cliff_start := 20.0
-var cliff_end := 62.0
-var cliff_height := 13.0
-var ridge_start := 150.0
-var ridge_end := 330.0
-var ridge_height := 26.0
-var infield_start := 18.0
-var infield_end := 90.0
-var infield_drop := 4.0
-var noise_fade_start := 15.0
-var noise_fade_end := 60.0
+## 这张图的景色参数：崖壁 / 内场 / 远处山脊 / 噪声淡出区间。
+## 来自地图文件（MapDef.scenery），没给就用 MapScenery 的默认值。
+var scenery: MapScenery = null
 
 var _n_large: FastNoiseLite
 var _n_medium: FastNoiseLite
@@ -72,10 +52,10 @@ var _n_detail: FastNoiseLite
 ##
 ## p_path    = 路线（先有路线，才有地形）
 ## p_extent  = 覆盖的世界边长（米，以原点为中心）
-## p_scenery = 景色参数（见 DEFAULT_SCENERY）
+## p_scenery = 景色参数（见 MapScenery）
 ## p_amps    = 起伏幅度（群系给，见 Biome.terrain_of）
 func _init(p_seed: int = 20260901, p_path: TrackPath = null, p_extent: float = 1024.0,
-		p_scenery: Dictionary = {}, p_amps: Dictionary = {}) -> void:
+		p_scenery: MapScenery = null, p_amps: Dictionary = {}) -> void:
 	seed_value = p_seed
 	path = p_path
 	amp_large = float(p_amps.get("large", amp_large))
@@ -83,20 +63,7 @@ func _init(p_seed: int = 20260901, p_path: TrackPath = null, p_extent: float = 1
 	amp_detail = float(p_amps.get("detail", amp_detail))
 	amp_ridge = float(p_amps.get("ridge", amp_ridge))
 
-	var sc := DEFAULT_SCENERY.duplicate()
-	for k: String in p_scenery:
-		sc[k] = p_scenery[k]
-	cliff_start = float(sc["cliff_start"])
-	cliff_end = float(sc["cliff_end"])
-	cliff_height = float(sc["cliff_height"])
-	ridge_start = float(sc["ridge_start"])
-	ridge_end = float(sc["ridge_end"])
-	ridge_height = float(sc["ridge_height"])
-	infield_start = float(sc["infield_start"])
-	infield_end = float(sc["infield_end"])
-	infield_drop = float(sc["infield_drop"])
-	noise_fade_start = float(sc["noise_fade_start"])
-	noise_fade_end = float(sc["noise_fade_end"])
+	scenery = p_scenery if p_scenery != null else MapScenery.new()
 
 	_n_large = FastNoiseLite.new()
 	_n_large.seed = p_seed
@@ -127,20 +94,21 @@ func _init(p_seed: int = 20260901, p_path: TrackPath = null, p_extent: float = 1
 func base_height(x: float, z: float) -> float:
 	if route == null:
 		return natural_height(x, z)
+	var sc := scenery
 	var s := route.sample(x, z)
 	var d := s.x
 	var h := s.y
-	var fade := smoothstep(noise_fade_start, noise_fade_end, d)
+	var fade := smoothstep(sc.noise_fade_start, sc.noise_fade_end, d)
 	h += _n_large.get_noise_2d(x, z) * amp_large * fade
 	h += _n_medium.get_noise_2d(x, z) * amp_medium * fade
 	h += _n_detail.get_noise_2d(x, z) * amp_detail
 	if s.z > 0.5:
 		# 外侧：崖壁 + 远处山脊
-		h += cliff_height * smoothstep(cliff_start, cliff_end, d)
-		h += ridge_height * (amp_ridge / 26.0) * smoothstep(ridge_start, ridge_end, d)
+		h += sc.cliff_height * smoothstep(sc.cliff_start, sc.cliff_end, d)
+		h += sc.ridge_height * (amp_ridge / 26.0) * smoothstep(sc.ridge_start, sc.ridge_end, d)
 	else:
 		# 内侧：内场缓缓下沉
-		h -= infield_drop * smoothstep(infield_start, infield_end, d)
+		h -= sc.infield_drop * smoothstep(sc.infield_start, sc.infield_end, d)
 	return h
 
 

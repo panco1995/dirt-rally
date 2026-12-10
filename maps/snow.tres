@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="MapDef" format=3]
+
+[ext_resource type="Script" path="res://scripts/gen/map_scenery.gd" id="1_2v7se"]
+[ext_resource type="Script" path="res://scripts/gen/map_def.gd" id="2_utrnc"]
+
+[sub_resource type="Resource" id="Resource_5x7hb"]
+script = ExtResource("1_2v7se")
+
+[resource]
+script = ExtResource("2_utrnc")
+order = 30
+id = &"snow"
+name_key = "map.snow"
+desc_key = "map.snow.desc"
+theme = &"snow"
+random_seed = 512034
+world_size = 610.0
+basin = 250.0
+length = 1300.0
+jumps = 3
+scenery = SubResource("Resource_5x7hb")

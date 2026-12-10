@@ -227,11 +227,11 @@ func _run_checks() -> void:
 ## 菜单里只显示名字，看着干净。
 ## 控制页不在这个名单里：那里的「油门 — W / ↑」是键位本身，不是说明。
 func _check_option_labels() -> void:
-	# 地图页的名字**从 MAPS 表推**：加一张图不用回来改这里，
+	# 地图页的名字**从地图文件清单推**：加一张图不用回来改这里，
 	# 而且这张门禁照样能查「菜单里的地图名和顺序跟配置对不对得上」。
 	var map_names: Array = []
-	for m: Dictionary in GameMenu.MAPS:
-		map_names.append(I18n.t(str(m["name"])))
+	for m: MapDef in MapLibrary.all():
+		map_names.append(I18n.t(m.name_key))
 	# 车名也从 CARS 表推：换车不用回来改这里
 	var car_names: Array = []
 	for c: Dictionary in GameMenu.CARS:
@@ -293,11 +293,11 @@ func _check_button_counts() -> void:
 		_fail("选车页应有 %d 个按钮（= CARS 的条目数 + 调教数），实际 %d" % [
 			car_want, car_got])
 		return
-	# 地图页单独比：期望值直接来自 MAPS 表，加一张图不用改门禁
-	var map_want := GameMenu.MAPS.size()
+	# 地图页单独比：期望值直接来自地图文件清单，加一张图不用改门禁
+	var map_want := MapLibrary.all().size()
 	var map_got := _btns(GameMenu.Page.MAP).size()
 	if map_got != map_want:
-		_fail("地图页应有 %d 个按钮（= MAPS 的条目数），实际 %d" % [map_want, map_got])
+		_fail("地图页应有 %d 个按钮（= 地图文件数），实际 %d" % [map_want, map_got])
 		return
 	# 图形页单独比：每个图形选项一个「当前值」按钮，外加恢复默认 + 返回。
 	# 期望值直接来自 GraphicsSettings 的选项表，加一项图形设置不用改门禁。

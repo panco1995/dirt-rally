@@ -66,14 +66,6 @@ const JUMP_PLANAR_TOL := 0.002   ## 坡道底下路面偏离平面的容差（m�
 const EDGE_MARGIN := 8.0       ## 赛道离世界边界至少留多少米
 ## 盆地最多能比世界半宽小多少：赛道 + 护栏 + 路面过渡带都得落在世界方形里。
 const BASIN_MARGIN := 2.0
-## 山脊至少要有一半落在世界里面，否则盆地外面是一圈平地 ——
-## 开放赛道的车能直接开出世界。
-const MIN_RIM_INSIDE := 0.5
-## 地图配置里必须有的字段：缺一个就会在运行时变成 0 / 空串，生成一张退化的图。
-const REQUIRED_KEYS := [
-	"seed", "world_size", "basin", "rim_start", "rim_width",
-	"length", "layout", "laps", "jumps", "forks", "theme",
-]
 
 ## 菜单里的四张图（必须每张都合格，而且都要有分叉和跳板）
 const MENU_CASES := ["desert", "canyon", "snow", "forest"]
@@ -106,14 +98,17 @@ func _initialize() -> void:
 	var bad := 0
 	var total := 0
 	for id: String in MENU_CASES:
-		var m := _menu_map(id)
-		var spec := TrackPath.spec_of(m)
-		# 地形参数按地图配置来，起伏幅度按群系给 ——
+		var m := MapLibrary.by_id(id)
+		if m == null:
+			print("  %-22s 找不到地图文件（maps/%s.tres）" % [id, id])
+			bad += 1
+			total += 1
+			continue
+		# 地形参数按地图文件来，起伏幅度按群系给 ——
 		# 门禁必须用**玩家实际会用的那份地形**，
 		# 否则「雪原图在门禁里是平地、在游戏里是坡地」，测的就不是那张图了。
-		var r := _analyze(str(m["id"]), spec, float(m["basin"]), true,
-			int(m["seed"]), float(m["world_size"]), str(m.get("theme", Biome.DESERT)),
-			m.get("scenery", {}) if m.get("scenery", {}) is Dictionary else {})
+		var r := _analyze(str(m.id), m.spec(), m.basin, true,
+			m.random_seed, m.world_size, str(m.theme), m.scenery_res())
 		total += 1
 		var fails := _check(r)
 		fails.append_array(_check_config(m, r))
@@ -125,7 +120,7 @@ func _initialize() -> void:
 		var tag := "%d %s %.0f/%.0f" % [int(c["seed"]), str(c["layout"]), float(c["basin"]), float(c["length"])]
 		# 随机组合没有地图配置，地形参数用默认的
 		var r := _analyze(tag, spec, float(c["basin"]), false,
-			int(c["seed"]), 2.0 * (float(c["basin"]) + 90.0), Biome.DESERT, {})
+			int(c["seed"]), 2.0 * (float(c["basin"]) + 90.0), Biome.DESERT, MapScenery.new())
 		total += 1
 		var fails := _check(r)
 		if not fails.is_empty():
@@ -148,59 +143,67 @@ func _print_row(r: Dictionary, fails: Array[String]) -> void:
 		"通过" if fails.is_empty() else "未达标: " + ", ".join(fails)])
 
 
-func _menu_map(id: String) -> Dictionary:
-	for m: Dictionary in GameMenu.MAPS:
-		if str(m["id"]) == id:
-			return m
-	return {}
-
-
 ## 地图配置体检（原 test_maps.gd 的内容）：配置完整性 + 参数耦合 + 赛道边界。
 ## 返回未达标项列表（空 = 通过）。
-func _check_config(m: Dictionary, r: Dictionary) -> Array[String]:
+##
+## 地图在地图文件里（maps/*.tres），所以「漏填字段」不会报错 ——
+## 只会安静地拿到脚本默认值（world_size 460 / basin 175 这种看着挺正常的数），
+## 生成出一张跟设计完全不同的图。配置体检就是替人盯着这些地方。
+func _check_config(m: MapDef, r: Dictionary) -> Array[String]:
 	var fails: Array[String] = []
-	for key: String in REQUIRED_KEYS:
-		if not m.has(key):
-			fails.append("缺少参数 %s" % key)
-			return fails
-	if str(m["name"]).is_empty():
-		fails.append("缺少 i18n key（name）")
-		return fails
-	var layout := str(m["layout"])
+	if str(m.id).is_empty():
+		fails.append("缺少地图 id")
+	if m.name_key.is_empty():
+		fails.append("缺少 i18n key（name_key）")
+	if m.desc_key.is_empty():
+		fails.append("缺少 i18n key（desc_key）")
+	if m.world_size <= 0.0:
+		fails.append("world_size 必须是正数（现在 %.1f）" % m.world_size)
+	if m.basin <= 0.0:
+		fails.append("basin 必须是正数（现在 %.1f）" % m.basin)
+	if m.length <= 0.0:
+		fails.append("length 必须是正数（现在 %.1f）" % m.length)
+	var layout := m.layout
 	if layout != "loop" and layout != "sprint":
 		fails.append("layout 只能是 loop / sprint（现在 %s）" % layout)
-		return fails
-	if layout == "sprint" and int(m["laps"]) != 1:
-		fails.append("单圈图的 laps 必须是 1（现在 %d）" % int(m["laps"]))
+	if layout == "sprint" and m.laps != 1:
+		fails.append("单圈图的 laps 必须是 1（现在 %d）" % m.laps)
 
 	# 群系：写错 id 会静默回落到沙漠，这张图就长成了另一张图
-	var theme := str(m.get("theme", Biome.DESERT))
+	var theme := str(m.theme)
 	if not Biome.THEMES.has(theme):
 		fails.append("未知群系 %s（会静默回落到沙漠）" % theme)
 
-	# 参数耦合：盆地 < 山脊起点 < 世界半宽
-	var ws := float(m["world_size"])
-	var basin := float(m["basin"])
-	var rim_start := float(m["rim_start"])
-	var rim_width := float(m["rim_width"])
-	var half := ws * 0.5
-	if basin >= rim_start:
-		fails.append("盆地 %.1f m ≥ 山脊起点 %.1f m —— 赛道会插进山体" % [basin, rim_start])
-	if rim_start >= half:
-		fails.append("山脊起点 %.1f m ≥ 世界半宽 %.1f m —— 山脊完全在地图外" % [rim_start, half])
-	if rim_start + rim_width * MIN_RIM_INSIDE >= half:
-		fails.append("山脊只有 %.0f%% 落在世界里 —— 盆地外面是一圈平地" % [
-			(half - rim_start) / rim_width * 100.0])
+	# 景色参数：区间写反了地形会静默变形（smoothstep 的两个边界反了就是一层台阶），
+	# 不会报错，也不会有人立刻看出来 —— 所以在这儿拦。
+	var sc := m.scenery_res()
+	if sc.cliff_start >= sc.cliff_end:
+		fails.append("景色 cliff_start(%.1f) ≥ cliff_end(%.1f) —— 崖壁区间反了" % [
+			sc.cliff_start, sc.cliff_end])
+	if sc.ridge_start >= sc.ridge_end:
+		fails.append("景色 ridge_start(%.1f) ≥ ridge_end(%.1f) —— 山脊区间反了" % [
+			sc.ridge_start, sc.ridge_end])
+	if sc.infield_start >= sc.infield_end:
+		fails.append("景色 infield_start(%.1f) ≥ infield_end(%.1f) —— 内场区间反了" % [
+			sc.infield_start, sc.infield_end])
+	if sc.noise_fade_start >= sc.noise_fade_end:
+		fails.append("景色 noise_fade_start(%.1f) ≥ noise_fade_end(%.1f) —— 噪声淡出区间反了" % [
+			sc.noise_fade_start, sc.noise_fade_end])
 
-	# 赛道边界：最远点不能出盆地、不能贴边界、不能顶到山脊
+	# 参数耦合：盆地必须在世界里面（赛道 + 护栏 + 路面过渡带都得落在世界里）
+	var ws := m.world_size
+	var basin := m.basin
+	var half := ws * 0.5
+	if basin >= half:
+		fails.append("盆地 %.1f m ≥ 世界半宽 %.1f m —— 赛道会被地图边界裁掉" % [basin, half])
+
+	# 赛道边界：最远点不能出盆地、不能贴边界
 	var reach := float(r["reach"])
 	if reach > basin + BASIN_MARGIN:
 		fails.append("赛道最远点 %.1f m 出了盆地（%.1f m）" % [reach, basin])
 	if reach > half - EDGE_MARGIN:
 		fails.append("赛道最远点 %.1f m 离边界太近（半宽 %.1f m，需留 %.0f m）" % [
 			reach, half, EDGE_MARGIN])
-	if reach > rim_start:
-		fails.append("赛道最远点 %.1f m ≥ 山脊起点 %.1f m —— 路面会被山脊顶歪" % [reach, rim_start])
 
 	# 世界尺寸与网格分辨率的一致性：
 	# 地形网格是 world_size + 1 个顶点（1 m 一格）。非整数尺寸会让
@@ -272,7 +275,7 @@ func _junction_ranges(path: TrackPath, radius: int) -> Dictionary:
 ##   —— 和世界生成的网格分辨率（world_size + 1，即 1 m 一格）对齐，
 ##   量到的就是车真正压着的那个面，而不是解析公式的纸面值。
 func _analyze(tag: String, spec: Dictionary, basin: float, is_menu: bool,
-		seed_v: int, world_size: float, theme: String, scenery: Dictionary) -> Dictionary:
+		seed_v: int, world_size: float, theme: String, scenery: MapScenery) -> Dictionary:
 	# 顺序跟游戏里一样：**先路线，后地形**。
 	var path := TrackPath.generate(spec)
 	var field := TerrainField.new(seed_v, path, world_size, scenery, Biome.terrain_of(theme))

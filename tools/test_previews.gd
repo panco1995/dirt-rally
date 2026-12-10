@@ -397,51 +397,51 @@ func _check_map_preview() -> void:
 	#
 	# 光看点数不够 —— 点数一样但位置不同的话，预览画的就不是那条赛道。
 	# 这里把正式赛道也生成一遍，逐点比 xz。
-	for m: Dictionary in GameMenu.MAPS:
-		var seed_v := int(m["seed"])
-		var spec := TrackPath.spec_of(m)
+	for m: MapDef in MapLibrary.all():
+		var spec := m.spec()
 		var outline := TrackPath.outline_for(spec)
 		var path := TrackPath.generate(spec)
 		var op: PackedVector3Array = outline["points"]
 		if path.points.size() != op.size():
-			_fail("%s 的采样点数不一致：正式 %d，预览 %d" % [m["id"], path.points.size(), op.size()])
+			_fail("%s 的采样点数不一致：正式 %d，预览 %d" % [m.id, path.points.size(), op.size()])
 			return
 		var max_d := 0.0
 		for i in path.points.size():
 			var d := Vector2(path.points[i].x - op[i].x, path.points[i].z - op[i].z).length()
 			max_d = maxf(max_d, d)
 		if max_d > 0.001:
-			_fail("%s 的预览路线跟正式赛道对不上：最大偏差 %.4f m" % [m["id"], max_d])
+			_fail("%s 的预览路线跟正式赛道对不上：最大偏差 %.4f m" % [m.id, max_d])
 			return
 		# 分叉也要逐点一致（预览面板会把分叉画成另一条颜色的线）
 		var ob: Array = outline["branches"]
 		if ob.size() != path.branches.size():
-			_fail("%s 的分叉条数不一致：正式 %d，预览 %d" % [m["id"], path.branches.size(), ob.size()])
+			_fail("%s 的分叉条数不一致：正式 %d，预览 %d" % [m.id, path.branches.size(), ob.size()])
 			return
 		for bi in path.branches.size():
 			var bp: PackedVector3Array = path.branches[bi].points
 			var bop: PackedVector3Array = ob[bi]
 			if bp.size() != bop.size():
-				_fail("%s 的分叉 %d 点数不一致：正式 %d，预览 %d" % [m["id"], bi, bp.size(), bop.size()])
+				_fail("%s 的分叉 %d 点数不一致：正式 %d，预览 %d" % [m.id, bi, bp.size(), bop.size()])
 				return
 			for i in bp.size():
 				var d2 := Vector2(bp[i].x - bop[i].x, bp[i].z - bop[i].z).length()
 				max_d = maxf(max_d, d2)
 		if max_d > 0.001:
-			_fail("%s 的分叉预览跟正式赛道对不上：最大偏差 %.4f m" % [m["id"], max_d])
+			_fail("%s 的分叉预览跟正式赛道对不上：最大偏差 %.4f m" % [m.id, max_d])
 			return
 	_ok("三张图的预览路线（主线 + 分叉）跟正式赛道逐点一致（偏差 0 m）")
 
 	# 点图 = 选中它（打勾），不开赛
 	var buttons: Array = _menu._buttons[GameMenu.Page.MAP]
+	var maps := MapLibrary.all()
 	var target_idx := -1
 	for i in buttons.size():
-		if str(GameMenu.MAPS[i]["id"]) != _menu._map_id:
+		if str(maps[i].id) != _menu._map_id:
 			target_idx = i
 			break
 	if target_idx < 0:
 		return
-	var target_id := str(GameMenu.MAPS[target_idx]["id"])
+	var target_id := str(maps[target_idx].id)
 	(buttons[target_idx] as Button).pressed.emit()
 	if _menu._map_id != target_id:
 		_fail("点了 %s，但选中的还是 %s" % [target_id, _menu._map_id])
@@ -464,12 +464,12 @@ func _check_map_preview() -> void:
 
 ## 从预览面板里读出当前是哪张图
 func _preview_map_id(preview) -> String:
-	var spec = preview._shown_spec
-	if spec == null:
+	var shown = preview._shown_map
+	if shown == null:
 		return "(空)"
-	for m: Dictionary in GameMenu.MAPS:
-		if int(spec["seed"]) == int(m["seed"]):
-			return str(m["id"])
+	for m: MapDef in MapLibrary.all():
+		if str(shown.id) == str(m.id):
+			return str(m.id)
 	return "(未知)"
 
 

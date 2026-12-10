@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="MapDef" format=3]
+
+[ext_resource type="Script" path="res://scripts/gen/map_scenery.gd" id="1_l4oo0"]
+[ext_resource type="Script" path="res://scripts/gen/map_def.gd" id="2_2cwev"]
+
+[sub_resource type="Resource" id="Resource_ep8sp"]
+script = ExtResource("1_l4oo0")
+
+[resource]
+script = ExtResource("2_2cwev")
+id = &"desert"
+name_key = "map.desert"
+desc_key = "map.desert.desc"
+world_size = 520.0
+basin = 205.0
+length = 1100.0
+scenery = SubResource("Resource_ep8sp")

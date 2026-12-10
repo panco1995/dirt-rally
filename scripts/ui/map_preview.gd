@@ -54,7 +54,7 @@ var _points := PackedVector3Array()
 var _branches: Array = []
 var _closed := true
 var _length := 0.0
-var _shown_spec: Dictionary = {}   ## 当前显示的是哪张图（门禁要读）
+var _shown_map: MapDef = null   ## 当前显示的是哪张图（门禁要读）
 var _label: Label = null
 var _canvas: Control = null
 ## 底部插槽：菜单把「时间」那一排按钮塞进来（GameMenu._build_time_row）
@@ -187,11 +187,12 @@ func _set_buttons_disabled(node: Node, on: bool) -> void:
 		_set_buttons_disabled(c, on)
 
 
-## 显示某张图的路线。spec 是 GameMenu.MAPS 里的一行
-## （seed / basin / length / layout / jumps / forks / max_grade）。
-func show_route(spec: Dictionary) -> void:
-	_shown_spec = spec
-	var outline := TrackPath.outline_for(TrackPath.spec_of(spec))
+## 显示某张图的路线。map 是地图文件里的一张图（见 MapDef）。
+## 路线形状只跟 seed 和几何参数有关，所以预览和正式生成走同一份结果，
+## 不会出现「预览画的和实际跑的不是一个赛道」。
+func show_route(map: MapDef) -> void:
+	_shown_map = map
+	var outline := TrackPath.outline_for(map.spec())
 	_points = outline["points"]
 	_branches = outline["branches"]
 	_closed = bool(outline["closed"])

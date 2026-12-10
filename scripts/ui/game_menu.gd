@@ -7,8 +7,9 @@ extends Control
 ##
 ## 页面用栈管理：_stack 最后一个是当前页，Esc 弹出一层。
 ##
-## 目前每页只有少量可选项（9 辆车、3 张图），但结构按「可扩展到多辆多图」写：
-## 选项都是数据驱动的（MODES / CARS / MAPS 三个表），加内容只要改表。
+## 目前每页只有少量可选项（9 辆车、4 张图），但结构按「可扩展到多辆多图」写：
+## 选项都是数据驱动的（模式 / 车在代码的表里，地图在 maps/*.tres 文件里），
+## 加内容只要改数据，不用改这套页面代码。
 ##
 ## **一个类，两种模式**（见 Mode）：
 ##   * Mode.MAIN —— 独立的主菜单，启动时显示的那套
@@ -138,70 +139,12 @@ const CARS := [
 
 ## 可选地图。
 ##
-## ⚠️ 几何参数必须一起改，不能只动 world_size：
-##   world_size  世界边长（米）。地形网格是 world_size+1 个顶点，即 1 m 一格。
-##   basin       盆地半径（米）。赛道整个留在里面 —— 赛道要变长只能靠把盆地做大
-##               （蛇形折返得在盆地里来回掉头，见 TrackPath._serpentine_radius）。
-##   rim_start   外圈山脊的起始半径。
-##   rim_width   山脊从 rim_start 到完全成型的宽度。
-##               ⚠️ 这两个参数现在**不再影响地形**：外圈的山改成从路线的外包络
-##               长出来（见 RouteField）。留着只是配置自洽性的保险，
-##               地图抽成单文件时会换成下面的 scenery。
-##   length      目标赛道长度（米）。生成器挑最接近的（腿数, 腿间距）组合。
-##   layout      "loop"   闭合环：跑 laps 圈
-##               "sprint" 单圈：起点到终点不闭合，过完最后一个检查点即完赛
-##               （生成器仍支持 sprint 布局，只是菜单里暂时没有用它 —— 门禁
-##                test_track 的 EXTRA_CASES 里有三组 sprint 用例在守着它）
-##   laps        跑几圈（sprint 固定 1）
-##   jumps       放几个飞车跳板（只放在按玩家极速飞出去还能落在路面上的位置，放不下就少放）
-##   forks       放几条分叉路线（切发卡弯的近道：更短但更急）
-##   theme       这片地的「皮肤」：地面/路面贴图、天空、道具、扬尘颜色（见 scripts/gen/biome.gd）
-##   scenery     这片地的「景色」：崖壁 / 内场 / 远处山脊（见 TerrainField.DEFAULT_SCENERY）。
-##               不写就用默认值，逐张图覆盖时只写要改的那几项。
+## 地图定义**不在代码里**，一张图一个文件：maps/<id>.tres（见 MapDef / MapLibrary）。
+## 文件里写齐了这张图的路线参数、景色参数和外观（群系）；
+## 字段的含义见 MapDef 的注释，每个字段的默认值也在那儿。
 ##
-## 约束：basin < rim_start < world_size * 0.5，且山脊至少有一半落在世界里面。
-## 山脊被地图边界裁掉的话盆地外面就是一片平地，车（现在全是铁栅栏，只能靠跳板飞出去）
-## 有可能落到世界外面。
-const MAPS := [
-	{
-		# 沙漠：NFS6 式环线（长直道 + 高速大弯 + 一个技术弯），1100 m。
-		# 弯道半径主体在 70~150 m，只有一处技术弯收到 34~52 m。
-		"id": "desert", "name": "map.desert", "desc": "map.desert.desc", "enabled": true,
-		"theme": Biome.DESERT,
-		"seed": 20260901, "world_size": 520.0,
-		"basin": 205.0, "rim_start": 223.0, "rim_width": 45.0,
-		"length": 1100.0, "layout": "loop", "style": "circuit", "laps": 3,
-		"jumps": 2, "forks": 2,
-	},
-	{
-		# 峡谷：大盆地，1550 m 的长环线 —— 直线段最长、最快的一张图。
-		# 红岩群系：赤色岩层地面 + 高耸的红崖 + 散落的巨石。
-		"id": "canyon", "name": "map.canyon", "desc": "map.canyon.desc", "enabled": true,
-		"theme": Biome.MESA,
-		"seed": 771033, "world_size": 700.0,
-		"basin": 295.0, "rim_start": 313.0, "rim_width": 50.0,
-		"length": 1550.0, "layout": "loop", "style": "circuit", "laps": 3,
-		"jumps": 3, "forks": 3,
-	},
-	{
-		# 雪原：白雪 + 冷杉，弯道比沙漠更缓（雪地抓地差，不敢给太急的弯）。
-		"id": "snow", "name": "map.snow", "desc": "map.snow.desc", "enabled": true,
-		"theme": Biome.SNOW,
-		"seed": 512034, "world_size": 610.0,
-		"basin": 250.0, "rim_start": 268.0, "rim_width": 45.0,
-		"length": 1300.0, "layout": "loop", "style": "circuit", "laps": 3,
-		"jumps": 3, "forks": 2,
-	},
-	{
-		# 草原：草地上的林间土路，灌木和松树把路夹得更窄。
-		"id": "forest", "name": "map.forest", "desc": "map.forest.desc", "enabled": true,
-		"theme": Biome.MEADOW,
-		"seed": 306061, "world_size": 560.0,
-		"basin": 230.0, "rim_start": 248.0, "rim_width": 45.0,
-		"length": 1200.0, "layout": "loop", "style": "circuit", "laps": 3,
-		"jumps": 2, "forks": 2,
-	},
-]
+## 加一张图 = 在 maps/ 里新建一个 .tres —— 菜单、生成、门禁、诊断脚本全都自己认出来，
+## 这几处代码一行都不用改。
 
 var _stack: Array[int] = [Page.MAIN]
 var _pages: Dictionary = {}          ## Page -> Control
@@ -257,7 +200,10 @@ var _mode_id := "race"
 var _car_id := str(CARS[0]["id"])
 ## 当前**预览**里是哪台车（预览跟焦点走，可能跟选中的不是同一台）
 var _preview_car_id := ""
-var _map_id := "desert"
+## 当前选中的地图 id。
+## 空 = 还没选；_ready 里会落成地图清单里的第一张（见 MapLibrary.default），
+## 所以默认选中哪张图也跟着地图文件走，不写死在代码里。
+var _map_id := ""
 var _tuning_id := VehicleTuning.default_id()   ## 引擎调教（VehicleTuning 的 id）
 var _time_index := 1                          ## 时间档位（Daylight 的下标）
 var _car_preview: CarPreview = null   ## 选车页右侧的车模预览
@@ -279,6 +225,11 @@ func _ready() -> void:
 	_tuning_id = GameSettings.get_tuning()
 	# 上次选的时间也一样：换游戏不该把时刻重置回正午
 	_time_index = GameSettings.get_time_of_day()
+	# 默认选中的地图 = 地图清单里的第一张（按 MapDef.order 排）。
+	# 写死 "desert" 的话，把 desert.tres 改名 / 换掉就会静默选错图。
+	var first_map := MapLibrary.default()
+	if first_map != null:
+		_map_id = str(first_map.id)
 	_build_theme()
 	_build_ui()
 	if mode == Mode.PAUSE:
@@ -882,20 +833,20 @@ func _select_mode(id: String) -> void:
 	_push(Page.CAR)
 
 
-## 地图页的条目：遍历 MAPS 表，而不是只写第一项。
-## 这样加一张地图 = 在 MAPS 里加一行，不用再改建页面的代码。
-## 注意 lambda 要捕获 id 的值而不是 m 本身 —— 用 _select_map(m["id"]) 这种
+## 地图页的条目：遍历地图文件（maps/*.tres），而不是只写第一项。
+## 这样加一张地图 = 在 maps/ 里新建一个 .tres，不用再改建页面的代码。
+## 注意 lambda 要捕获 id 的值而不是 m 本身 —— 用 _select_map(str(m.id)) 这种
 ## 写法在 GDScript 里是安全的，每次循环都会捕获当次的 m。
 func _map_items() -> Array:
 	var out: Array = []
-	for m: Dictionary in MAPS:
+	for m: MapDef in MapLibrary.all():
 		out.append({
-			"key": m["name"],
-			"enabled": m["enabled"],
+			"key": m.name_key,
+			"enabled": m.enabled,
 			# 点一下 = 选中这张图（打勾），**不**开赛。
 			# 开赛交给预览面板下面的「确定」—— 先看清楚路线再开。
-			"cb": func(): _select_map(str(m["id"])),
-			"on_focus": func(): _preview_map(str(m["id"])),
+			"cb": func(): _select_map(str(m.id)),
+			"on_focus": func(): _preview_map(str(m.id)),
 			# 「选中」用按钮自己的按下样式表示
 			"toggle": true,
 		})
@@ -913,18 +864,18 @@ func _select_map(id: String) -> void:
 func _preview_map(id: String) -> void:
 	if _map_preview == null:
 		return
-	for m: Dictionary in MAPS:
-		if str(m["id"]) == id:
-			_map_preview.show_route(m)
-			return
+	var m := MapLibrary.by_id(id)
+	if m != null:
+		_map_preview.show_route(m)
 
 
 ## 刷新选地图页的「选中」标记：选中的那张按下去（同选车页）
 func _refresh_map_page() -> void:
 	var btns: Array = _buttons.get(Page.MAP, [])
-	for i in mini(btns.size(), MAPS.size()):
+	var maps := MapLibrary.all()
+	for i in mini(btns.size(), maps.size()):
 		var b := btns[i] as Button
-		b.button_pressed = str(MAPS[i]["id"]) == _map_id
+		b.button_pressed = str(maps[i].id) == _map_id
 
 
 ## 车辆页的条目：遍历 CARS 表，跟地图页一个套路。

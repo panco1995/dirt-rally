@@ -28,27 +28,29 @@ const EXTRA_SEEDS := {
 
 
 ## 把一张地图配置展开成门禁要用的全部参数
-static func _expand(m: Dictionary, tag: String, is_menu: bool) -> Dictionary:
+##
+## m 是地图文件里的一张图（见 MapDef），不是字典 ——
+## 门禁读的就是玩家玩的那份配置，不另抄一份。
+static func _expand(m: MapDef, tag: String, is_menu: bool) -> Dictionary:
 	return {
 		"tag": tag,
 		"menu": is_menu,
-		"seed": int(m["seed"]),
-		"spec": TrackPath.spec_of(m),
-		"basin": float(m["basin"]),
-		"rim_start": float(m["rim_start"]),
-		"rim_width": float(m["rim_width"]),
-		"world_size": float(m["world_size"]),
-		"closed": str(m.get("layout", "loop")) == "loop",
-		"laps": int(m.get("laps", 3)),
-		"theme": str(m.get("theme", Biome.DESERT)),
+		"seed": m.random_seed,
+		"spec": m.spec(),
+		"basin": m.basin,
+		"world_size": m.world_size,
+		"closed": m.layout == "loop",
+		"laps": m.laps,
+		"theme": str(m.theme),
+		"scenery": m.scenery_res(),
 	}
 
 
 ## 菜单里的四张图
 static func menu_cases() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
-	for m: Dictionary in GameMenu.MAPS:
-		out.append(_expand(m, str(m["id"]), true))
+	for m: MapDef in MapLibrary.all():
+		out.append(_expand(m, str(m.id), true))
 	return out
 
 
@@ -63,12 +65,35 @@ static func menu_case(id: String) -> Dictionary:
 ## 全部用例：4 张菜单图 + 8 张换种子的图 = 12 张
 static func all() -> Array[Dictionary]:
 	var out: Array[Dictionary] = menu_cases()
-	for m: Dictionary in GameMenu.MAPS:
-		var id := str(m["id"])
+	for m: MapDef in MapLibrary.all():
+		var id := str(m.id)
 		for s: int in EXTRA_SEEDS.get(id, []):
-			var mm := m.duplicate()
-			mm["seed"] = s
+			var mm := _map_with_seed(m, s)
 			out.append(_expand(mm, "%s#%d" % [id, s], false))
+	return out
+
+
+## 同一张地图换个种子（几何参数不动，只有赛道长得不一样）
+static func _map_with_seed(m: MapDef, seed_value: int) -> MapDef:
+	var out := MapDef.new()
+	out.order = m.order
+	out.id = m.id
+	out.name_key = m.name_key
+	out.desc_key = m.desc_key
+	out.enabled = m.enabled
+	out.theme = m.theme
+	out.random_seed = seed_value
+	out.world_size = m.world_size
+	out.basin = m.basin
+	out.length = m.length
+	out.layout = m.layout
+	out.style = m.style
+	out.laps = m.laps
+	out.jumps = m.jumps
+	out.forks = m.forks
+	out.max_grade = m.max_grade
+	out.elevation_waves = m.elevation_waves.duplicate()
+	out.scenery = m.scenery_res()
 	return out
 
 
@@ -79,8 +104,8 @@ static func all() -> Array[Dictionary]:
 static func ai_cases() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	var i := 0
-	for m: Dictionary in GameMenu.MAPS:
-		var id := str(m["id"])
+	for m: MapDef in MapLibrary.all():
+		var id := str(m.id)
 		var a := _expand(m, id, true)
 		a["take_all"] = i % 2 == 0
 		out.append(a)
@@ -88,8 +113,7 @@ static func ai_cases() -> Array[Dictionary]:
 		var seeds: Array = EXTRA_SEEDS.get(id, [])
 		if seeds.is_empty():
 			continue
-		var mm := m.duplicate()
-		mm["seed"] = int(seeds[0])
+		var mm := _map_with_seed(m, int(seeds[0]))
 		var b := _expand(mm, "%s#%d" % [id, int(seeds[0])], false)
 		b["take_all"] = i % 2 == 0
 		out.append(b)
@@ -98,19 +122,21 @@ static func ai_cases() -> Array[Dictionary]:
 
 
 ## 由赛道参数（不含地图字段）推出一张完整的用例：
-## 山脊起点 = 盆地 + 18 m，山脊宽 45 m，
-## 世界边长 = 2 ×（山脊起点 + 山脊半宽 + 15 m）—— 和菜单里那套图的比例一致
-## （盆地 175 → 山脊起点 193 / 山脊宽 45 / 世界 460）。
+## 世界边长 = 2 ×（盆地 + 55.5 m）—— 和菜单里那套图的比例一致（盆地 175 → 世界 460）。
 ## 用来扫「盆地 × 长度」这种菜单里没有的组合。
 static func from_spec(spec: Dictionary, tag: String) -> Dictionary:
 	var basin := float(spec["basin"])
-	var rim_start := basin + 18.0
-	var rim_width := 45.0
-	var m := spec.duplicate()
-	m["rim_start"] = rim_start
-	m["rim_width"] = rim_width
-	m["world_size"] = 2.0 * ceilf(rim_start + rim_width * 0.5 + 15.0)
-	m["laps"] = 1 if str(spec.get("layout", "loop")) == "sprint" else 3
+	var m := MapDef.new()
+	m.random_seed = int(spec.get("seed", 20260901))
+	m.layout = str(spec.get("layout", "loop"))
+	m.style = str(spec.get("style", "serpentine"))
+	m.basin = basin
+	m.length = float(spec["length"])
+	m.jumps = int(spec.get("jumps", 2))
+	m.forks = int(spec.get("forks", 2))
+	m.world_size = 2.0 * ceilf(basin + 18.0 + 45.0 * 0.5 + 15.0)
+	m.laps = 1 if m.layout == "sprint" else 3
+	m.scenery = MapScenery.new()
 	return _expand(m, tag, false)
 
 
@@ -127,8 +153,11 @@ static func build_path(c: Dictionary) -> TrackPath:
 ##   （量化步长不到 1 mm），两者行为一致但门禁不引入渲染依赖 —— 无头跑得更快。
 static func build_world(c: Dictionary, lib: MaterialLib) -> Dictionary:
 	var path := TrackPath.generate(c["spec"])
+	# 地形参数要跟玩家实际玩的那张一样：景色参数来自地图文件，
+	# 起伏幅度来自群系。之前这里把群系的「terrain」字典当成景色参数传进去了 ——
+	# 地形比地图文件里的那份矮一截，AI 门禁跑的根本不是玩家看到的地形。
 	var field := TerrainField.new(int(c["seed"]), path, float(c["world_size"]),
-		Biome.terrain_of(str(c.get("theme", Biome.DESERT))))
+		c["scenery"], Biome.terrain_of(str(c.get("theme", Biome.DESERT))))
 	var hf := WorldGen.build_heightfield(field, path, float(c["world_size"]))
 	var shape := HeightMapShape3D.new()
 	shape.map_width = hf["res"]
