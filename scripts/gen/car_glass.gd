@@ -27,6 +27,8 @@ extends RefCounted
 
 ## 玻璃的半透明度
 const ALPHA := 0.5
+## 玻璃**内层**的半透明度（从车里往外看的那一面，见 _add_inner）
+const INNER_ALPHA := 0.14
 ## 底色压暗倍率（茶色玻璃）
 const TINT := 0.45
 ## 粗糙度：越低越像镜子
@@ -55,10 +57,13 @@ static func looks_like_glass(mat_name: String) -> bool:
 ##
 ## 原材质是**复制**一份再改：导入资源的材质是共享的（场上所有同款车共用一份），
 ## 直接改会把所有车一起改了。跟 CarPaint 同一个道理。
+##
+## 换完之后还会给玻璃加一层**内层**（从车里往外看的那一面，见 _add_inner）。
 static func apply(mi: MeshInstance3D) -> int:
 	if mi == null or mi.mesh == null:
 		return 0
 	var hit := 0
+	var glass_surfaces: Array[int] = []
 	for s in mi.mesh.get_surface_count():
 		var mat := mi.mesh.surface_get_material(s)
 		if mat == null:
@@ -76,5 +81,67 @@ static func apply(mi: MeshInstance3D) -> int:
 		dup.metallic_specular = SPECULAR
 		dup.cull_mode = BaseMaterial3D.CULL_BACK
 		mi.set_surface_override_material(s, dup)
+		glass_surfaces.append(s)
 		hit += 1
+	if hit > 0:
+		_add_inner(mi, glass_surfaces)
 	return hit
+
+
+## 给玻璃加一层「从内侧看」的副本。
+##
+## ## 为什么必须有内层
+##
+## 外层是「只画外侧」（CULL_BACK）—— 一块玻璃只混一次，不叠成两层雾。
+## 但从**驾驶座**往里看，看到的是玻璃的**内侧面**，正好是被背面剔除的那一面 →
+## 整块玻璃**完全不渲染**：挡风玻璃和侧窗变成「直接通向外面」的洞，
+## 从驾驶座看过去就像车身缺了一块（实测 E30 的左上角整块是地形和天空，
+## 只有 A 柱和门框还立在那儿）。
+##
+## 这个坑之前没暴露，是因为早先只有车外视角 —— 第一人称视角是把整个车身
+## 藏掉的，从来没从车里往外看过。加了驾驶座视角才撞上。
+##
+## ## 为什么内层要单独一个网格
+##
+## 内层只该画玻璃那几块面。要是整个网格复制一份，车身的实体部分会画两遍
+## （z-fighting + 多一倍开销）。
+##
+## ## 为什么内层用 CULL_FRONT 而不是 CULL_DISABLED
+##
+## CULL_DISABLED 会把**外层也**变成两面都画。外层是单层曲面
+## （实测三台车的玻璃面都是单层开放面：开边 26~280 条，不是闭合壳体），
+## 所以两面都画也只会画一次 —— 外侧不会双层混合。
+## 但那会让**车内**看到的挡风玻璃也是 0.5 透明度（外层的值），
+## 整个前方路面被压暗约 37%，开车看不清路。
+##
+## 分成两层之后：外侧看到的还是现在这层 0.5 茶色玻璃（一模一样），
+## 车内看到的是 0.14 的淡玻璃 + 一点镜面反光 —— 车厢是封闭的，路还是亮的。
+static func _add_inner(mi: MeshInstance3D, surfaces: Array[int]) -> void:
+	var src := mi.mesh
+	var inner_mesh := ArrayMesh.new()
+	for s in surfaces:
+		var arrays := src.surface_get_arrays(s)
+		if arrays.is_empty():
+			continue
+		var mat := src.surface_get_material(s)
+		var dup := mat.duplicate() as BaseMaterial3D
+		if dup == null:
+			continue
+		dup.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		var c := dup.albedo_color
+		dup.albedo_color = Color(c.r * TINT, c.g * TINT, c.b * TINT, INNER_ALPHA)
+		dup.roughness = ROUGHNESS
+		dup.metallic = 0.0
+		dup.metallic_specular = SPECULAR
+		dup.cull_mode = BaseMaterial3D.CULL_FRONT
+		var idx := inner_mesh.get_surface_count()
+		inner_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		inner_mesh.surface_set_material(idx, dup)
+	if inner_mesh.get_surface_count() == 0:
+		return
+	var inner := MeshInstance3D.new()
+	inner.name = "GlassInner"
+	inner.mesh = inner_mesh
+	# 不投影：外层已经在投影了，两层都投影会让车的影子多一层黑边
+	inner.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.add_child(inner)

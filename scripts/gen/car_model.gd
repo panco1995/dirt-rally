@@ -25,6 +25,38 @@ extends RefCounted
 ##   按车长归一到 3.90 m，尺寸跟旧车一致，上面这些全部回到原来的状态。
 const TARGET_LENGTH := 3.90
 
+## 驾驶座视线的机位（**车身局部坐标**：x = 右，y = 上，z = 后；车头 -Z）。
+##
+## 数值不是拍脑袋填的，是从车模的**方向盘位置**推出来的。
+## 先用脚本量出三个车模归一到游戏坐标之后的方向盘中心（y 是离地高度）：
+##   E30  (-0.298, 0.687, -0.495)
+##   911  (-0.320, 0.658, -0.309)
+##   RS6  (-0.334, 0.681, -0.448)
+## 眼睛 = 方向盘中心 +（往上 0.25，往后 0.32）：
+##   往后 0.32 m —— 躯干从方向盘到眼睛的距离。
+##   往上 0.25 m —— **眼睛要够高才看得见路**。
+##     实测三台车的仪表台上沿都在 y ≈ 0.80~0.81，眼睛比它只高 0.20 m 时，
+##     仪表台占了画面下半 43%，前方路面只剩一条窄带；
+##     抬到 0.25 m 之后路带宽了快一倍，方向盘仍然完整在画面里。
+##     定这个值是**看截图定的**，不是算出来的 —— 仪表台占多少画面
+##     取决于透视，公式给不出「看着对」。
+##
+## 三台车归一后车长一样（3.90 m），方向盘横向位置也几乎一致
+## （x ≈ -0.32，都是左舵），差的主要是 z（座舱在车上的前后位置）：
+## 911 是中置引擎，驾驶座最靠后；E30 是前置，方向盘离车头最近。
+const DRIVER_EYE := {
+	"res://bk_assets/models/cars/bmw-e30-car/bmw-e30-car_gltf_godot.glb":
+		Vector3(-0.30, 0.94, -0.18),
+	"res://bk_assets/models/cars/car-004-pourche-911-3d-model/car-004-pourche-911-3d-model_gltf_godot.glb":
+		Vector3(-0.32, 0.91, 0.01),
+	"res://bk_assets/models/cars/car-006-audi-rs6-avant-2020/car-006-audi-rs6-avant-2020_gltf_godot.glb":
+		Vector3(-0.33, 0.93, -0.13),
+}
+## 车型表里没有的车用这个兜底（左舵、方向盘后 0.32 m、离地 0.93 m）。
+## 跟 E30 的值几乎一样 —— 归一后车长一样，驾驶座位置也就差不多。
+const DRIVER_EYE_DEFAULT := Vector3(-0.32, 0.93, -0.13)
+
+
 ## 缓存：同一份模型只拆一次（拆网格不便宜，主菜单预览 + 4 台车会重复用到）
 static var _cache: Dictionary = {}
 
@@ -43,6 +75,9 @@ var body_parts: Array = []               ## [{mesh: Mesh, xform: Transform3D}] �
 var body_aabb: AABB = AABB()             ## 车身包围盒（游戏坐标）
 var wheels: Array = []                   ## Array[WheelSpec]，4 个
 var source := ""                         ## 来源文件（写进 README 的致谢用）
+## 驾驶座视线的机位（车身局部坐标，见 DRIVER_EYE）。
+## 零向量 = 这台车没登记过驾驶座机位，相机那边会退回默认值。
+var driver_eye := Vector3.ZERO
 
 
 ## 生成一个「只用来显示」的整车节点：车身 + 四个轮子，没有物理。
@@ -95,6 +130,13 @@ func _load(path: String, yaw_deg: float) -> void:
 		return
 	var inst := packed.instantiate()
 	source = path
+
+	# 驾驶座机位：按车模路径查表。查不到就用兜底值并提醒一句 ——
+	# 驾驶座视角会坐到一个不在座椅上的位置，很显眼但不容易联想到是配置缺了。
+	driver_eye = DRIVER_EYE.get(path, DRIVER_EYE_DEFAULT)
+	if not DRIVER_EYE.has(path):
+		push_warning("车模 %s 没登记驾驶座机位，驾驶座视角用兜底值 %s" % [
+			path.get_file(), str(driver_eye)])
 
 	# 收齐所有网格节点及其相对模型根的变换
 	var entries: Array = []

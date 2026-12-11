@@ -57,6 +57,9 @@ static func build_car(lib: MaterialLib, model: CarModel, car_name: String = "Car
 	car.add_to_group(RallyCar.GROUP_RACE_CARS)
 	car.continuous_cd = true
 	car.max_contacts_reported = 4
+	# 驾驶座机位：跟着车模走（每台车座舱位置不同，见 CarModel.DRIVER_EYE）。
+	# 相机做「驾驶座视角」时直接用它当机位。
+	car.driver_eye = model.driver_eye
 	# 阻尼归零：GEVP 自己有空气阻力与轮胎滚动阻力模型，
 	# 再叠一层 Godot 的线性阻尼就是「两次阻力」，极速会被压到看不出来。
 	car.linear_damp = 0.0

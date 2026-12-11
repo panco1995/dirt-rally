@@ -20,7 +20,8 @@ extends SceneTree
 ## 判据：
 ##   1. V 键能把视角依次轮完，且顺序跟视角表一致
 ##   2. 车速从 0 涨到高速的过程中，FOV 一动不动
-##   3. 第一人称视角（引擎盖）藏住自己的车身，其它视角不藏
+##   3. 第一人称视角分两种：引擎盖**藏**住自己的车身，驾驶座**不藏**
+##      （驾驶座就是要看方向盘和内饰的，藏了就只剩一块空地）
 ##   4. 每个视角都有可读的名字（i18n key 齐全）
 ##
 ## ── 距离面 ───────────────────────────────────────────────────────
@@ -38,7 +39,8 @@ extends SceneTree
 ##   1. 平整场地直线全油门（0 → 极速），距离恒等于视角表的值
 ##   2. 最高速时的距离不比起步时大（直白的「越跑越远」检查）
 ##   3. 车速真的拉起来了（不然判据 1 是空转）
-##   4. 每个视角都要验：follow（追尾）和 attached（引擎盖）都得恒定
+##   4. 每个视角都要验：follow（追尾）、attached（引擎盖）、cockpit（驾驶座）都得恒定
+##   5. 车全程在地面上 —— 掉出试验台的话样本是自由落体测的，结论是假的
 ##
 ## 测量用的是 CameraRig 实测的机位变换（focus_distance_h / focus_distance），
 ## 不是按公式反推的 —— 这样验的是真实行为，不是自己跟自己对答案。
@@ -77,6 +79,8 @@ var _d_frame := 0
 var _d_car: RallyCar
 var _d_cam: CameraRig
 var _d_samples: Array = []
+var _d_start := Vector3.ZERO     ## 发车点，用来算跑了多远
+var _d_min_y := INF             ## 全程车身的最低高度（掉出试验台会掉下去）
 
 
 func _initialize() -> void:
@@ -250,11 +254,20 @@ func _start_distance_phase() -> void:
 		_main = null
 
 	var lib := MaterialLib.new(20260901)
-	# 平整试验场：车要直线跑 800 多米，场地给大一点，免得开出边缘掉下去
+	# 平整试验场：车要直线跑好几公里，场地必须够大。
+	#
+	# 场地边缘离出发点 15000 m（半宽），全程跑 3600 帧（60 s），
+	# 实测车跑了 3000 m 出头 —— 余量够，不会开出边缘掉下去。
+	#
+	# ⚠️ 之前这里是 3000×3000（半宽 1500 m），跑 1800 帧时刚好够
+	# （车跑约 1050 m）。视角从 2 个加到 4 个之后总时长翻倍到 60 s，
+	# 车跑到 1500 m 就**开出边缘掉下去了** —— 后半段样本全是自由落体
+	# 测出来的：速度飙到 154 m/s，镜头距离跟着乱抖。
+	# 门禁失败先查是不是这种「测试环境撑不住」的问题，别急着改判据。
 	var ground := StaticBody3D.new()
 	var cs := CollisionShape3D.new()
 	var box := BoxShape3D.new()
-	box.size = Vector3(3000.0, 4.0, 3000.0)
+	box.size = Vector3(30000.0, 4.0, 30000.0)
 	cs.shape = box
 	cs.position = Vector3(0, -2.0, 0)
 	ground.add_child(cs)
@@ -263,6 +276,7 @@ func _start_distance_phase() -> void:
 	_d_car = CarFactory.build_default(lib, "H")
 	_d_car.place_on_ground(Vector3.ZERO, 0.0, 0.0)
 	root.add_child(_d_car)
+	_d_start = _d_car.global_position
 
 	_d_cam = CameraRig.new()
 	root.add_child(_d_cam)
@@ -270,12 +284,20 @@ func _start_distance_phase() -> void:
 
 
 ## 这个视角写死的机位到车的距离（水平 / 空间），单位米
-func _expected(spec: Dictionary) -> Vector2:
-	if str(spec["kind"]) == "follow":
+##
+## cockpit 的机位**逐车不同**（座舱位置不一样，见 CarModel.DRIVER_EYE），
+## 所以期望值要从车自己身上取，不能从视角表里反推。
+func _expected(spec: Dictionary, car: RallyCar) -> Vector2:
+	var kind := str(spec["kind"])
+	if kind == "follow":
 		var d := float(spec["distance"])
 		var h := float(spec["height"])
 		return Vector2(d, sqrt(d * d + h * h))
-	var off: Vector3 = spec["offset"]
+	var off: Vector3 = spec.get("offset", Vector3.ZERO)
+	if kind == "cockpit":
+		off = car.driver_eye
+		if off == Vector3.ZERO:
+			off = CameraRig.DRIVER_EYE_DEFAULT
 	return Vector2(Vector2(off.x, off.z).length(), off.length())
 
 
@@ -290,6 +312,10 @@ func _run_distance() -> bool:
 	_d_car.steering_input = 0.0
 	_d_car.handbrake_input = 0.0
 
+	# 记一下车有没有离地：掉出试验台的话后面的样本全是自由落体测的，
+	# 必须在报告里说出来，不然会拿着坏数据去判相机对错。
+	_d_min_y = minf(_d_min_y, _d_car.global_position.y)
+
 	# 一个视角跑 D_DRIVE_FRAMES 帧，然后切下一个
 	var total := CameraRig.VIEWS.size() * D_DRIVE_FRAMES
 	if _d_frame > 1 and (_d_frame - 1) % D_DRIVE_FRAMES == 0:
@@ -298,7 +324,7 @@ func _run_distance() -> bool:
 	if _d_frame % D_SAMPLE_EVERY == 0 and _d_frame <= total:
 		var idx := _d_cam.focus_view()
 		var spec: Dictionary = CameraRig.VIEWS[idx]
-		var want := _expected(spec)
+		var want := _expected(spec, _d_car)
 		_d_samples.append({
 			"speed": _d_car.speed,
 			"dist_h": _d_cam.focus_distance_h(),
@@ -367,6 +393,19 @@ func _report_distance() -> void:
 		print("✗ [距离] 只验到 %d 个视角（应 %d 个）" % [stats.size(), CameraRig.VIEWS.size()])
 	else:
 		print("✓ [距离] %d 个视角都测到了" % stats.size())
+
+	# 判据 5：车必须一直在地上（试验场够大）。
+	# 掉出边缘的话后半段全是自由落体测出来的 —— 速度虚高、镜头距离乱抖，
+	# 拿着这种样本去判相机对错，判出来的结论是假的。
+	var travel := Vector2(_d_car.global_position.x - _d_start.x,
+		_d_car.global_position.z - _d_start.z).length()
+	if _d_min_y < -5.0:
+		_bad += 1
+		print("✗ [距离] 车掉出试验台了（最低高度 %.1f m，跑了 %.0f m）—— 场地不够大，样本不可信" % [
+			_d_min_y, travel])
+	else:
+		print("✓ [距离] 车全程在地面上（最低高度 %.2f m，跑了 %.0f m，场地半宽 15000 m）" % [
+			_d_min_y, travel])
 
 	# 判据 3：车速真的拉起来了
 	if max_speed < D_MIN_TOP_SPEED:

@@ -90,6 +90,14 @@ var _impact_timer := 0.0
 var _dirt_cof := DIRT_FRICTION        ## 生效的土路摩擦系数
 var _asphalt_cof := DIRT_FRICTION * ASPHALT_FRICTION_RATIO   ## 生效的柏油摩擦系数
 
+## 驾驶座视线的机位（**车身局部坐标**：x = 右，y = 上，z = 后；车头 -Z）。
+##
+## 由 CarFactory 从车模带进来（见 CarModel.DRIVER_EYE）。
+## 每台车的座舱位置不一样（911 中置、座舱最靠后），所以这个值是**逐车**的，
+## 相机不能自己猜 —— 猜错了就是坐在方向盘前面或者车顶上面。
+## 零向量 = 没登记过，相机那边退回默认值。
+var driver_eye := Vector3.ZERO
+
 
 ## 轮胎摩擦倍率（1.0 = 泥土基准）。难度档靠它换轮胎。
 var grip: float:

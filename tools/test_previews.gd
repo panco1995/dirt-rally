@@ -226,6 +226,35 @@ func _check_paint() -> void:
 		if glass_hit == 0:
 			_fail("%s 一块玻璃都没换（材质名规则失配？玻璃会退回不透明的死灰板）" % id)
 			return
+		# 玻璃的**内层**（从车里往外看的那一面）也必须在：
+		# 外层只画外侧（背面剔除），从驾驶座看过去整块玻璃不渲染 ——
+		# 挡风玻璃和侧窗变成「直接通向外面」的洞，看着像车身缺了一块。
+		# 内层静悄悄没了的话没人会报警，但驾驶座视角一眼就露馅。
+		var inner_hit := 0
+		for child in node.get_children():
+			var mi := child as MeshInstance3D
+			if mi == null:
+				continue
+			for sub in mi.get_children():
+				var inner := sub as MeshInstance3D
+				if inner == null or inner.mesh == null:
+					continue
+				for s2 in inner.mesh.get_surface_count():
+					var m2 := inner.mesh.surface_get_material(s2) as BaseMaterial3D
+					if m2 == null:
+						continue
+					if m2.cull_mode != BaseMaterial3D.CULL_FRONT:
+						_fail("%s 的玻璃内层剔除模式不对（应为 CULL_FRONT，只画内侧）" % id)
+						return
+					# 内层要淡：0.5 的透明度会把前方路面压暗一半左右，开车看不清
+					if m2.albedo_color.a > 0.35:
+						_fail("%s 的玻璃内层太不透明（%.2f），会把前方路面压暗" % [
+							id, m2.albedo_color.a])
+						return
+					inner_hit += 1
+		if inner_hit == 0:
+			_fail("%s 没有玻璃内层 —— 从驾驶座看，车窗是直接通向外面的洞" % id)
+			return
 		if _albedo_snapshot(model) != before:
 			_fail("%s 的原始材质被改了（导入资源是共享的，改了会污染全场同款车）" % id)
 			return
@@ -233,7 +262,7 @@ func _check_paint() -> void:
 	if checked == 0:
 		_fail("没有任何车型配了车漆染色")
 		return
-	_ok("%d 台车的漆面材质都换对了，玻璃是半透明镜面，原材质没被动过" % checked)
+	_ok("%d 台车的漆面材质都换对了，玻璃是半透明镜面（内层也在），原材质没被动过" % checked)
 
 
 ## 选车页的改漆栏：色板数量、默认选中第一个、点一下会不会记下来并让预览跟着换。

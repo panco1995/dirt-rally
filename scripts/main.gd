@@ -609,7 +609,6 @@ func _capture_shot() -> void:
 	print("[shot] saved=%s err=%d" % [_shot_path, err])
 	get_tree().quit()
 
-
 # ---------------------------------------------------------------- 构建流程
 
 ## 命令行参数：--shot <输出路径> [延迟秒] [--autodrive]
@@ -1762,9 +1761,13 @@ func _handle_input() -> void:
 		_cycle_camera()
 
 
-## 切换视角。不弹提示 —— 视角就两个，切一下自己看得出来。
+## 切换视角。报一下切到哪个视角。
+##
+## 追尾有两档（近身 / 远景），光看画面分不出来 —— 引擎盖和驾驶座倒是很明显。
 func _cycle_camera() -> void:
 	camera.cycle_view()
+	if hud:
+		hud.push_message(I18n.t(camera.view_name_key()), 1.2, Color(0.9, 0.95, 1.0))
 
 
 func _reset_to_checkpoint() -> void:

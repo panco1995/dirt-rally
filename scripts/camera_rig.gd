@@ -22,21 +22,24 @@ class_name CameraRig
 ##   方向有滞后 → 转向时镜头还是会甩到车后面；距离恒定 → 跟速度无关。
 ##   判据钉在 tools/test_camera.gd 里（距离必须等于视角表写的值）。
 ##
-## 三种机位类型（kind）：
+## 四种机位类型（kind）：
 ##   follow   跟在车后：平滑方向、用车的当前位置重建机位，镜头不跟车的侧倾
 ##   attached 刚性挂在车上：车头 / 车内，连侧倾俯仰一起跟着
+##   cockpit  坐在驾驶座上：机位逐车不同（见 CarModel.DRIVER_EYE），随车身侧倾
 ##   offset   相对车的固定偏移：侧视 / 俯视，用于观察
 
 ## 视角定义。改这里就等于加一个视角，不用改别的代码。
 ##
-## 只留了「近身追尾」和「引擎盖」两个：
-##   追尾 / 远景 / 侧视 / 俯视试过，手感都不如近身追尾 —— 追尾离车太远
-##   看不见自己的车，引擎盖视角又没有车身细节可看（车模没有内饰）。
-##   侧视和俯视是纯观察机位，驾驶时没什么用。
+## 现在四个：
+##   close  近身追尾：贴着车尾，追弯道用
+##   far    远景追尾：拉远 + 抬高，看得见前面更远的路（参考 GTA5 的第二档追尾）
+##   hood   引擎盖：看不见自己的车
+##   cockpit 驾驶座：能看见方向盘和内饰（车模都带内饰，车窗又是半透明的，
+##                   所以驾驶座视角现在有东西可看）
 ## offset 是**车身局部坐标**（x = 右，y = 上，z = 后；车头朝 -Z）。
 ## hide_body：第一人称视角要把自己车的车身藏起来 ——
-##   车模没有内饰，相机坐在车厢里只会看到窗框、后视镜和车顶内衬，
-##   跟挡风玻璃外面看完全是两回事。藏掉车身 = 干净的驾驶视角。
+##   引擎盖视角不看内饰，藏掉车身 = 干净的视野。
+##   驾驶座视角反过来：车身**要留着**，不然连方向盘都没有。
 const VIEWS := [
 	{
 		"id": "close", "name": "view.close", "kind": "follow",
@@ -44,13 +47,39 @@ const VIEWS := [
 		"hide_body": false,
 	},
 	{
+		# 远景追尾（GTA5 的第二档追尾）。
+		# 远档不只是「拉远」：机位同时**抬高**，俯角从近身档的 6.8° 变成 10.6°，
+		# 于是画面下缘能看到车头附近的路面，上半屏留给远处的弯 —— 高速时
+		# 能提前看见下一个弯才是远档的意义。
+		# FOV 跟近身档一样（70°）：远档的视野变化应该来自机位，不是来自镜头。
+		"id": "far", "name": "view.far", "kind": "follow",
+		"distance": 9.0, "height": 4.05, "look_ahead": 6.5, "fov": 70.0, "shake": true,
+		"hide_body": false,
+	},
+	{
 		"id": "hood", "name": "view.hood", "kind": "attached",
 		"offset": Vector3(0.0, 0.88, -1.45), "fov": 72.0, "shake": true, "hide_body": true,
+	},
+	{
+		# 驾驶座：机位逐车不同，在 RallyCar.driver_eye 上（由车模带进来）。
+		# pitch_down 6.5°：视线往下压 —— 驾驶员看的是路面，不是地平线。
+		# 压 6.5 而不是 4，是为了让前方路面占更多画面（地平线抬到画面上方 1/4 处）。
+		#
+		# FOV 64（不是别的视角用的 70/72）：**驾驶座视角的视野必须比别的窄**。
+		# 这三个车模的驾驶员侧窗**没有上窗框**（车顶侧围、顶棚内饰都没建模），
+		# 视野一宽，画面左上角就越过车顶边看出去，直接看到外面的山和路 ——
+		# 看着像车身缺了一块。收到 64°（水平约 98°）之后 A 柱把那个角填住了，
+		# 方向盘也还在画面里。实测 74° 时那个角有一大片敞口，64° 只剩一条窄缝。
+		"id": "cockpit", "name": "view.cockpit", "kind": "cockpit",
+		"fov": 64.0, "shake": true, "hide_body": false, "pitch_down": 6.5,
 	},
 ]
 
 ## 切换视角时的过渡时长（秒）。硬切太生硬，从追尾甩到车头有个滑的过程。
 const BLEND_TIME := 0.32
+
+## 车没登记驾驶座机位时的兜底值（见 CarModel.DRIVER_EYE_DEFAULT）。
+const DRIVER_EYE_DEFAULT := Vector3(-0.32, 0.93, -0.13)
 
 var target: RallyCar
 var view: int = 0              ## 当前视角在 VIEWS 里的下标
@@ -80,6 +109,14 @@ func setup(p_target: RallyCar) -> void:
 ## 当前视角的 id（写进设置 / 调试输出用）
 func view_id() -> String:
 	return str(VIEWS[view]["id"])
+
+
+## 当前视角的 i18n key（HUD 提示用）
+##
+## 追尾有两档（近身 / 远景），画面上不像引擎盖和驾驶座那样一眼能分出来，
+## 切视角时得报一下名字。
+func view_name_key() -> String:
+	return str(VIEWS[view]["name"])
 
 
 ## 镜头到车的水平距离（米）—— 实测值，机位实际变换算出来的。
@@ -189,6 +226,19 @@ func _process(delta: float) -> void:
 			# 刚性挂车上：位置和朝向都取车身的变换，侧倾俯仰一起跟
 			want_pos = target.global_transform * (spec["offset"] as Vector3)
 			want_look = want_pos + (-tb.z) * 40.0
+		"cockpit":
+			# 坐在驾驶座上。机位是**逐车**的：每台车的座舱位置不一样
+			# （911 中置引擎，座舱最靠后；E30 前置，方向盘离车头最近），
+			# 所以机位由车模带进来（RallyCar.driver_eye），这里不猜。
+			var eye: Vector3 = target.driver_eye
+			if eye == Vector3.ZERO:
+				eye = DRIVER_EYE_DEFAULT
+			want_pos = target.global_transform * eye
+			# 视线往下压 pitch_down 度：驾驶员看的是路面，不是地平线。
+			# 绕**车身的** X 轴压 —— 头随车一起侧倾俯仰，不会出现
+			# 「车在侧倾、视线还死死指着世界水平线」的假感。
+			var pitch := deg_to_rad(-float(spec.get("pitch_down", 0.0)))
+			want_look = want_pos + (tb * Vector3(0.0, 0.0, -1.0).rotated(Vector3.RIGHT, pitch)) * 40.0
 		_:
 			# 相对车的固定偏移（侧视 / 俯视）
 			want_pos = tp + tb * (spec["offset"] as Vector3)
@@ -204,9 +254,13 @@ func _process(delta: float) -> void:
 		want_pos = _blend_from_pos.lerp(want_pos, k)
 		want_look = _blend_from_look.lerp(want_look, k)
 
-	if kind == "attached":
+	if kind == "attached" or kind == "cockpit":
 		# 车内 / 车头：相机基向量直接用车身的，视线才会随车身侧倾
-		global_transform = Transform3D(tb, want_pos)
+		var basis := tb
+		if kind == "cockpit":
+			# 驾驶座再往下压 pitch_down 度（跟 want_look 用的是同一个角）
+			basis = tb * Basis(Vector3.RIGHT, deg_to_rad(-float(spec.get("pitch_down", 0.0))))
+		global_transform = Transform3D(basis, want_pos)
 	else:
 		global_position = want_pos
 		_aim(want_pos, want_look)
