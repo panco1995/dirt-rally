@@ -43,19 +43,19 @@ class_name CameraRig
 const VIEWS := [
 	{
 		"id": "close", "name": "view.close", "kind": "follow",
-		"distance": 5.8, "height": 2.55, "look_ahead": 6.0, "fov": 70.0, "shake": true,
+		"distance": 4.6, "height": 2.1, "look_ahead": 6.0, "fov": 70.0, "shake": true,
 		"hide_body": false,
 		# 鼠标左右 = 绕着车身转（轨道式），不是原地扭头
 		"look": "orbit",
 	},
 	{
 		# 远景追尾（GTA5 的第二档追尾）。
-		# 远档不只是「拉远」：机位同时**抬高**，俯角从近身档的 6.8° 变成 10.6°，
+		# 远档不只是「拉远」：机位同时**抬高**，俯角从近身档的 5.1° 变成 8.9°，
 		# 于是画面下缘能看到车头附近的路面，上半屏留给远处的弯 —— 高速时
 		# 能提前看见下一个弯才是远档的意义。
 		# FOV 跟近身档一样（70°）：远档的视野变化应该来自机位，不是来自镜头。
 		"id": "far", "name": "view.far", "kind": "follow",
-		"distance": 9.0, "height": 4.05, "look_ahead": 6.5, "fov": 70.0, "shake": true,
+		"distance": 7.2, "height": 3.3, "look_ahead": 6.5, "fov": 70.0, "shake": true,
 		"hide_body": false,
 		# 跟近身档一样：绕着车身转
 		"look": "orbit",
@@ -63,8 +63,10 @@ const VIEWS := [
 	{
 		"id": "hood", "name": "view.hood", "kind": "attached",
 		"offset": Vector3(0.0, 0.88, -1.45), "fov": 72.0, "shake": true, "hide_body": true,
-		# 引擎盖：机位钉在车上，鼠标只能左右转，不能上下转
-		"look": "yaw_only",
+		# 引擎盖：鼠标**完全不管用** —— 视角钉死在车头正前方。
+		# 引擎盖的意义就是「透过车头看路」，一个不动的取景框；
+		# 给它自由视角反而让人找不到车头朝哪。
+		"look": "fixed",
 	},
 	{
 		# 驾驶座：机位逐车不同，在 RallyCar.driver_eye 上（由车模带进来）。
@@ -78,7 +80,7 @@ const VIEWS := [
 		# 方向盘也还在画面里。实测 74° 时那个角有一大片敞口，64° 只剩一条窄缝。
 		"id": "cockpit", "name": "view.cockpit", "kind": "cockpit",
 		"fov": 64.0, "shake": true, "hide_body": false, "pitch_down": 6.5,
-		# 驾驶座：跟引擎盖一样，只能左右转
+		# 驾驶座：原地左右转头（±90°），不能上下
 		"look": "yaw_only",
 	},
 ]
@@ -93,16 +95,24 @@ const DRIVER_EYE_DEFAULT := Vector3(-0.32, 0.93, -0.13)
 #
 ## 玩法跟 GTA / 其他赛车游戏一样：鼠标往哪边动，镜头就往哪边看。
 ##
-## ⚠️ 但**车外视角和车内视角的鼠标行为不一样** —— 这是两种机位性质决定的：
+## ⚠️ 但**视角分三种鼠标行为**（视角表里每个视角有一个 `look` 字段决定）：
 ##
-##   车外（close / far）：横向 = 镜头**绕着车身转**（轨道式），不是原地扭头。
+##   orbit   车外（close / far）：横向 = 镜头**绕着车身转**（轨道式），不是原地扭头。
 ##     原地扭头看着像「只有头在动，身子没动」；赛车时想看侧面弯道，
 ##     想要的其实是镜头真的绕到车身侧面去 —— 绕过去之后，
 ##     画面里能同时看到车侧面和侧面的路，这才是绕车看车的意义。
 ##
-##   车内（hood / cockpit）：只有**左右转**，最多 ±90°（正左 / 正右），不能上下转。
-##     车内视角是刚性挂在车上的：抬头低头会穿出车顶 / 挡风玻璃，
-##     而且驾驶员本来就是左右扭头看侧后方，不是上下点头。
+##   yaw_only 驾驶座：横向 = 原地左右转头，最多 ±90°（正左 / 正右）。
+##     驾驶座是坐在座位上的：左右扭头看侧后方是驾驶员的常态。
+##
+##   fixed   引擎盖：鼠标**完全不管用**，视角钉死在车头正前方。
+##     引擎盖视角就是「透过车头看路」，一动不动的取景框；
+##     给它自由视角反而会让人找不到车头在哪。
+##
+## ⚠️ **所有视角都不能上下转**（纵向鼠标位移一律丢弃）。
+##   车外：抬头低头会把画面掀到天上或埋进地里，赛道上没法判断车头朝向。
+##   车内：抬头低头会穿出车顶 / 挡风玻璃。
+##   驾驶员本来也是左右扭头看侧后方，不是上下点头。
 ##
 ## 符号跟 Godot 官方 3D 教程的 mouse look 一致：
 ##   鼠标右移 = 看右（_look_yaw 变负）。
@@ -110,15 +120,11 @@ const DRIVER_EYE_DEFAULT := Vector3(-0.32, 0.93, -0.13)
 ##   这样「鼠标右移 = 看右」在所有视角里都成立。
 
 ## 车外视角：绕车身最大角度（度）。
-## 120° = 能看到车身侧面 + 车头方向。再大镜头就绕到车头前面了，
-## 画面里变成车屁股对着你，看着像开倒车。
-const LOOK_ORBIT_LIMIT := 120.0
-## 车内视角：左右最大偏转（度）。90° = 刚好看到正左 / 正右。
+## 180° = 正好绕到车头正前方：镜头站到车前面回头看，能看到整个车头。
+## 再大就转回车尾那侧了（同一根轴的两端），没意义。
+const LOOK_ORBIT_LIMIT := 180.0
+## 驾驶座视角：左右最大偏转（度）。90° = 刚好看到正左 / 正右。
 const LOOK_YAW_LIMIT := 90.0
-## 往上最大偏转（度）。再往上就是车顶挡着了。只有车外视角用得上。
-const LOOK_PITCH_UP := 45.0
-## 往下最大偏转（度）。往下能看到引擎盖和前轮。
-const LOOK_PITCH_DOWN := 32.0
 ## 鼠标停手多久开始回中（秒）
 const LOOK_RECENTER_DELAY := 0.45
 ## 回中速度（越大回得越快）
@@ -143,7 +149,6 @@ var _focus_view := 0           ## 采样那一帧用的是哪个视角
 
 # 鼠标视角的当前状态（弧度 / 秒）
 var _look_yaw := 0.0           ## 左右偏转（正 = 看左）
-var _look_pitch := 0.0         ## 上下偏转（正 = 看上）
 var _look_idle := 99.0         ## 鼠标已经静止了多久（秒）
 
 
@@ -157,12 +162,18 @@ func setup(p_target: RallyCar) -> void:
 ## 鼠标移动 → 视角偏转
 ##
 ## 符号跟 Godot 官方 3D 教程的 mouse look 一致：
-##   rotate_y(-relative.x) / rotate_x(-relative.y)
-## 也就是**鼠标右移看右、鼠标上移看上**。
+##   rotate_y(-relative.x) → **鼠标右移看右**。
 ##
-## 两种视角的鼠标行为不一样（见上面的说明）：
-##   orbit   车外：横向 = 绕着车身转，纵向 = 抬头低头
-##   yaw_only 车内：只有横向，纵向位移直接丢掉（不能上下转）
+## 三种视角的鼠标行为不一样（见上面的说明）：
+##   orbit   车外：横向 = 绕着车身转
+##   yaw_only 驾驶座：横向 = 原地左右转头（±90°）
+##   fixed   引擎盖：鼠标完全不管用
+##
+## ⚠️ **纵向位移一律丢弃**（所有视角都不能上下转）：
+##   车外抬头低头会把画面掀到天上或者埋进地里，赛道上没法判断车头朝向；
+##   车内抬头低头会穿出车顶 / 挡风玻璃。
+##   代码里**根本没有 pitch 这个量** —— 纵向位移从输入层就不参与计算，
+##   所以不存在「攒着的 pitch 在切视角时突然冒出来」这种问题。
 ##
 ## 用 `_unhandled_input` 而不是 `_input`：UI（暂停菜单、结算页）先吃事件，
 ## 菜单打开时鼠标是用来点按钮的，不该同时转镜头。
@@ -172,29 +183,35 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if not LookSettings.enabled():
 		return
+	if _look_mode() == "fixed":
+		# 引擎盖：视角钉死，鼠标一点作用都没有
+		return
 	var rad := deg_to_rad(LookSettings.sensitivity_deg())
 	var lim := deg_to_rad(_yaw_limit_deg())
 	_look_yaw = clampf(_look_yaw - mm.relative.x * rad, -lim, lim)
-	if _look_mode() == "orbit":
-		_look_pitch = clampf(_look_pitch - mm.relative.y * rad,
-			-deg_to_rad(LOOK_PITCH_DOWN), deg_to_rad(LOOK_PITCH_UP))
-	else:
-		# 车内视角不能上下转：纵向位移直接丢掉，
-		# 不只是「限幅到 0」—— 攒着的 pitch 会在切回车外视角时突然冒出来。
-		_look_pitch = 0.0
 	_look_idle = 0.0
 
 
-## 当前视角的鼠标行为模式："orbit"（车外，绕车身转）/ "yaw_only"（车内，只左右转）
+## 当前视角的鼠标行为模式：
+##   "orbit"   车外，绕着车身转
+##   "yaw_only" 驾驶座，原地左右转头
+##   "fixed"   引擎盖，鼠标不管用
 func _look_mode() -> String:
 	return str(VIEWS[view].get("look", "orbit"))
 
 
 ## 当前视角允许的最大左右偏转（度）
 ##
-## 车外 120°（绕到车头前面就变成车屁股对着你了），车内 90°（正左 / 正右）。
+## 车外 180°（正好绕到车头正前方），驾驶座 90°（正左 / 正右），引擎盖 0°（不动）。
 func _yaw_limit_deg() -> float:
-	return LOOK_ORBIT_LIMIT if _look_mode() == "orbit" else LOOK_YAW_LIMIT
+	match _look_mode():
+		"orbit":
+			return LOOK_ORBIT_LIMIT
+		"yaw_only":
+			return LOOK_YAW_LIMIT
+		_:
+			# fixed：鼠标不管用，限幅 0 —— 万一有残留偏转也立刻夹回 0
+			return 0.0
 
 
 ## 停手回中：鼠标不动一会儿之后，视角慢慢转回正前方。
@@ -204,13 +221,11 @@ func _recenter_look(delta: float) -> void:
 		return
 	if _look_idle < LOOK_RECENTER_DELAY:
 		return
-	if absf(_look_yaw) < 0.0005 and absf(_look_pitch) < 0.0005:
+	if absf(_look_yaw) < 0.0005:
 		_look_yaw = 0.0
-		_look_pitch = 0.0
 		return
 	var k := 1.0 - exp(-LOOK_RECENTER_SPEED * delta)
 	_look_yaw = lerp_angle(_look_yaw, 0.0, k)
-	_look_pitch = lerpf(_look_pitch, 0.0, k)
 
 
 ## 当前视角的 id（写进设置 / 调试输出用）
@@ -275,13 +290,12 @@ func _apply_view(instant: bool) -> void:
 	fov = float(VIEWS[view]["fov"])
 	# 切视角时把鼠标偏转清零。
 	#
-	# 为什么：两种模式的偏转**含义不一样** ——
+	# 为什么：三种模式的偏转**含义不一样** ——
 	#   车外（orbit）是「机位绕着车身转了多少」，
-	#   车内（yaw_only）是「头转了多少」。
-	# 带着车外的 120° 切进驾驶座，驾驶座会歪在 120°（车内最多 ±90°），
+	#   驾驶座（yaw_only）是「头转了多少」。
+	# 带着车外的 180° 切进驾驶座，驾驶座会歪在 180°（最多 ±90°），
 	# 看着像 bug。清零之后每个视角都从正前方开始，行为可预期。
 	_look_yaw = 0.0
-	_look_pitch = 0.0
 	if target != null and target.has_method("set_body_visible"):
 		target.set_body_visible(not bool(VIEWS[view].get("hide_body", false)))
 	if instant:
@@ -396,18 +410,21 @@ func _process(delta: float) -> void:
 		if kind == "cockpit":
 			# 驾驶座再往下压 pitch_down 度（跟 want_look 用的是同一个角）
 			basis = tb * Basis(Vector3.RIGHT, deg_to_rad(-float(spec.get("pitch_down", 0.0))))
-		# 鼠标视角：**只能左右转** —— 绕车身的竖直轴转头，最多 ±90°。
-		# 抬头低头一律没有：车是刚体，视线一抬就穿出车顶 / 挡风玻璃。
+		# 鼠标视角：绕**车身的竖直轴**左右转头。
 		# 顺序放在 pitch_down 之后 → 转头时地平线仍然跟车身齐平。
-		global_transform = Transform3D(basis * Basis(Vector3.UP, _look_yaw), want_pos)
+		var look_basis := Basis(Vector3.UP, _look_yaw)
+		if _look_mode() == "fixed":
+			# 引擎盖：视角钉死，一点都不转
+			look_basis = Basis.IDENTITY
+		global_transform = Transform3D(basis * look_basis, want_pos)
 	else:
 		global_position = want_pos
 		if _look_mode() == "orbit":
 			# 车外：横向的偏转已经用在「绕车身转」上了（机位绕车走），
-			# 这里只剩下纵向的抬头低头。
-			_aim(want_pos, want_look, _look_pitch)
+			# 视点也跟着转，所以这里不需要再转视线方向。
+			_aim(want_pos, want_look)
 		else:
-			_aim(want_pos, want_look, 0.0, _look_yaw)
+			_aim(want_pos, want_look, _look_yaw)
 
 	_apply_shake(delta)
 
@@ -438,25 +455,19 @@ func _smooth_dir(cur: Vector3, want: Vector3, rate: float, delta: float) -> Vect
 
 ## 对准目标点。视线正好竖直时 look_at 会报错（up 向量和视线平行），单独处理。
 ##
-## pitch：抬头低头（弧度）。绕**相机自己的横轴**转 ——
-##   转的是视线方向本身，不是目标点：转目标点的话距离会变，
-##   look_at 的行为就不确定了。
-## yaw：左右偏转（弧度）。**只给 yaw_only 的视角用**
-##   （引擎盖 / 驾驶座：机位钉在车上，只转视线方向，不绕车身）。
-##   车外视角的左右偏转不用这里 —— 那是「绕车身转」，在算机位时就用掉了。
-func _aim(pos: Vector3, look: Vector3, pitch: float = 0.0, yaw: float = 0.0) -> void:
+## yaw：左右偏转（弧度）。绕世界竖直轴转**视线方向**本身。
+##   车外视角的左右偏转不用这里 —— 那是「绕车身转」，在算机位时就用掉了
+##   （机位和视点用同一个旋转，视点自然就跟着转了）。
+##   这里留给相对车的固定偏移机位（侧视 / 俯视）这类。
+##
+## ⚠️ 没有 pitch 参数：**所有视角都不能上下转**（纵向鼠标位移一律丢弃）。
+func _aim(pos: Vector3, look: Vector3, yaw: float = 0.0) -> void:
 	var d := look - pos
 	if d.length_squared() < 0.0001:
 		return
 	var dir := d.normalized()
 	if absf(yaw) > 0.00001:
 		dir = dir.rotated(Vector3.UP, yaw)
-	if absf(pitch) > 0.00001:
-		# 绕**相机自己的右轴**抬低头。用世界 X 轴的话，
-		# 镜头绕到侧面以后「抬头」会变成「往侧面倒」。
-		var right := dir.cross(Vector3.UP)
-		if right.length_squared() > 0.0001:
-			dir = dir.rotated(right.normalized(), pitch)
 	var target := pos + dir * d.length()
 	if absf(dir.dot(Vector3.UP)) > 0.999:
 		look_at_from_position(pos, target, Vector3.FORWARD)

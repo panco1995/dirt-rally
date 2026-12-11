@@ -47,13 +47,15 @@ extends SceneTree
 ##
 ## ── 鼠标面 ─────────────────────────────────────────────────────────
 ## 为什么要有这个门禁：
-##   车外和车内的鼠标行为是**两套**（车外绕着车身转，车内只左右 ±90°）。
-##   这两套都容易改错，而且改错了**不会报错** —— 只是「手感不对」，
+##   视角分**三种**鼠标行为（车外绕车身转 / 驾驶座左右转头 / 引擎盖钉死不动），
+##   每一种都容易改错，而且改错了**不会报错** —— 只是「手感不对」，
 ##   很难联想到是相机逻辑的问题。所以在这里钉死：
 ##     车外：机位相对车的水平偏移要真的转过鼠标位移对应的角度
 ##           （原地扭头的话这个角度是 0），而且绕的过程中距离恒定
-##     车内：左右顶在 ±90°，纵向位移完全无效
-##     切视角：偏转清零（两套模式的偏转含义不同，带着走会歪）
+##     所有视角：纵向位移完全无效（不能上下转）
+##     驾驶座：左右顶在 ±90°
+##     引擎盖：鼠标完全不管用（机位和朝向一点不变）
+##     切视角：偏转清零（各模式的偏转含义不同，带着走会歪）
 ##
 ## 跑法: godot --headless --fixed-fps 60 --path . -s res://tools/test_camera.gd
 
@@ -72,7 +74,7 @@ const D_MIN_TOP_SPEED := 20.0    ## 车速至少要到这个值，否则判据�
 const L_SETTLE := 26             ## 切视角后等混合结束（0.32 s ≈ 20 帧，留余量）
 const L_MEASURE := 4              ## 喂完鼠标后等几帧再量（相机的 _process 要跑过一帧）
 const L_TOL := 1.0                ## 角度容差（度）
-const L_YAW_LIMIT := 90.0         ## 车内左右上限（度）—— 玩家定的规矩，钉死
+const L_YAW_LIMIT := 90.0         ## 驾驶座左右上限（度）—— 玩家定的规矩，钉死
 
 var _phase := 0                  ## 0 = 视角面  1 = 距离面
 var _bad := 0
@@ -105,12 +107,15 @@ var _l_cam: CameraRig
 var _l_saved_enabled := 0        ## 测之前玩家自己的设置，测完写回去
 var _l_saved_recenter := 0
 var _l_snap_before := {}         ## 轨道面：喂鼠标之前的快照
+var _l_snap_novp := {}           ## 轨道面：喂了纵向位移之后（应该毫无变化）
 var _l_snap_orbit := {}          ## 轨道面：横移 100 px 之后
 var _l_snap_limit := {}          ## 轨道面：喂了 5000 px 之后（应该顶到上限）
 var _l_snap_switch := {}         ## 切到驾驶座之后（偏转应该清零）
 var _l_snap_pitch := {}          ## 驾驶座：喂了纵向位移之后（应该毫无变化）
 var _l_snap_yaw := {}            ## 驾驶座：喂了 5000 px 之后（应该顶到 90°）
 var _l_snap_back := {}           ## 切回车外之后（偏转应该又清零了）
+var _l_snap_hood := {}           ## 切到引擎盖之后（应该完全不动）
+var _l_snap_hood2 := {}          ## 引擎盖：喂了 400 px 之后（还是完全不动）
 
 
 func _initialize() -> void:
@@ -281,14 +286,17 @@ func _report_views() -> void:
 ## 为什么单独一段：距离面里车在直线全油门跑，镜头本来就在动，
 ## 夹角对不上 —— 「转了 12° 还是 30°」分不清是鼠标转的还是车动的。
 ##
-## 这一面验的是**两种机位类型的两套鼠标行为**：
+## 这一面验的是**三种视角模式**：
 ##   车外（close / far，look = orbit）
 ##     横向 = 镜头**绕着车身转**，不是原地扭头。
 ##     判据落在**机位相对车的水平偏移转过的角度**上 ——
 ##     原地扭头的话这个角度是 0，门禁会报红。
 ##     同时断言绕的过程中距离恒定（转的是方向，不是远近）。
-##   车内（hood / cockpit，look = yaw_only）
-##     只有左右转，最多 ±90°（正左 / 正右）；纵向位移必须**完全无效**。
+##   驾驶座（look = yaw_only）
+##     原地左右转头，最多 ±90°（正左 / 正右）。
+##   引擎盖（look = fixed）
+##     鼠标完全不管用，机位和朝向一点不变。
+##   所有视角：纵向位移必须**完全无效**（不能上下转）。
 ##
 ## 为什么测量期间把「停手回中」关掉：回中会在停手 0.45 s 之后把偏转
 ## 慢慢拉回 0，测出来的角度会偏小，偏小多少还取决于测量落在哪一帧 ——
@@ -318,24 +326,35 @@ func _start_look_phase() -> void:
 	_check_look_table()
 
 
-## 视角表的自洽性：车内视角必须标成 yaw_only，车外视角必须标成 orbit。
+## 视角表的自洽性：
+##   1. look 只能是三种已知模式
+##   2. 第一人称（引擎盖 / 驾驶座）不能是 orbit —— 机位是刚性挂在车上的，
+##      绕车转会把相机甩到车外面去
+##   3. 引擎盖必须是 fixed —— 玩家要的就是「钉死的取景框」
 ##
 ## 标错了不会报错 —— 只是鼠标在驾驶座视角也能绕着车身转，
-## 或者车外视角转不了头。两种都是玩家一眼能看出来的 bug，钉死。
+## 或者引擎盖会跟着鼠标乱晃。两种都是玩家一眼能看出来的 bug，钉死。
 func _check_look_table() -> void:
 	var bad := ""
 	for spec: Dictionary in CameraRig.VIEWS:
 		var kind := str(spec["kind"])
 		var look := str(spec.get("look", ""))
-		var want := "yaw_only" if kind == "attached" or kind == "cockpit" else "orbit"
-		if look != want:
-			bad += "视角 %s（%s）的 look 模式是 %s，应为 %s；" % [
-				str(spec["id"]), kind, look, want]
+		if look not in ["orbit", "yaw_only", "fixed"]:
+			bad += "视角 %s 的 look 模式 %s 不是已知模式；" % [str(spec["id"]), look]
+			continue
+		if (kind == "attached" or kind == "cockpit") and look == "orbit":
+			bad += "视角 %s（%s）是第一人称，不能用 orbit；" % [str(spec["id"]), kind]
+	var hood := ""
+	for i in CameraRig.VIEWS.size():
+		if str(CameraRig.VIEWS[i]["id"]) == "hood":
+			hood = str(CameraRig.VIEWS[i].get("look", ""))
+	if hood != "fixed":
+		bad += "引擎盖的 look 模式是 %s，应为 fixed（视角钉死不动）；" % hood
 	if bad != "":
 		_bad += 1
 		print("✗ [鼠标] 视角表的鼠标模式标错了：%s" % bad)
 	else:
-		print("✓ [鼠标] 视角表标对了：车外 = orbit（绕车身转），车内 = yaw_only（只左右）")
+		print("✓ [鼠标] 视角表标对了：车外 orbit（绕车身转）/ 驾驶座 yaw_only（左右转头）/ 引擎盖 fixed（不动）")
 
 
 ## 视角 id 在视角表里的下标
@@ -387,17 +406,25 @@ func _run_look() -> bool:
 	var f := _l_frame
 	# 每个测量点的帧号：切视角 → 等混合结束 → 喂鼠标 → 等一帧 → 量
 	var f_settle := 1 + L_SETTLE
-	var f_orbit := f_settle + L_MEASURE
+	var f_novp := f_settle + L_MEASURE
+	var f_orbit := f_novp + L_MEASURE
 	var f_limit := f_orbit + L_MEASURE
 	var f_switch := f_limit + L_SETTLE
 	var f_pitch := f_switch + L_MEASURE
 	var f_yaw := f_pitch + L_MEASURE
 	var f_back := f_yaw + L_SETTLE
+	var f_hood := f_back + L_SETTLE
+	var f_hood2 := f_hood + L_MEASURE
 
 	if f == 1:
 		_l_cam.set_view(_index_of("close"))
 	elif f == f_settle:
 		_l_snap_before = _snap()
+		# 先喂纵向位移：车外也不能上下转
+		_feed_mouse(Vector2(0, 200))
+	elif f == f_novp:
+		_l_snap_novp = _snap()
+		_check_no_pitch_outside()
 		_feed_mouse(Vector2(100, 0))
 	elif f == f_orbit:
 		_l_snap_orbit = _snap()
@@ -422,8 +449,60 @@ func _run_look() -> bool:
 	elif f == f_back:
 		_l_snap_back = _snap()
 		_check_back_reset()
+		_l_cam.set_view(_index_of("hood"))
+	elif f == f_hood:
+		_l_snap_hood = _snap()
+		_feed_mouse(Vector2(400, 0))
+	elif f == f_hood2:
+		_l_snap_hood2 = _snap()
+		_check_hood_fixed()
 		_start_distance_phase()
 	return false
+
+
+## 车外视角：纵向鼠标位移必须无效
+##
+## 车外本来是「绕着车身转」，但上下也不能转 ——
+## 赛道上抬头低头会把画面掀到天上或者埋进地里，没法判断车头朝向。
+func _check_no_pitch_outside() -> void:
+	var b0 := _l_snap_before["basis"] as Basis
+	var b1 := _l_snap_novp["basis"] as Basis
+	var p0 := _l_snap_before["pos"] as Vector3
+	var p1 := _l_snap_novp["pos"] as Vector3
+	var d_basis := (b0.x - b1.x).length() + (b0.y - b1.y).length() + (b0.z - b1.z).length()
+	var d_pos := p0.distance_to(p1)
+	if d_basis > 0.0005 or d_pos > 0.0005:
+		_bad += 1
+		print("✗ [鼠标] 车外视角里纵向位移生效了（基向量差 %.5f，位置差 %.4f m）—— 车外也不能上下转" % [
+			d_basis, d_pos])
+	else:
+		print("✓ [鼠标] 车外视角里纵向位移完全无效（机位和朝向一点没变）")
+
+
+## 引擎盖：鼠标完全不管用
+##
+## 引擎盖是「透过车头看路」的固定取景框，喂多少鼠标位移都不该动。
+func _check_hood_fixed() -> void:
+	var b0 := _l_snap_hood["basis"] as Basis
+	var b1 := _l_snap_hood2["basis"] as Basis
+	var p0 := _l_snap_hood["pos"] as Vector3
+	var p1 := _l_snap_hood2["pos"] as Vector3
+	var d_basis := (b0.x - b1.x).length() + (b0.y - b1.y).length() + (b0.z - b1.z).length()
+	var d_pos := p0.distance_to(p1)
+	if d_basis > 0.0005 or d_pos > 0.0005:
+		_bad += 1
+		print("✗ [鼠标] 引擎盖视角跟着鼠标动了（基向量差 %.5f，位置差 %.4f m）—— 引擎盖应该钉死不动" % [
+			d_basis, d_pos])
+	else:
+		print("✓ [鼠标] 引擎盖视角钉死不动（喂了 400 px 横移，机位和朝向一点没变）")
+
+
+## 机位绕车身转过的角度（度，取**大小**）
+##
+## 用大小而不是带符号的角度：正好 180° 时 `angle_to` 返回 +180 还是 -180
+## 取决于绕的方向，判据不该卡在这个符号上（上限就是 180°，符号没有意义）。
+func _orbit_deg(a: Vector2, b: Vector2) -> float:
+	return rad_to_deg(absf(a.angle_to(b)))
 
 
 ## 轨道面判据：机位绕着车身转了期望的角度，距离恒定，方向是「鼠标右移 = 看右」
@@ -433,7 +512,7 @@ func _check_orbit() -> void:
 	var ob := _flat(_l_snap_before["pos"] as Vector3, car_pos)
 	var oa := _flat(_l_snap_orbit["pos"] as Vector3, car_pos)
 	# 机位绕车身转过的角度 —— 原地扭头的话这里是 0
-	var orb := rad_to_deg(ob.angle_to(oa))
+	var orb := _orbit_deg(ob, oa)
 	if absf(orb - expect) > L_TOL:
 		_bad += 1
 		print("✗ [鼠标] 车外横移 100 px，机位只绕车身转了 %.2f°，应为 %.2f° —— 机位没绕着车身转" % [
@@ -469,7 +548,7 @@ func _check_orbit_limit() -> void:
 	var car_pos := _l_car.global_position
 	var ob := _flat(_l_snap_before["pos"] as Vector3, car_pos)
 	var oa := _flat(_l_snap_limit["pos"] as Vector3, car_pos)
-	var orb := rad_to_deg(ob.angle_to(oa))
+	var orb := _orbit_deg(ob, oa)
 	var lim := CameraRig.LOOK_ORBIT_LIMIT
 	if absf(orb - lim) > L_TOL:
 		_bad += 1
