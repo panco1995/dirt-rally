@@ -33,9 +33,9 @@ LOG_DIR := build/logs
 # ─────────────────────────────────────────────────────────────
 
 # 快速门禁：CI 的 gate job 每次 push / PR 都跑其中 19 个，
-# 下面这 8 个（test_surface_grip / test_previews / test_minimap /
+# 下面这 9 个（test_surface_grip / test_previews / test_minimap /
 # test_checkpoints / test_vehicle_tuning / test_ai_rubber_band /
-# test_track_enclosure / test_wheel_fit）CI 没跑，只有本地跑。
+# test_track_enclosure / test_wheel_fit / test_landing）CI 没跑，只有本地跑。
 #
 # 合并过的门禁（覆盖不减，跑得更快）：
 #   test_spawn   = 原 test_spawn_fit + test_countdown_hold（一次世界生成，测两件事）
@@ -54,6 +54,7 @@ GATES := \
 	test_prop_slope \
 	test_wheel_grip \
 	test_wheel_fit \
+	test_landing \
 	test_track_enclosure \
 	test_audio \
 	test_menu \
@@ -144,7 +145,7 @@ help:
 	@echo ""
 	@echo "门禁（失败会返回非零退出码）："
 	@echo "  make check         跑全部门禁（快速 + 完整），相当于本地跑一遍 CI"
-	@echo "  make gate          跑快速门禁（28 个；CI 的 gate job 只跑其中 19 个）"
+	@echo "  make gate          跑快速门禁（29 个；CI 的 gate job 只跑其中 19 个）"
 	@echo "  make gate-full     跑完整门禁（多地图 / 硬赛道 / 安全系数 + AI 长跑；CI 不跑 AI 长跑）"
 	@echo "  make headless      无头全量运行，检查 0 脚本错误"
 	@echo ""
@@ -153,7 +154,7 @@ help:
 	@echo "    make test_mesh_winding / test_jump_ballistic / test_stability / test_race / test_prop_collision / test_prop_slope / test_audio"
 	@echo "    make test_menu / test_menu_flow"
 	@echo "    make test_pause_menu / test_pause_flow / test_teardown_window / test_terrain_camera / test_i18n / test_camera / test_previews"
-	@echo "    make test_minimap / test_checkpoints / test_time_trial"
+	@echo "    make test_minimap / test_checkpoints / test_time_trial / test_landing"
 	@echo "    make test_ai_long_run / test_ai_seeds / test_ai_hard_track / test_ai_safety"
 	@echo ""
 	@echo "诊断（只出数据，不判红）："
@@ -244,6 +245,11 @@ test_wheel_grip:
 # 偏了就是「轮胎戳进车身」—— 车体原点跟车模的地面差了一点就会这样。
 test_wheel_fit:
 	@$(call RUN_GATE,test_wheel_fit,--fixed-fps 60)
+
+# 落地门禁：车从空中落下来不许陷进路面或者卡死。
+# 物理相关的门禁必须带 --fixed-fps 60（GEVP 的悬挂按 delta 算，步长会直接影响力）。
+test_landing:
+	@$(call RUN_GATE,test_landing,--fixed-fps 60)
 
 # 赛道封闭门禁：赛道两边必须全程封闭，护栏不能横进任何一条路。
 # 护栏是唯一挡车的东西 —— 墙上有个洞，车就开出去了。

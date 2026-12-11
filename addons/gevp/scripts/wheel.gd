@@ -7,6 +7,22 @@
 class_name Wheel
 extends RayCast3D
 
+## 缓冲块（bump stop）的刚度：单位是「该轮静态载荷 / 米」。
+##
+## 缓冲块是悬挂压到底之后最后一道防线，它该干的事是「别让轮子穿过去」，
+## 不是「把车弹上天」。所以出力必须跟**压进去多少**成正比（刚度型），
+## 跟压得多快无关 —— 阻尼型出力会振荡：压得快 → 大力 → 弹回去 → 离地 → 再压。
+##
+## 300 的来历（实测标定的，见 README「落地陷进路面」一节）：
+##   跳板高 1.4 m（TrackPath.JUMP_HEIGHT），飞出去落地的落差就有 1.4 m，
+##   冲击速度约 5.4 m/s，动能 22 kJ。
+##   要在 10 cm 内吃掉它需要约 4.4 MN/m 的总刚度（每轮 1.1 MN/m），
+##   也就是每轮静态载荷（3.7 kN）的 300 倍 / 米。
+##
+## 注意：刚度再往上加没用 —— 车沉得浅了，但缓冲块储能也更多，
+## 回弹时照样把车掀上天。真正的解法是「只在下沉方向给力」（见 process_suspension）。
+const BUMP_STOP_STIFFNESS := 300.0
+
 ## The [Node3D] correlating to this Wheel, which will have its
 ## rotation manipulated to make it spin and rotate.
 ## [br][br]
@@ -221,7 +237,12 @@ func process_suspension(opposite_compression : float, delta : float) -> float:
 		no_contact = true
 	
 	var bottom_out := false
+	## 压穿深度（米）：缓冲块被压进去多少。
+	## **必须在归零之前量** —— 归零之后这个值永远是 0，
+	## 刚度型的缓冲块就失去了出力依据。
+	var bottom_out_depth := 0.0
 	if spring_current_length < 0.0:
+		bottom_out_depth = -spring_current_length
 		spring_current_length = 0.0
 		bottom_out = true
 	
@@ -241,7 +262,28 @@ func process_suspension(opposite_compression : float, delta : float) -> float:
 	var bottom_out_force := 0.0
 	if bottom_out:
 		var gravity_on_spring := clampf(global_transform.basis.y.dot(-vehicle.current_gravity.normalized()), 0.0, 1.0)
-		bottom_out_force = (((mass_over_wheel * clampf(spring_speed_mm_per_seconds * 0.001, 0.0, 5.0)) / delta) + (mass_over_wheel * vehicle.current_gravity.length() * gravity_on_spring)) * bump_stop_multiplier
+		## 缓冲块 = 橡胶限位块：压进去能托住车，**但不把能量还回来**。
+		##
+		## 原来是「压缩速度 / delta」：mass_over_wheel × 5 / delta，
+		## 在 60 fps 的 _process 里 = 375 × 5 × 60 = 112 kN（每轮），
+		## 是车重的 7.6 倍 —— 落地压穿那一瞬车被弹飞，
+		## 而且同样落差结果还不一样（实测落差 1.0 m 直接卡死、1.5 m 反而正常）。
+		##
+		## 换成**刚度型**（力 ∝ 压深）之后，力虽然稳了，但它就是一块弹簧：
+		## 落地时把冲击动能全存进形变，回弹时原样还给车 ——
+		## 实测车被弹到 1 m 高（轮子支点最高 1.28 m），比修之前还惨。
+		##
+		## 所以支撑力只在**车还在往下沉**时给：那时候它做的是负功，吸收冲击。
+		## 车开始回升后撤掉，回弹交给主悬挂的弹簧 + rebound 阻尼 ——
+		## 主悬挂那点弹性储能只够弹起 10 cm，不会把车掀上天。
+		##
+		## 刚度见 BUMP_STOP_STIFFNESS。
+		var stiffness := mass_over_wheel * vehicle.current_gravity.length() * BUMP_STOP_STIFFNESS
+		var support := 0.0
+		if vehicle.linear_velocity.y < 0.0:
+			support = stiffness * bottom_out_depth
+		bottom_out_force = (support
+			+ (mass_over_wheel * vehicle.current_gravity.length() * gravity_on_spring)) * bump_stop_multiplier
 		bottom_out_damping = -slow_bump
 		bottom_out_damping_fast = -fast_bump
 	

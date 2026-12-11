@@ -228,7 +228,7 @@ func _apply_grip() -> void:
 ##   （见 addons/gevp/scripts/wheel.gd）。Terrain3D 的碰撞体没有 group，
 ##   所以路面类型永远是默认值，全场一个摩擦系数。
 ##   给路面 ribbon 加碰撞体倒是能触发原生切换，但车就得骑在 ribbon 上
-##   （比地形高 5 cm，过边界有台阶），还得防 trimesh 碰撞面压在高度场上抖。
+##   （比地形高 2 cm，过边界有台阶），还得防 trimesh 碰撞面压在高度场上抖。
 ##
 ## 所以自己按赛道几何查：TrackPath.surface_weight_at() 返回接触点处的「在路面上」权重
 ## （路面内 = 柏油，路面外 = 野地），按权重在野地摩擦和柏油摩擦之间插值。
