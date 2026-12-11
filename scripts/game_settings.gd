@@ -8,6 +8,12 @@ extends RefCounted
 
 const PATH := "user://settings.cfg"
 
+## 盘上配置的版本号。每写一次盘 +1。
+##
+## 别的模块据此判断「自己的缓存过期了」—— 不靠调用方记得手动失效：
+## 忘了的话就是「菜单里数字变了、游戏里没变」，最难自查的那种坑。
+static var config_version := 0
+
 
 static func load_config() -> ConfigFile:
 	var cfg := ConfigFile.new()
@@ -23,7 +29,11 @@ static func save_config(cfg: ConfigFile) -> bool:
 		for k in cfg.get_section_keys("cars"):
 			if str(k).begins_with("paint_"):
 				cfg.erase_section_key("cars", k)
-	return cfg.save(PATH) == OK
+	var ok := cfg.save(PATH) == OK
+	if ok:
+		# 版本号 +1：靠它的模块（见 LookSettings）会知道缓存该扔了
+		config_version += 1
+	return ok
 
 
 ## 当前难度档位（GameDifficulty.Level 的值）。

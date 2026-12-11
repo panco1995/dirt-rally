@@ -428,6 +428,15 @@ func _setup_pause_menu() -> void:
 	_pause_menu.opened.connect(_on_pause_opened)
 	_pause_menu.language_changed.connect(_on_language_changed)
 	_pause_menu.graphics_changed.connect(_apply_graphics)
+	_pause_menu.look_changed.connect(_on_look_changed)
+
+
+## 鼠标视角设置改了：刷新缓存。
+##
+## 鼠标的捕获状态**不在这里改** —— 菜单开着的时候鼠标必须是可见的
+## （菜单按钮要点）。等菜单收起时 `_capture_mouse()` 会按新状态决定锁不锁。
+func _on_look_changed() -> void:
+	LookSettings.refresh()
 
 
 ## 允许 Esc 打开暂停菜单。主菜单还开着的时候不能开 ——
@@ -442,6 +451,22 @@ func _enable_pause() -> void:
 func _on_pause_opened() -> void:
 	if hud:
 		hud.clear_messages()
+	# 菜单里的按钮要用鼠标点，鼠标得放出来
+	_release_mouse()
+
+
+## 捕获鼠标：鼠标视角要用相对位移，鼠标得锁在屏幕中间。
+##
+## 关掉鼠标视角的时候不捕获 —— 那样鼠标还能在窗口里正常用（虽然游戏里也没别的用处，
+## 但没必要把玩家的鼠标关掉）。
+func _capture_mouse() -> void:
+	Input.mouse_mode = (Input.MOUSE_MODE_CAPTURED if LookSettings.enabled()
+		else Input.MOUSE_MODE_VISIBLE)
+
+
+## 放开鼠标（暂停菜单 / 结算页 / 回主菜单）
+func _release_mouse() -> void:
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 
 ## 暂停页 / 结算页的动作。菜单只发信号，具体怎么做是游戏流程的事。
@@ -449,10 +474,12 @@ func _on_pause_action(action: int) -> void:
 	match action:
 		GameMenu.PauseAction.RESUME:
 			_pause_menu.close_menu()
+			_capture_mouse()
 		GameMenu.PauseAction.RESTART:
 			# 先解除暂停再重开：倒计时靠 _process 推进，暂停着它是不会走的。
 			_pause_menu.close_menu()
 			_restart()
+			_capture_mouse()
 		GameMenu.PauseAction.MAIN_MENU:
 			_pause_menu.close_menu()
 			_return_to_main_menu()
@@ -461,6 +488,8 @@ func _on_pause_action(action: int) -> void:
 ## 返回主菜单：把整个世界拆掉，主菜单重新露出来
 func _return_to_main_menu() -> void:
 	_teardown_world()
+	# 回主菜单了，鼠标还给玩家（主菜单里有按钮要点）
+	_release_mouse()
 	if _menu:
 		# 上一局开赛时 set_loading(true) 把按钮全禁用了，这里放开
 		_menu.set_loading(false)
@@ -1644,6 +1673,8 @@ func _start_race() -> void:
 	player.park()
 	_set_gate_highlight(0)
 	race.start_countdown()
+	# 开赛了：锁住鼠标，鼠标移动就能转视角
+	_capture_mouse()
 
 
 # ---------------------------------------------------------------- 运行时

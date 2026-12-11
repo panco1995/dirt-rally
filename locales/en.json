@@ -12,6 +12,7 @@
   "menu.controls": "Controls",
   "menu.difficulty": "Difficulty",
   "menu.graphics": "Graphics",
+  "menu.camera": "Camera",
   "menu.language": "Language",
   "menu.loading": "Loading…",
   "menu.reset_keys": "Reset Keys",
@@ -142,5 +143,16 @@
   "tuning.simcade": "Simcade",
   "tuning.simcade.desc": "Semi-realistic: less grip, more brake bite",
   "tuning.monster_truck": "Monster Truck",
-  "tuning.monster_truck.desc": "Long-travel soft suspension, huge torque, two gears"
+  "tuning.monster_truck.desc": "Long-travel soft suspension, huge torque, two gears",
+  "look.enabled": "Mouse Look",
+  "look.sensitivity": "Mouse Sensitivity",
+  "look.recenter": "Recenter",
+  "look.on": "On",
+  "look.off": "Off",
+  "look.sens_very_slow": "Very Slow",
+  "look.sens_slow": "Slow",
+  "look.sens_normal": "Normal",
+  "look.sens_fast": "Fast",
+  "look.sens_very_fast": "Very Fast",
+  "look.reset": "Reset to Defaults"
 }

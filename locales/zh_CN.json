@@ -12,6 +12,7 @@
   "menu.controls": "控制",
   "menu.difficulty": "难度",
   "menu.graphics": "图形",
+  "menu.camera": "视角",
   "menu.language": "语言",
   "menu.loading": "加载中…",
   "menu.reset_keys": "恢复默认按键",
@@ -142,5 +143,16 @@
   "tuning.simcade": "拟真",
   "tuning.simcade.desc": "半拟真：抓地更滑，刹车更狠",
   "tuning.monster_truck": "越野",
-  "tuning.monster_truck.desc": "长行程软悬挂 · 大扭矩 · 两挡"
+  "tuning.monster_truck.desc": "长行程软悬挂 · 大扭矩 · 两挡",
+  "look.enabled": "鼠标视角",
+  "look.sensitivity": "鼠标灵敏度",
+  "look.recenter": "停手回中",
+  "look.on": "开",
+  "look.off": "关",
+  "look.sens_very_slow": "很慢",
+  "look.sens_slow": "慢",
+  "look.sens_normal": "适中",
+  "look.sens_fast": "快",
+  "look.sens_very_fast": "很快",
+  "look.reset": "恢复默认"
 }

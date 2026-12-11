@@ -27,6 +27,7 @@ signal opened()
 signal language_changed(code: String)
 ## 玩家改了图形设置（main.gd 靠它把新值套到渲染管线上）
 signal graphics_changed()
+signal look_changed()      ## 鼠标视角设置改了
 
 
 ## 这个实例扮演什么角色。
@@ -50,7 +51,7 @@ var mode: Mode = Mode.MAIN
 ## Esc 能不能打开暂停菜单。主菜单还开着 / 世界还在加载的时候不行。
 var can_open := false
 
-enum Page { MAIN, MODE, CAR, MAP, SETTINGS, CONTROLS, DIFFICULTY, GRAPHICS, LANGUAGE, PAUSE, RESULT }
+enum Page { MAIN, MODE, CAR, MAP, SETTINGS, CONTROLS, DIFFICULTY, GRAPHICS, CAMERA, LANGUAGE, PAUSE, RESULT }
 
 ## 一个动作有几个绑定槽位（= 控制页表格里的「绑定1 / 绑定2」两列）
 const BIND_SLOTS := 2
@@ -177,6 +178,8 @@ var _control_buttons: Dictionary = {}
 var _graphics_value_buttons: Array[Button] = []
 ## 图形页：左边那列设置项名字
 var _graphics_name_labels: Array[Label] = []
+var _look_value_buttons: Array[Button] = []
+var _look_name_labels: Array[Label] = []
 ## 分组小标题（选车页预览面板底部的「引擎调教」那行）：语言切换时要跟着刷文字
 var _group_labels: Array[Label] = []
 ## 引擎调教的按钮（排在选车页右侧预览面板的底部一行，不在 _buttons 表里）
@@ -339,10 +342,12 @@ func _build_ui() -> void:
 		{"key": "menu.difficulty", "enabled": true, "cb": func(): _push(Page.DIFFICULTY)},
 		{"key": "menu.language", "enabled": true, "cb": func(): _push(Page.LANGUAGE)},
 		{"key": "menu.graphics", "enabled": true, "cb": func(): _push(Page.GRAPHICS)},
+		{"key": "menu.camera", "enabled": true, "cb": func(): _push(Page.CAMERA)},
 	])
 	_build_page(Page.CONTROLS, "menu.controls", [], false, true)
 	_build_page(Page.DIFFICULTY, "menu.difficulty", [])
 	_build_page(Page.GRAPHICS, "menu.graphics", [])
+	_build_page(Page.CAMERA, "menu.camera", [])
 	_build_page(Page.LANGUAGE, "menu.language", [])
 
 	# 暂停页只有暂停菜单用得上，主菜单里不建（省一份没人会看的控件）
@@ -482,8 +487,8 @@ func _build_page(page: int, page_title: String, options: Array, big: bool = fals
 		host.add_child(rows)
 		_rows_items[page] = rows
 		items_host = rows
-	elif page == Page.GRAPHICS:
-		# 图形页：两列网格 —— 左边是设置项名字，右边是「当前值」按钮。
+	elif page == Page.GRAPHICS or page == Page.CAMERA:
+		# 图形页 / 视角页：两列网格 —— 左边是设置项名字，右边是「当前值」按钮。
 		# 这一页**不整块重建**（难度页那种）：
 		# 重建会把按钮全换掉，焦点跟着丢，玩家连点两下就发现方向键失灵了。
 		var rows := VBoxContainer.new()
@@ -491,7 +496,10 @@ func _build_page(page: int, page_title: String, options: Array, big: bool = fals
 		host.add_child(rows)
 		_rows_items[page] = rows
 		items_host = rows
-		_build_graphics_rows(rows, list)
+		if page == Page.GRAPHICS:
+			_build_graphics_rows(rows, list)
+		else:
+			_build_look_rows(rows, list)
 
 	for o in options:
 		var b := _make_option_button(o)
@@ -693,6 +701,8 @@ func _refresh_dynamic(page: int) -> void:
 		_rebuild_difficulty()
 	elif page == Page.GRAPHICS:
 		_refresh_graphics_values()
+	elif page == Page.CAMERA:
+		_refresh_look_values()
 	elif page == Page.LANGUAGE:
 		_rebuild_language()
 
@@ -1368,6 +1378,73 @@ func _refresh_graphics_values() -> void:
 			lbl.text = I18n.t(str(lbl.get_meta("i18n_key", "")))
 
 
+## 视角页的行：左边设置项名字，右边「当前值」按钮。
+## 跟图形页一模一样的排法 —— 两列网格，不整块重建（重建会丢焦点）。
+func _build_look_rows(rows: VBoxContainer, list: Array[Button]) -> void:
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 12)
+	grid.add_theme_constant_override("v_separation", 4)
+	grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	rows.add_child(grid)
+
+	for i in LookSettings.count():
+		var key := LookSettings.label_key(i)
+		var name_label := Label.new()
+		name_label.set_meta("i18n_key", key)
+		name_label.text = I18n.t(key)
+		name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		name_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		name_label.add_theme_font_size_override("font_size", 20)
+		name_label.add_theme_color_override("font_color", MenuTheme.TEXT_DIM)
+		name_label.custom_minimum_size = Vector2(250, 0)
+		grid.add_child(name_label)
+		_look_name_labels.append(name_label)
+
+		# 值按钮**不带 i18n_key**：它的文字是「当前值」（跟着设置走）。
+		var value_btn := MenuTheme.make_option_button("", 170, 20, 32, 4)
+		value_btn.pressed.connect(_on_look_value.bind(i))
+		grid.add_child(value_btn)
+		_look_value_buttons.append(value_btn)
+		list.append(value_btn)
+
+	var reset := _make_option_button({
+		"key": "look.reset", "enabled": true,
+		"width": CONTENT_WIDTH, "font_size": 20, "row_height": 36, "pad": 4,
+		"cb": _reset_look,
+	})
+	rows.add_child(reset)
+	list.append(reset)
+
+
+## 点「当前值」按钮：切到下一个值，立刻生效并写盘。
+func _on_look_value(idx: int) -> void:
+	LookSettings.cycle(idx)
+	LookSettings.refresh()
+	_refresh_look_values()
+	look_changed.emit()
+
+
+## 「恢复默认」：三项全回出厂值。
+func _reset_look() -> void:
+	LookSettings.reset_all()
+	LookSettings.refresh()
+	_refresh_look_values()
+	look_changed.emit()
+
+
+## 把每一项的当前值刷到对应的按钮上，左边的名字也按当前语言刷一遍。
+func _refresh_look_values() -> void:
+	var vals := LookSettings.values()
+	for i in _look_value_buttons.size():
+		var b := _look_value_buttons[i]
+		if b != null and is_instance_valid(b):
+			b.text = LookSettings.label_of(i, int(vals[i]))
+	for lbl in _look_name_labels:
+		if lbl != null and is_instance_valid(lbl):
+			lbl.text = I18n.t(str(lbl.get_meta("i18n_key", "")))
+
+
 func _rebuild_difficulty() -> void:
 	var rows := _rows_items[Page.DIFFICULTY] as VBoxContainer
 	# 整块清空重建。先 remove_child 把它从树上摘掉（这样这一帧就不会
@@ -1643,6 +1720,7 @@ func goto_page(page_name: String) -> void:
 		"controls": target = Page.CONTROLS
 		"difficulty": target = Page.DIFFICULTY
 		"graphics": target = Page.GRAPHICS
+		"camera": target = Page.CAMERA
 		"language": target = Page.LANGUAGE
 		"pause": target = Page.PAUSE
 	if target < 0:

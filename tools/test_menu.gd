@@ -35,12 +35,12 @@ const EXPECT_BUTTONS := {
 	# CAR / MAP 页的按钮数 = 各自的条目数（列表里没有「返回」）。
 	# 不写成常量：每加一辆车 / 一张地图都得回来改这里的数字，改漏了就是假红。
 	# 真正的期望值来自 GameMenu.CARS / GameMenu.MAPS，见 _check_button_counts()。
-	GameMenu.Page.SETTINGS: 5,    ## Controls / Difficulty / Language / Graphics / Back
+	GameMenu.Page.SETTINGS: 6,    ## Controls / Difficulty / Language / Graphics / Camera / Back
 	GameMenu.Page.CONTROLS: 18,   ## 8 个动作 x 2 个绑定格子 + 恢复默认按键 + 返回
 	GameMenu.Page.DIFFICULTY: 4,  ## Easy / Normal / Hard / Back
 	GameMenu.Page.LANGUAGE: 4,    ## English / 中文 / 日本語 / Back
 }
-# 图形页不在这个表里：它的按钮数 = 图形选项数 + 恢复默认 + 返回，
+# 图形页 / 视角页不在这个表里：它们的按钮数 = 选项数 + 恢复默认 + 返回，
 # 而选项数是运行时才知道的（见 _check_button_counts）。
 
 var _bad := 0
@@ -51,6 +51,8 @@ var _saved_difficulty := 0
 var _saved_lang := ""
 ## graphics_changed 信号被触发的次数（图形页检查用）
 var _gfx_signal_hits := 0
+## look_changed 信号被触发的次数（视角页检查用）
+var _look_signal_hits := 0
 
 ## GameInput 单例。
 ## -s 主脚本是在 autoload 注册之前编译的，编译期解析不到 GameInput 这个标识符 ——
@@ -165,6 +167,11 @@ func _on_start(cfg: Dictionary) -> void:
 	_start_config = cfg
 
 
+## look_changed 的计数回调。
+func _on_look_signal() -> void:
+	_look_signal_hits += 1
+
+
 ## graphics_changed 的计数回调。
 ## 用成员变量而不是 lambda 里改局部变量 ——
 ## GDScript 的 lambda 按值捕获，闭包里的计数器就不是外面那个了。
@@ -221,6 +228,7 @@ func _run_checks() -> void:
 	_check_tuning()
 	_check_time()
 	_check_graphics()
+	_check_look()
 
 
 ## 选项后面不该再带说明文字（描述、括号注释）——
@@ -259,13 +267,13 @@ func _check_option_labels() -> void:
 func _check_pages_exist() -> void:
 	var expect := [GameMenu.Page.MAIN, GameMenu.Page.MODE, GameMenu.Page.CAR, GameMenu.Page.MAP,
 		GameMenu.Page.SETTINGS, GameMenu.Page.CONTROLS, GameMenu.Page.DIFFICULTY,
-			GameMenu.Page.GRAPHICS, GameMenu.Page.LANGUAGE]
+			GameMenu.Page.GRAPHICS, GameMenu.Page.CAMERA, GameMenu.Page.LANGUAGE]
 	var missing: Array[int] = []
 	for p in expect:
 		if not _menu._pages.has(p):
 			missing.append(p)
 	if missing.is_empty():
-		_ok("九个页面都建出来了（主菜单/模式/选车/选地图/设置/控制/难度/图形/语言）")
+		_ok("十个页面都建出来了（主菜单/模式/选车/选地图/设置/控制/难度/图形/视角/语言）")
 	else:
 		_fail("缺页面: %s" % str(missing))
 
@@ -277,6 +285,7 @@ func _check_button_counts() -> void:
 	_menu.goto_page("controls")
 	_menu.goto_page("difficulty")
 	_menu.goto_page("language")
+	_menu.goto_page("camera")
 	for page in EXPECT_BUTTONS.keys():
 		var want: int = EXPECT_BUTTONS[page]
 		var got := _btns(page).size()
@@ -306,7 +315,14 @@ func _check_button_counts() -> void:
 	if gfx_got != gfx_want:
 		_fail("图形页应有 %d 个按钮（= 选项数 + 恢复默认 + 返回），实际 %d" % [gfx_want, gfx_got])
 		return
-	_ok("各页按钮数量都对（选车页 = CARS 的 %d 项，地图页 = MAPS 的 %d 项，图形页 = 选项数 + 2，子页末尾各带一个「返回」）" % [car_want, map_want])
+	# 视角页单独比：每个鼠标视角选项一个「当前值」按钮，外加恢复默认 + 返回。
+	# 期望值直接来自 LookSettings 的选项表，加一项设置不用改门禁。
+	var look_want := LookSettings.count() + 2
+	var look_got := _btns(GameMenu.Page.CAMERA).size()
+	if look_got != look_want:
+		_fail("视角页应有 %d 个按钮（= 选项数 + 恢复默认 + 返回），实际 %d" % [look_want, look_got])
+		return
+	_ok("各页按钮数量都对（选车页 = CARS 的 %d 项，地图页 = MAPS 的 %d 项，图形页 / 视角页 = 选项数 + 2，子页末尾各带一个「返回」）" % [car_want, map_want])
 
 
 func _check_main_items() -> void:
@@ -904,6 +920,71 @@ func _check_graphics() -> void:
 	_ok("恢复默认能把 %d 项一次清回出厂值" % n)
 
 	_check_graphics_window(btns)
+
+
+## 视角页（鼠标视角设置）：点值要切档、写盘、并且发信号。
+##
+## 跟图形页一个套路 —— 「菜单上数字变了、游戏里没变」是最难自查的坑：
+## 相机每帧读的是缓存，没刷新的话灵敏度改了也不生效。
+func _check_look() -> void:
+	_menu.goto_page("camera")
+	var n := LookSettings.count()
+	var btns := _btns(GameMenu.Page.CAMERA)
+	if btns.size() != n + 2:
+		_fail("视角页应有 %d 个值按钮 + 恢复默认 + 返回，实际 %d" % [n, btns.size()])
+		return
+
+	# 值按钮上显示的必须是「当前值的文案」
+	var vals := LookSettings.values()
+	for i in n:
+		var want := LookSettings.label_of(i, int(vals[i]))
+		var got := (btns[i] as Button).text
+		if got != want:
+			_fail("视角页第 %d 项显示的是「%s」，应为「%s」" % [i + 1, got, want])
+			return
+
+	# 点一下 → 值循环到下一档、按钮文字跟着变、而且发信号
+	var before := int(vals[0])
+	_look_signal_hits = 0
+	_menu.look_changed.connect(_on_look_signal)
+	(btns[0] as Button).pressed.emit()
+	var after := LookSettings.value_of(0)
+	var want := (before + 1) % (LookSettings.option(0)["values"] as Array).size()
+	if after != want:
+		_fail("点第 1 项的值之后没有切到下一档（%d → %d，应为 %d）" % [before, after, want])
+		return
+	if (btns[0] as Button).text != LookSettings.label_of(0, after):
+		_fail("切换之后按钮上的文字没跟着变")
+		return
+	if _look_signal_hits != 1:
+		_fail("点值之后 look_changed 信号发了 %d 次（应为 1 次），游戏里的视角不会跟着变" % _look_signal_hits)
+		return
+	_ok("视角页 %d 项都能点值切换，切换立刻写盘并发信号" % n)
+
+	# 「恢复默认」：一次全清回出厂值
+	_look_signal_hits = 0
+	(btns[n] as Button).pressed.emit()
+	var defs := LookSettings.values()
+	for i in n:
+		if int(defs[i]) != int(LookSettings.option(i)["default"]):
+			_fail("恢复默认之后第 %d 项不是默认值" % (i + 1))
+			return
+	if _look_signal_hits != 1:
+		_fail("恢复默认之后 look_changed 信号发了 %d 次（应为 1 次）" % _look_signal_hits)
+		return
+	_ok("恢复默认能把 %d 项一次清回出厂值" % n)
+
+	# 相机每帧读的是**缓存**：改完设置必须自动失效。
+	# 靠「调用方记得调 refresh()」的话，某个改设置的路径忘了调，
+	# 结果就是「菜单里灵敏度变了、游戏里手感还是老的」—— 静悄悄失效，最难查。
+	# 这里**故意不调 refresh()**：直接读，看缓存有没有自己过期。
+	LookSettings.set_value(LookSettings.Opt.SENSITIVITY, 3)
+	var want_sens := float(LookSettings.SENSITIVITY_DEG[3])
+	if absf(LookSettings.sensitivity_deg() - want_sens) > 0.0001:
+		_fail("改了灵敏度之后读出来的是 %.4f，应为 %.4f（缓存没自动失效）" % [
+			LookSettings.sensitivity_deg(), want_sens])
+		return
+	_ok("设置改完后相机读到的值自动跟着变（灵敏度 %.3f 度/像素）" % want_sens)
 
 
 ## 窗口分辨率与显示模式这两项。

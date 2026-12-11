@@ -12,6 +12,7 @@
   "menu.controls": "操作",
   "menu.difficulty": "難易度",
   "menu.graphics": "グラフィック",
+  "menu.camera": "カメラ",
   "menu.language": "言語",
   "menu.loading": "読み込み…",
   "menu.reset_keys": "キーの既定値に戻す",
@@ -142,5 +143,16 @@
   "tuning.simcade": "シムケード",
   "tuning.simcade.desc": "半シミュレーション：グリップが低く、ブレーキが効く",
   "tuning.monster_truck": "モンスタートラック",
-  "tuning.monster_truck.desc": "長ストロークの柔らかな足回り・大きなトルク・2速"
+  "tuning.monster_truck.desc": "長ストロークの柔らかな足回り・大きなトルク・2速",
+  "look.enabled": "マウス視点",
+  "look.sensitivity": "マウス感度",
+  "look.recenter": "自動リセット",
+  "look.on": "オン",
+  "look.off": "オフ",
+  "look.sens_very_slow": "とても遅い",
+  "look.sens_slow": "遅い",
+  "look.sens_normal": "標準",
+  "look.sens_fast": "速い",
+  "look.sens_very_fast": "とても速い",
+  "look.reset": "デフォルトに戻す"
 }

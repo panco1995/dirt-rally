@@ -45,6 +45,16 @@ extends SceneTree
 ## 测量用的是 CameraRig 实测的机位变换（focus_distance_h / focus_distance），
 ## 不是按公式反推的 —— 这样验的是真实行为，不是自己跟自己对答案。
 ##
+## ── 鼠标面 ─────────────────────────────────────────────────────────
+## 为什么要有这个门禁：
+##   车外和车内的鼠标行为是**两套**（车外绕着车身转，车内只左右 ±90°）。
+##   这两套都容易改错，而且改错了**不会报错** —— 只是「手感不对」，
+##   很难联想到是相机逻辑的问题。所以在这里钉死：
+##     车外：机位相对车的水平偏移要真的转过鼠标位移对应的角度
+##           （原地扭头的话这个角度是 0），而且绕的过程中距离恒定
+##     车内：左右顶在 ±90°，纵向位移完全无效
+##     切视角：偏转清零（两套模式的偏转含义不同，带着走会歪）
+##
 ## 跑法: godot --headless --fixed-fps 60 --path . -s res://tools/test_camera.gd
 
 # --- 视角面 ---
@@ -57,6 +67,12 @@ const D_SAMPLE_EVERY := 15       ## 每 15 帧采一次
 const D_PRINT_EVERY := 4         ## 每 4 个采样打一行（1 s 一行，别刷屏）
 const D_TOL := 0.05              ## 允许偏差（米）
 const D_MIN_TOP_SPEED := 20.0    ## 车速至少要到这个值，否则判据是空转
+
+# --- 鼠标面 ---
+const L_SETTLE := 26             ## 切视角后等混合结束（0.32 s ≈ 20 帧，留余量）
+const L_MEASURE := 4              ## 喂完鼠标后等几帧再量（相机的 _process 要跑过一帧）
+const L_TOL := 1.0                ## 角度容差（度）
+const L_YAW_LIMIT := 90.0         ## 车内左右上限（度）—— 玩家定的规矩，钉死
 
 var _phase := 0                  ## 0 = 视角面  1 = 距离面
 var _bad := 0
@@ -81,6 +97,20 @@ var _d_cam: CameraRig
 var _d_samples: Array = []
 var _d_start := Vector3.ZERO     ## 发车点，用来算跑了多远
 var _d_min_y := INF             ## 全程车身的最低高度（掉出试验台会掉下去）
+
+# 鼠标视角面
+var _l_frame := 0
+var _l_car: RallyCar
+var _l_cam: CameraRig
+var _l_saved_enabled := 0        ## 测之前玩家自己的设置，测完写回去
+var _l_saved_recenter := 0
+var _l_snap_before := {}         ## 轨道面：喂鼠标之前的快照
+var _l_snap_orbit := {}          ## 轨道面：横移 100 px 之后
+var _l_snap_limit := {}          ## 轨道面：喂了 5000 px 之后（应该顶到上限）
+var _l_snap_switch := {}         ## 切到驾驶座之后（偏转应该清零）
+var _l_snap_pitch := {}          ## 驾驶座：喂了纵向位移之后（应该毫无变化）
+var _l_snap_yaw := {}            ## 驾驶座：喂了 5000 px 之后（应该顶到 90°）
+var _l_snap_back := {}           ## 切回车外之后（偏转应该又清零了）
 
 
 func _initialize() -> void:
@@ -116,6 +146,8 @@ func _hold_key(code: int) -> void:
 func _process(_delta: float) -> bool:
 	if _phase == 0:
 		return _run_views()
+	if _phase == 1:
+		return _run_look()
 	return _run_distance()
 
 
@@ -198,7 +230,7 @@ func _run_views() -> bool:
 
 	if _v_ticks > drive_start + V_DRIVE_FRAMES:
 		_report_views()
-		_start_distance_phase()
+		_start_look_phase()
 		return false
 	return false
 
@@ -241,12 +273,320 @@ func _report_views() -> void:
 
 
 # ======================================================================
+# 鼠标视角面
+# ======================================================================
+
+## 视角面跑完：进「鼠标视角面」，用一辆**静止**的车测镜头对鼠标位移的反应。
+##
+## 为什么单独一段：距离面里车在直线全油门跑，镜头本来就在动，
+## 夹角对不上 —— 「转了 12° 还是 30°」分不清是鼠标转的还是车动的。
+##
+## 这一面验的是**两种机位类型的两套鼠标行为**：
+##   车外（close / far，look = orbit）
+##     横向 = 镜头**绕着车身转**，不是原地扭头。
+##     判据落在**机位相对车的水平偏移转过的角度**上 ——
+##     原地扭头的话这个角度是 0，门禁会报红。
+##     同时断言绕的过程中距离恒定（转的是方向，不是远近）。
+##   车内（hood / cockpit，look = yaw_only）
+##     只有左右转，最多 ±90°（正左 / 正右）；纵向位移必须**完全无效**。
+##
+## 为什么测量期间把「停手回中」关掉：回中会在停手 0.45 s 之后把偏转
+## 慢慢拉回 0，测出来的角度会偏小，偏小多少还取决于测量落在哪一帧 ——
+## 断言就钉不死了。测完原样写回去（门禁不能改人家改好的设置）。
+func _start_look_phase() -> void:
+	_phase = 1
+	_l_frame = 0
+	# 强制打开鼠标视角：玩家把它关掉的时候相机本来就不该动，测了没意义。
+	# 测完原样写回去（门禁不能改人家改好的设置）。
+	_l_saved_enabled = LookSettings.value_of(LookSettings.Opt.ENABLED)
+	_l_saved_recenter = LookSettings.value_of(LookSettings.Opt.RECENTER)
+	LookSettings.set_value(LookSettings.Opt.ENABLED, 0)   # 0 = 开
+	LookSettings.set_value(LookSettings.Opt.RECENTER, 1)  # 1 = 关（回中）
+	LookSettings.refresh()
+
+	var lib := MaterialLib.new(20260901)
+	_l_car = CarFactory.build_default(lib, "L")
+	_l_car.place_on_ground(Vector3.ZERO, 0.0, 0.0)
+	# **冻住**：车一动不动，镜头夹角的变化就只可能来自鼠标。
+	# 不冻的话车在自由落体，相机跟着一起掉，夹角测不准。
+	_l_car.freeze = true
+	root.add_child(_l_car)
+	_l_cam = CameraRig.new()
+	root.add_child(_l_cam)
+	_l_cam.setup(_l_car)
+
+	_check_look_table()
+
+
+## 视角表的自洽性：车内视角必须标成 yaw_only，车外视角必须标成 orbit。
+##
+## 标错了不会报错 —— 只是鼠标在驾驶座视角也能绕着车身转，
+## 或者车外视角转不了头。两种都是玩家一眼能看出来的 bug，钉死。
+func _check_look_table() -> void:
+	var bad := ""
+	for spec: Dictionary in CameraRig.VIEWS:
+		var kind := str(spec["kind"])
+		var look := str(spec.get("look", ""))
+		var want := "yaw_only" if kind == "attached" or kind == "cockpit" else "orbit"
+		if look != want:
+			bad += "视角 %s（%s）的 look 模式是 %s，应为 %s；" % [
+				str(spec["id"]), kind, look, want]
+	if bad != "":
+		_bad += 1
+		print("✗ [鼠标] 视角表的鼠标模式标错了：%s" % bad)
+	else:
+		print("✓ [鼠标] 视角表标对了：车外 = orbit（绕车身转），车内 = yaw_only（只左右）")
+
+
+## 视角 id 在视角表里的下标
+func _index_of(view_id: String) -> int:
+	for i in CameraRig.VIEWS.size():
+		if str(CameraRig.VIEWS[i]["id"]) == view_id:
+			return i
+	return 0
+
+
+## 喂一个合成的鼠标位移。
+func _feed_mouse(rel: Vector2) -> void:
+	var ev := InputEventMouseMotion.new()
+	ev.relative = rel
+	_l_cam._unhandled_input(ev)
+
+
+## 取一份快照：相机的位置 / 朝向 / 基向量 + 车的朝向，用来前后对比
+func _snap() -> Dictionary:
+	return {
+		"pos": _l_cam.global_position,
+		"fwd": -_l_cam.global_transform.basis.z,
+		"car_fwd": -_l_car.global_transform.basis.z,
+		"basis": _l_cam.global_transform.basis,
+	}
+
+
+## 相机相对车的水平偏移（XZ 平面）
+func _flat(cam_pos: Vector3, car_pos: Vector3) -> Vector2:
+	return Vector2(cam_pos.x - car_pos.x, cam_pos.z - car_pos.z)
+
+
+## 水平方向上，视线相对车身转了多少度（绝对值）
+##
+## 用水平投影来量：驾驶座视角的视线本来就有 6.5° 的俯角（pitch_down），
+## 直接拿视线跟车头方向比会把俯角也算进去。
+func _turn_deg(snap: Dictionary) -> float:
+	var f := snap["fwd"] as Vector3
+	var c := snap["car_fwd"] as Vector3
+	f.y = 0.0
+	c.y = 0.0
+	if f.length_squared() < 1e-6 or c.length_squared() < 1e-6:
+		return 0.0
+	return rad_to_deg(f.normalized().angle_to(c.normalized()))
+
+
+func _run_look() -> bool:
+	_l_frame += 1
+	var f := _l_frame
+	# 每个测量点的帧号：切视角 → 等混合结束 → 喂鼠标 → 等一帧 → 量
+	var f_settle := 1 + L_SETTLE
+	var f_orbit := f_settle + L_MEASURE
+	var f_limit := f_orbit + L_MEASURE
+	var f_switch := f_limit + L_SETTLE
+	var f_pitch := f_switch + L_MEASURE
+	var f_yaw := f_pitch + L_MEASURE
+	var f_back := f_yaw + L_SETTLE
+
+	if f == 1:
+		_l_cam.set_view(_index_of("close"))
+	elif f == f_settle:
+		_l_snap_before = _snap()
+		_feed_mouse(Vector2(100, 0))
+	elif f == f_orbit:
+		_l_snap_orbit = _snap()
+		_check_orbit()
+		_feed_mouse(Vector2(5000, 0))
+	elif f == f_limit:
+		_l_snap_limit = _snap()
+		_check_orbit_limit()
+		_l_cam.set_view(_index_of("cockpit"))
+	elif f == f_switch:
+		_l_snap_switch = _snap()
+		_check_switch_reset()
+		_feed_mouse(Vector2(0, 200))
+	elif f == f_pitch:
+		_l_snap_pitch = _snap()
+		_check_no_pitch()
+		_feed_mouse(Vector2(5000, 0))
+	elif f == f_yaw:
+		_l_snap_yaw = _snap()
+		_check_yaw_limit()
+		_l_cam.set_view(_index_of("close"))
+	elif f == f_back:
+		_l_snap_back = _snap()
+		_check_back_reset()
+		_start_distance_phase()
+	return false
+
+
+## 轨道面判据：机位绕着车身转了期望的角度，距离恒定，方向是「鼠标右移 = 看右」
+func _check_orbit() -> void:
+	var expect := LookSettings.sensitivity_deg() * 100.0
+	var car_pos := _l_car.global_position
+	var ob := _flat(_l_snap_before["pos"] as Vector3, car_pos)
+	var oa := _flat(_l_snap_orbit["pos"] as Vector3, car_pos)
+	# 机位绕车身转过的角度 —— 原地扭头的话这里是 0
+	var orb := rad_to_deg(ob.angle_to(oa))
+	if absf(orb - expect) > L_TOL:
+		_bad += 1
+		print("✗ [鼠标] 车外横移 100 px，机位只绕车身转了 %.2f°，应为 %.2f° —— 机位没绕着车身转" % [
+			orb, expect])
+	else:
+		print("✓ [鼠标] 车外横移 100 px，机位绕着车身转了 %.2f°（= 灵敏度 %.3f 度/像素 × 100）" % [
+			orb, LookSettings.sensitivity_deg()])
+
+	# 距离恒定：绕的是方向，不是远近
+	var want_d := float(CameraRig.VIEWS[_index_of("close")]["distance"])
+	if absf(ob.length() - want_d) > 0.01 or absf(oa.length() - want_d) > 0.01:
+		_bad += 1
+		print("✗ [鼠标] 绕车时距离变了：%.3f m → %.3f m（应恒为 %.2f m）" % [
+			ob.length(), oa.length(), want_d])
+	else:
+		print("✓ [鼠标] 绕着车身转的时候距离恒为 %.2f m（%.3f → %.3f）" % [
+			want_d, ob.length(), oa.length()])
+
+	# 方向不能反：鼠标右移 = 视线往右（forward.x 变大）。
+	# 反了的话玩家会觉得「鼠标和视角对着干」，比转不动还莫名其妙。
+	var f0 := _l_snap_before["fwd"] as Vector3
+	var f1 := _l_snap_orbit["fwd"] as Vector3
+	if f1.x <= f0.x:
+		_bad += 1
+		print("✗ [鼠标] 鼠标右移之后视线没有往右偏（forward.x 从 %.3f 变成 %.3f）" % [
+			f0.x, f1.x])
+	else:
+		print("✓ [鼠标] 鼠标右移 = 视线往右（forward.x %.3f → %.3f）" % [f0.x, f1.x])
+
+
+## 轨道面上限：喂一大笔横向位移，转角应该顶在轨道上限上，距离仍然恒定
+func _check_orbit_limit() -> void:
+	var car_pos := _l_car.global_position
+	var ob := _flat(_l_snap_before["pos"] as Vector3, car_pos)
+	var oa := _flat(_l_snap_limit["pos"] as Vector3, car_pos)
+	var orb := rad_to_deg(ob.angle_to(oa))
+	var lim := CameraRig.LOOK_ORBIT_LIMIT
+	if absf(orb - lim) > L_TOL:
+		_bad += 1
+		print("✗ [鼠标] 车外喂 5000 px，机位绕车身转了 %.2f°，应顶在 %.0f° 的上限" % [orb, lim])
+	else:
+		print("✓ [鼠标] 车外喂 5000 px，机位绕车身转 %.2f°（顶在上限 %.0f°）" % [orb, lim])
+	var want_d := float(CameraRig.VIEWS[_index_of("close")]["distance"])
+	if absf(oa.length() - want_d) > 0.01:
+		_bad += 1
+		print("✗ [鼠标] 顶到上限时距离变了：%.3f m（应 %.2f m）" % [oa.length(), want_d])
+	else:
+		print("✓ [鼠标] 顶到上限时距离仍是 %.2f m" % want_d)
+
+
+## 切到车内视角时偏转要清零
+##
+## 不清的话：车外攒下的 120° 会被带进驾驶座，驾驶座歪在 120°，
+## 而车内只允许 ±90° —— 看着就是 bug（回中的延迟里它一直歪着）。
+## 上下偏转同理：切回车外视角时会突然冒出来。
+##
+## 判据：切完之后驾驶座的视线必须**正好**是「车头方向按 pitch_down 压下去」，
+## 多一点偏转都不行。
+func _check_switch_reset() -> void:
+	var turn := _turn_deg(_l_snap_switch)
+	var want := _cockpit_expect_forward()
+	var got := (_l_snap_switch["fwd"] as Vector3).normalized()
+	if turn > L_TOL or got.distance_to(want) > 0.01:
+		_bad += 1
+		print("✗ [鼠标] 切进驾驶座时偏转没有清零（视线歪着 %.2f°，与正前方差 %.4f）" % [
+			turn, got.distance_to(want)])
+	else:
+		print("✓ [鼠标] 切进驾驶座时偏转清零了（视线回到正前方，偏差 %.2f°）" % turn)
+
+
+## 切回车外视角时偏转同样要清零
+##
+## 这一条专门盯「攒着的上下偏转突然冒出来」：
+## 纵向位移在车内视角是不该生效的，但如果实现只是把它记下来、
+## 切回车外时才用上去，玩家会看到镜头莫名一歪。
+##
+## 判据：切回车外之后的视线，必须跟一开始（还没喂过鼠标时）**完全一致** ——
+## 同一个视角、同一辆车、偏转清零，那就该一模一样。
+func _check_back_reset() -> void:
+	var want := (_l_snap_before["fwd"] as Vector3).normalized()
+	var got := (_l_snap_back["fwd"] as Vector3).normalized()
+	var turn := _turn_deg(_l_snap_back)
+	if got.distance_to(want) > 0.001 or turn > L_TOL:
+		_bad += 1
+		print("✗ [鼠标] 切回车外视角时偏转没有清零（视线歪着 %.2f°，与起始差 %.4f）" % [
+			turn, got.distance_to(want)])
+	else:
+		print("✓ [鼠标] 切回车外视角时偏转也清零了（视线跟起始完全一致）")
+
+
+## 驾驶座视角的预期视线方向（偏转清零时的样子）
+##
+## 跟 CameraRig 里 cockpit 分支同一个公式：车身基向量 × pitch_down 俯角。
+func _cockpit_expect_forward() -> Vector3:
+	var tb := _l_car.global_transform.basis
+	var pd := deg_to_rad(-float(CameraRig.VIEWS[_index_of("cockpit")].get("pitch_down", 0.0)))
+	return (tb * Basis(Vector3.RIGHT, pd) * Vector3(0.0, 0.0, -1.0)).normalized()
+
+
+## 车内视角：纵向鼠标位移必须**完全无效**
+##
+## 判据是「相机变换一点都没变」—— 机位是刚性挂在车上的，
+## 视线又只能左右转，纵向位移要是生效了，基向量一定会变。
+func _check_no_pitch() -> void:
+	var b0 := _l_snap_switch["basis"] as Basis
+	var b1 := _l_snap_pitch["basis"] as Basis
+	var p0 := _l_snap_switch["pos"] as Vector3
+	var p1 := _l_snap_pitch["pos"] as Vector3
+	var d_basis := (b0.x - b1.x).length() + (b0.y - b1.y).length() + (b0.z - b1.z).length()
+	var d_pos := p0.distance_to(p1)
+	if d_basis > 0.0005 or d_pos > 0.0005:
+		_bad += 1
+		print("✗ [鼠标] 驾驶座视角里纵向位移生效了（基向量差 %.5f，位置差 %.4f m）—— 车内不能上下转" % [
+			d_basis, d_pos])
+	else:
+		print("✓ [鼠标] 驾驶座视角里纵向位移完全无效（机位和朝向一点没变）")
+
+
+## 车内视角：横向偏移顶在 ±90°（正左 / 正右）
+func _check_yaw_limit() -> void:
+	var turn := _turn_deg(_l_snap_yaw)
+	if absf(turn - L_YAW_LIMIT) > L_TOL:
+		_bad += 1
+		print("✗ [鼠标] 驾驶座喂 5000 px，视线只转了 %.2f°，应顶在 %.0f°" % [turn, L_YAW_LIMIT])
+	else:
+		print("✓ [鼠标] 驾驶座喂 5000 px，视线转了 %.2f°（顶在上限 %.0f°，正右）" % [
+			turn, L_YAW_LIMIT])
+
+
+# ======================================================================
 # 距离面
 # ======================================================================
 
 ## 视角面跑完：把主场景拆掉，换成平整试验场
 func _start_distance_phase() -> void:
-	_phase = 1
+	_phase = 2
+	# 鼠标面测完了：把玩家自己的「鼠标视角开/关」「停手回中」写回去
+	# （门禁不能改人家改好的设置）。
+	LookSettings.set_value(LookSettings.Opt.ENABLED, _l_saved_enabled)
+	LookSettings.set_value(LookSettings.Opt.RECENTER, _l_saved_recenter)
+	LookSettings.refresh()
+	# 鼠标面那辆车冻在原点，不清掉的话距离面的车起步就被它挡着。
+	# 相机也要一起清：它还在树里就会继续 _process，
+	# 读 target.global_transform 时报 "!is_inside_tree()"（车已经出树了）。
+	if _l_car != null and is_instance_valid(_l_car):
+		root.remove_child(_l_car)
+		_l_car.queue_free()
+		_l_car = null
+	if _l_cam != null and is_instance_valid(_l_cam):
+		_l_cam.target = null
+		root.remove_child(_l_cam)
+		_l_cam.queue_free()
+		_l_cam = null
 	_d_frame = 0
 	if _main != null and is_instance_valid(_main):
 		root.remove_child(_main)
