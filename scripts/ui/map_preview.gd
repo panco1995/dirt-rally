@@ -18,8 +18,6 @@ class_name MapPreview
 ## 面板结构跟车模预览一致：顶部「返回 / 确定」→ 中间路线 → 底部路线长度。
 ## 两个面板保持同样的宽度（480），选车页和选地图页来回切的时候右边不会跳。
 
-## 展台底板跟菜单其它面板一个风格
-const BACKDROP := Color(0.05, 0.06, 0.08, 0.72)
 ## 路线颜色：底下垫一条深色的「路肩」，上面再画路面
 const ROAD_EDGE := Color(0.16, 0.12, 0.08, 0.9)
 const ROAD := Color(0.84, 0.70, 0.46)
@@ -61,7 +59,7 @@ var _canvas: Control = null
 var _footer: VBoxContainer = null
 var _pending_footer: Control = null
 ## 展台底板：按当前时间染色，让玩家一眼看出选的是哪个时刻
-var _backdrop: ColorRect = null
+var _backdrop: Panel = null
 ## 当前时间档位（Daylight 的下标）。菜单可能在面板进树之前就设一次，先存着。
 var _time_index := 1
 
@@ -70,14 +68,14 @@ func _ready() -> void:
 	custom_minimum_size = Vector2(PANEL_WIDTH, PANEL_HEIGHT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 
-	var back := ColorRect.new()
-	back.color = BACKDROP
+	var back := Panel.new()
+	back.add_theme_stylebox_override(&"panel", GoStyle.box(GoTheme.BOX_CARD))
 	back.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	back.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(back)
 	_backdrop = back
 	# 菜单可能在面板进树之前就设过一次时间（那时还没有底板），这里补上
-	_backdrop.color = BACKDROP.lerp(Daylight.preview_color(_time_index), 0.22)
+	_tint_backdrop()
 
 	# 三段式：顶部「返回 / 确定」→ 中间路线 → 底部路线长度
 	var stack := VBoxContainer.new()
@@ -99,7 +97,8 @@ func _ready() -> void:
 	actions.add_child(back_btn)
 	back_button = back_btn
 
-	var confirm := MenuTheme.make_option_button(I18n.t("menu.confirm"), CONFIRM_WIDTH, 24, 46)
+	var confirm := MenuTheme.make_option_button(I18n.t("menu.confirm"), CONFIRM_WIDTH, 24, 46, 12)
+	GoStyle.style_button(confirm, GoStyle.Tone.PRIMARY)
 	confirm.set_meta("i18n_key", "menu.confirm")
 	confirm.pressed.connect(func() -> void: confirm_pressed.emit())
 	actions.add_child(confirm)
@@ -146,6 +145,20 @@ func set_footer(control: Control) -> void:
 
 ## 按当前时间给展台底板染色。
 ##
+## 按当前时刻给底板染个色。
+##
+## 底板是 gohud 的卡片样式（Panel + StyleBoxFlat），染色只能改样式盒的底色 ——
+## Panel 自己没有 color 属性（那是 ColorRect 的）。
+func _tint_backdrop() -> void:
+	if _backdrop == null:
+		return
+	var face := GoStyle.box(GoTheme.BOX_CARD)
+	if face is StyleBoxFlat:
+		var flat := face as StyleBoxFlat
+		flat.bg_color = flat.bg_color.lerp(Daylight.preview_color(_time_index), 0.22)
+		_backdrop.add_theme_stylebox_override(&"panel", flat)
+
+
 ## 面板里画的是赛道的平面走向，跟光照没关系 —— 染个底色是玩家唯一能立刻看出
 ## 「我选的是傍晚还是正午」的提示。染色很轻（只混 22%），
 ## 不然底板一变色，路线本身的配色就看不清了。
@@ -154,7 +167,7 @@ func set_time_of_day(idx: int) -> void:
 	if _backdrop == null:
 		# 面板还没进树（_ready 没跑）：底板建好之后会补一次
 		return
-	_backdrop.color = BACKDROP.lerp(Daylight.preview_color(_time_index), 0.22)
+	_tint_backdrop()
 
 
 ## 语言换了：把两个按钮的文字按新语言重刷一遍。

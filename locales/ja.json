@@ -162,5 +162,8 @@
   "audio.engine": "エンジン",
   "audio.vehicle": "車両",
   "audio.sfx": "効果音",
-  "audio.reset": "デフォルトに戻す"
+  "audio.reset": "デフォルトに戻す",
+  "menu.garage": "車選び",
+  "menu.tracks": "コース選択",
+  "menu.hint": "↑ ↓  選択        Enter  決定        Esc  戻る"
 }

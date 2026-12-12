@@ -162,5 +162,8 @@
   "audio.engine": "Engine",
   "audio.vehicle": "Vehicle",
   "audio.sfx": "Effects",
-  "audio.reset": "Reset to Defaults"
+  "audio.reset": "Reset to Defaults",
+  "menu.garage": "Garage",
+  "menu.tracks": "Tracks",
+  "menu.hint": "↑ ↓  Select        Enter  Confirm        Esc  Back"
 }

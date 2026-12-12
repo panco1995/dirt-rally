@@ -1404,13 +1404,13 @@ scripts/
   bgm_player.gd         背景音乐（菜单循环 / 比赛三首随机轮播）
   tire_marks.gd         胎痕（GPU 褪色）
   game_input.gd         输入动作注册（autoload）
-  ui/                   菜单 / 预览面板 / 加载页 / 主题
+  ui/                   菜单 / 预览面板 / 加载页 / 主题（race_theme.gd = gohud 主题「赛事琥珀」）
   gen/                  生成器：地形 / 赛道 / 路面 / 贴图 / 群系 / 材质 / 网格 / 道具 / 车模 / 车漆 / 引擎调教
 	terrain3d_world.gd  Terrain3D 世界：高度图 / 颜色图导入、碰撞、材质装配
 	road_mesh.gd        路面 ribbon 网格（沿赛道独立生成）
 	road.gdshader       路面着色器：赛道空间 UV + 路肩无缝接地面
 tools/                  门禁与诊断脚本
-addons/                 第三方：GEVP（车辆物理内核）/ Sky3D / Terrain3D / BlendKit
+addons/                 第三方：GEVP（车辆物理内核）/ Sky3D / Terrain3D / BlendKit / gohud（GUI 套件）
 assets/terrain3d/       ambientCG CC0 写实 PBR 地形 / 路面贴图（Terrain3D 通道格式，见 SOURCES.md）
 bk_assets/models/cars/  BlendKit 下载的开源车模（CC0）：E30 / 911 / RS6
 locales/                en / zh_CN / ja 三份翻译表
@@ -1549,6 +1549,16 @@ Sky3D 的星空贴图需要署名。
 ---
 
 ## 关键设计决策
+
+**菜单外观走 gohud，配色自己重映射**
+菜单用 gohud（MIT 的 Godot GUI 套件）的组件和主题，但配色不是它自带的预设 ——
+默认深色主题是蓝灰配色，跟这个游戏一直用的琥珀橙不是一个体系。
+`scripts/ui/race_theme.gd` 把默认深色主题里**写死**的颜色按表整体换成赛车配色
+（炭黑底 + 琥珀金），顺带压小圆角、换上系统中文字体。
+两个坑记在那个文件的头里：
+① gohud 把调色板烘进了 .tres，只改 `GoUi.color()` 的 token 没用；
+② 改主题必须深拷贝（`duplicate(true)`）再改，否则同一进程里换别的预设时颜色已被改脏。
+gohud 自带的字体（Roboto / Cinzel）只有拉丁字形，中文会变方块，所以 default_font 必须自己塞。
 
 **赛道空间 UV，而不是世界坐标投影**
 路面和地面都用「到中心线的横向偏移 + 沿赛道里程」采样。沿世界坐标投影的话，

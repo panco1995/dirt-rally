@@ -149,6 +149,7 @@ const CARS := [
 
 var _stack: Array[int] = [Page.MAIN]
 var _pages: Dictionary = {}          ## Page -> Control
+var _page_content: Dictionary = {}    ## Page -> Control（页面里放内容的那一层）
 var _buttons: Dictionary = {}         ## Page -> Array[Button]
 var _scroll_items: Dictionary = {}    ## Page -> VBoxContainer（可滚动页里的列表容器）
 var _rows_items: Dictionary = {}      ## Page -> VBoxContainer（整块重建的动态行容器）
@@ -280,28 +281,29 @@ func _find_input() -> InputBindings:
 
 
 func _build_theme() -> void:
-	# 样式在 MenuTheme 里（主菜单和暂停菜单共用同一套）。
+	# 样式在 RaceTheme 里（gohud 主题「赛事琥珀」+ 控件工厂）。
+	# 主菜单和暂停菜单共用同一套主题。
+	theme = RaceTheme.apply()
 	# 这里只留一份字体引用，_font 留着是为了别处要用同一份字体。
 	_font = MenuTheme.make_font()
-	theme = MenuTheme.build_theme()
 
 
 func _build_ui() -> void:
 	if mode == Mode.PAUSE:
 		# 暂停模式：一层压暗，游戏画面透在后面。
 		# 不画主菜单那张渐变图 —— 它是不透明的，会把整个游戏挡死。
-		# 压得比较狠：按钮底色是半透明白（0.05），背后要是太亮，
+		# 压得比较狠：按钮底色是半透明白，背后要是太亮，
 		# 字和画面就糊在一起了。
 		var dim := ColorRect.new()
-		dim.color = Color(0.02, 0.03, 0.05, 0.85)
+		dim.color = Color(0.02, 0.03, 0.05, 0.82)
 		dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		dim.mouse_filter = Control.MOUSE_FILTER_STOP
 		add_child(dim)
 	else:
-		# 背景：竖向渐变（夜色天空 → 沙地）
+		# 背景：竖向渐变（炭黑 → 一点点暖色），跟新配色一套
 		var grad := Gradient.new()
-		grad.set_color(0, Color(0.05, 0.07, 0.13))
-		grad.set_color(1, Color(0.22, 0.15, 0.10))
+		grad.set_color(0, RaceTheme.BG)
+		grad.set_color(1, Color(0.075, 0.062, 0.055))
 		var tex := GradientTexture2D.new()
 		tex.gradient = grad
 		tex.width = 8
@@ -315,27 +317,13 @@ func _build_ui() -> void:
 		bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		add_child(bg)
 
+	# 所有页面都挂在这个根容器下面。一页一个 Control，切换时只改 visible。
 	_root_box = VBoxContainer.new()
 	_root_box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_root_box.alignment = BoxContainer.ALIGNMENT_CENTER
-	_root_box.add_theme_constant_override("separation", 18)
-	# 左右留白：默认 140 px；窗口太窄时自动收缩，
-	# 保证 440 px 的内容列永远放得下（不然按钮会被切掉一半）。
-	var vw := get_viewport_rect().size.x
-	var margin := 140.0
-	if vw < CONTENT_WIDTH + 280.0:
-		margin = maxf(16.0, (vw - CONTENT_WIDTH) * 0.5)
-	_root_box.offset_left = margin
-	_root_box.offset_right = -margin
-	_root_box.offset_top = 60
-	_root_box.offset_bottom = -60
+	_root_box.add_theme_constant_override("separation", 0)
 	add_child(_root_box)
 
-	_build_page(Page.MAIN, "", [
-		{"key": "menu.start", "enabled": true, "cb": func(): _push(Page.MODE)},
-		{"key": "menu.settings", "enabled": true, "cb": func(): _push(Page.SETTINGS)},
-		{"key": "menu.quit", "enabled": true, "cb": func(): quit_game.emit()},
-	], true)
+	_build_main_page()
 	_build_page(Page.MODE, "menu.mode", [
 		{"key": MODES[0]["name"], "enabled": MODES[0]["enabled"],
 			"cb": func(): _select_mode(MODES[0]["id"])},
@@ -375,7 +363,7 @@ func _build_ui() -> void:
 	# 暂停页只有暂停菜单用得上，主菜单里不建（省一份没人会看的控件）
 	if mode == Mode.PAUSE:
 		_build_page(Page.PAUSE, "menu.pause", [
-			{"key": "menu.resume", "enabled": true,
+			{"key": "menu.resume", "enabled": true, "tone": GoStyle.Tone.PRIMARY,
 				"cb": func(): pause_action.emit(PauseAction.RESUME)},
 			{"key": "menu.restart", "enabled": true,
 				"cb": func(): pause_action.emit(PauseAction.RESTART)},
@@ -404,6 +392,106 @@ func _build_ui() -> void:
 	_root_box.add_child(_centered_label(_loading))
 
 
+## 主菜单：左边竖排导航，右边是展台上的车（3D）。
+##
+## 跟别的页不一样，所以单独建 —— 别的页是「顶栏 + 居中内容」，
+## 主菜单是「左导航 + 右侧展台」，硬塞进同一套结构里会别扭。
+##
+## 主菜单有五项：开始比赛 / 选车车库 / 赛道选择 / 设置 / 退出游戏。
+## 「选车车库」和「赛道选择」是**不进比赛**的浏览入口：
+##   选车车库 → 选车页 →（预览面板的「确定」）→ 选地图页 → 开赛
+##   赛道选择 → 选地图页 →（预览面板的「确定」）→ 开赛（车用当前选中的那台）
+func _build_main_page() -> void:
+	var host := Control.new()
+	host.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	host.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	host.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	host.visible = false
+	# 先挂到树上再加子节点：CarPreview 的 _ready（建 3D 视口）要等进树才跑，
+	# 挂在树外的话 show_car() 里 _pivot 还是 null。
+	_root_box.add_child(host)
+
+	# 右边展台上的车
+	var stage := CarPreview.new()
+	stage.showcase = true
+	stage.name = "HeroStage"
+	stage.anchor_left = 0.40
+	stage.anchor_right = 1.0
+	stage.anchor_top = 0.0
+	stage.anchor_bottom = 1.0
+	host.add_child(stage)
+	var hero := _car_dict(_car_id)
+	if not hero.is_empty():
+		stage.show_car(CarModel.get_model(str(hero["model"]),
+			float(hero.get("yaw", 0.0))), _paint_spec(hero))
+
+	# 左边的暗渐变：压住展台，左边的字才看得清
+	var grad := Gradient.new()
+	grad.set_color(0, Color(0.016, 0.024, 0.035, 0.98))
+	grad.set_color(1, Color(0.016, 0.024, 0.035, 0.0))
+	var tex := GradientTexture2D.new()
+	tex.gradient = grad
+	tex.width = 256
+	tex.height = 8
+	tex.fill_from = Vector2(0, 0)
+	tex.fill_to = Vector2(1, 0)
+	var shade := TextureRect.new()
+	shade.texture = tex
+	shade.stretch_mode = TextureRect.STRETCH_SCALE
+	shade.anchor_right = 0.64
+	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	host.add_child(shade)
+
+	# 左边的标题 + 导航
+	var col := VBoxContainer.new()
+	col.position = Vector2(72, 68)
+	col.custom_minimum_size = Vector2(360, 0)
+	col.size = Vector2(360, 0)
+	col.alignment = BoxContainer.ALIGNMENT_BEGIN
+	col.add_theme_constant_override("separation", 2)
+	host.add_child(col)
+
+	_title = RaceTheme.title_label(I18n.t("game.title"), 46)
+	_title.set_meta("i18n_key", "game.title")
+	_title.add_theme_color_override(&"font_color", RaceTheme.ACCENT)
+	col.add_child(_title)
+	_subtitle = RaceTheme.text_label("", 15, RaceTheme.TEXT_DIM)
+	_subtitle.set_meta("i18n_key", "game.subtitle")
+	col.add_child(_subtitle)
+	_apply_subtitle()
+	col.add_child(RaceTheme.rule(330))
+	col.add_child(RaceTheme.gap(16))
+
+	var items := [
+		{"key": "menu.start", "icon": &"play", "enabled": true,
+			"width": 0.0, "row_height": 52.0, "cb": func(): _push(Page.MODE)},
+		{"key": "menu.garage", "icon": &"car_garage", "enabled": true,
+			"width": 0.0, "row_height": 52.0, "cb": func(): _push(Page.CAR)},
+		{"key": "menu.tracks", "icon": &"route", "enabled": true,
+			"width": 0.0, "row_height": 52.0, "cb": func(): _push(Page.MAP)},
+		{"key": "menu.settings", "icon": &"settings_automation", "enabled": true,
+			"width": 0.0, "row_height": 52.0, "cb": func(): _push(Page.SETTINGS)},
+		{"key": "menu.quit", "icon": &"logout", "enabled": true,
+			"width": 0.0, "row_height": 52.0, "cb": func(): quit_game.emit()},
+	]
+	var list: Array[Button] = []
+	for o in items:
+		var b := _make_option_button(o)
+		col.add_child(b)
+		list.append(b)
+
+	# 底部提示：页面打开时不自动聚焦（用户要求第一项不要有特殊样式），
+	# 键盘玩家得知道怎么走 —— 这里写死一行键位提示。
+	var hint := RaceTheme.text_label(I18n.t("menu.hint"), 13, RaceTheme.TEXT_DIM)
+	hint.position = Vector2(72, 648)
+	hint.size = Vector2(600, 24)
+	host.add_child(hint)
+
+	_buttons[Page.MAIN] = list
+	_focusables[Page.MAIN] = list
+	_pages[Page.MAIN] = host
+
+
 ## 居中的文字。BoxContainer 里 Label 的 horizontal_alignment 不生效
 ## （容器按交叉轴拉伸子控件宽度，文字仍靠左），所以用 CenterContainer 包一层。
 func _centered_label(label: Label) -> CenterContainer:
@@ -419,55 +507,82 @@ func _spacer(h: int) -> Control:
 	return c
 
 
-## big = true 时用主菜单的大标题样式（游戏名 + 英文副标题）
+## 建一个页面。
+##
+## 结构（子页面）：顶栏（← 返回 + 页面标题）+ 内容区。
+## 主菜单不走这里（它自己一套：左导航 + 右侧展台），暂停页和结算页也没有顶栏。
+##
+## side_panel 不为空时是「侧栏页」（选车 / 选地图）：选项列在左，预览面板在右 ——
+## 预览是「看着选车」，不该被挤到按钮下面去。
 func _build_page(page: int, page_title: String, options: Array, big: bool = false, scroll: bool = false, info: bool = false, side_panel: Control = null) -> void:
 	var host := VBoxContainer.new()
 	host.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	host.alignment = BoxContainer.ALIGNMENT_CENTER
-	host.add_theme_constant_override("separation", 8)
+	host.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	host.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	host.add_theme_constant_override("separation", 0)
 	host.visible = false
 
-	if big:
-		_title = Label.new()
-		_title.set_meta("i18n_key", "game.title")
-		_title.text = I18n.t("game.title")
-		_title.add_theme_font_size_override("font_size", 58)
-		_title.add_theme_color_override("font_color", ACCENT)
-		host.add_child(_centered_label(_title))
-		host.add_child(_spacer(4))
-		_subtitle = Label.new()
-		_subtitle.set_meta("i18n_key", "game.subtitle")
-		_subtitle.add_theme_font_size_override("font_size", 20)
-		_subtitle.add_theme_color_override("font_color", TEXT_DIM)
-		host.add_child(_centered_label(_subtitle))
-		host.add_child(_spacer(24))
-		_apply_subtitle()
-	elif not page_title.is_empty():
-		var t := Label.new()
-		t.set_meta("i18n_key", page_title)
-		t.text = I18n.t(page_title)
-		t.add_theme_font_size_override("font_size", 30)
-		t.add_theme_color_override("font_color", TEXT)
-		host.add_child(_centered_label(t))
-		host.add_child(_spacer(16))
-		_page_titles[page] = t
+	var list: Array[Button] = []
 
-	# 说明文字容器（结算页用：总用时 / 最快圈 / 名次）。
-	# 放在标题和按钮之间，内容由 set_page_info() 填。
-	if info:
-		var ibox := VBoxContainer.new()
-		ibox.add_theme_constant_override("separation", 6)
-		host.add_child(ibox)
-		_info_items[page] = ibox
+	# 顶栏：← 返回 + 页面标题。
+	# 选车 / 选地图页没有「返回」按钮 —— 它们的返回在右侧预览面板里，
+	# 跟「确定」并排（那边才是玩家视线落点）。
+	var with_back := page != Page.CAR and page != Page.MAP
+	if page != Page.MAIN and page != Page.PAUSE and page != Page.RESULT:
+		host.add_child(_build_top_bar(page, page_title, with_back))
+
+	# 内容区：顶栏下面那块，空出来的空间归它。
+	var content := VBoxContainer.new()
+	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	content.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	content.alignment = BoxContainer.ALIGNMENT_CENTER
+	content.add_theme_constant_override("separation", 10)
+	# 内容也别贴着屏幕边：标题和列表离边太近会显得被切掉
+	var content_margin := MarginContainer.new()
+	content_margin.add_theme_constant_override(&"margin_left", 40)
+	content_margin.add_theme_constant_override(&"margin_right", 40)
+	content_margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	content_margin.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	content_margin.add_child(content)
+	host.add_child(content_margin)
+	_page_content[page] = content
 
 	# 侧栏页（选车页 / 选地图页）：选项列在左，预览面板在右。
 	# 预览是「看着选车」，不该被挤到按钮下面去。
-	var side_host: Control = host
+	var items_host: Control = content
+
+	# 暂停页 / 结算页：内容装进一张卡片，浮在画面上。
+	# 这两页是「盖在游戏画面上的模态」，跟别的页（占满整屏）不是一回事。
+	if page == Page.PAUSE or page == Page.RESULT:
+		var card := RaceTheme.card()
+		card.custom_minimum_size = Vector2(500, 0)
+		# 不跟着内容区横向拉满：卡片是浮在画面上的一块，不是整页背景
+		card.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		var card_box := RaceTheme.card_body(card, 28)
+		content.add_child(card)
+		items_host = card_box
+		if page == Page.PAUSE:
+			var pt := RaceTheme.title_label(I18n.t(page_title), 28)
+			pt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			pt.set_meta("i18n_key", page_title)
+			card_box.add_child(pt)
+			card_box.add_child(RaceTheme.gap(14))
+			_page_titles[page] = pt
+
+	# 说明文字容器（结算页用：总用时 / 最快圈 / 名次）。
+	# 放在按钮上方，内容由 set_page_info() 填。
+	if info:
+		var ibox := VBoxContainer.new()
+		ibox.add_theme_constant_override("separation", 6)
+		items_host.add_child(ibox)
+		_info_items[page] = ibox
 	if side_panel != null:
 		var row := HBoxContainer.new()
+		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		row.alignment = BoxContainer.ALIGNMENT_CENTER
 		row.add_theme_constant_override("separation", 30)
-		host.add_child(row)
+		content.add_child(row)
 		var col := VBoxContainer.new()
 		col.add_theme_constant_override("separation", 8)
 		# 列表竖着居中：右边的预览面板比列表高很多（470），
@@ -475,13 +590,10 @@ func _build_page(page: int, page_title: String, options: Array, big: bool = fals
 		col.alignment = BoxContainer.ALIGNMENT_CENTER
 		row.add_child(col)
 		row.add_child(side_panel)
-		side_host = col
-
-	var list: Array[Button] = []
-	# 可滚动页：按钮列表放进 ScrollContainer，条目再多也不会顶出屏幕。
-	# 「恢复默认」「返回」这类固定操作留在容器外，始终可见。
-	var items_host: Control = side_host
-	if scroll:
+		items_host = col
+	elif scroll:
+		# 可滚动页：按钮列表放进 ScrollContainer，条目再多也不会顶出屏幕。
+		# 「恢复默认」「返回」这类固定操作留在容器外，始终可见。
 		var sc := ScrollContainer.new()
 		sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		sc.follow_focus = true
@@ -496,7 +608,7 @@ func _build_page(page: int, page_title: String, options: Array, big: bool = fals
 		items.add_theme_constant_override("h_separation", 10)
 		items.add_theme_constant_override("v_separation", 4)
 		sc.add_child(items)
-		host.add_child(sc)
+		content.add_child(sc)
 		_scroll_items[page] = items
 		items_host = items
 	elif page == Page.DIFFICULTY or page == Page.LANGUAGE:
@@ -506,7 +618,7 @@ func _build_page(page: int, page_title: String, options: Array, big: bool = fals
 		# 标题和菜单的间距越点越大。
 		var rows := VBoxContainer.new()
 		rows.add_theme_constant_override("separation", 8)
-		host.add_child(rows)
+		content.add_child(rows)
 		_rows_items[page] = rows
 		items_host = rows
 	elif page == Page.GRAPHICS or page == Page.CAMERA or page == Page.AUDIO:
@@ -515,7 +627,7 @@ func _build_page(page: int, page_title: String, options: Array, big: bool = fals
 		#  玩家连点两下就发现方向键失灵了）。
 		var rows := VBoxContainer.new()
 		rows.add_theme_constant_override("separation", 6)
-		host.add_child(rows)
+		content.add_child(rows)
 		_rows_items[page] = rows
 		items_host = rows
 		if page == Page.GRAPHICS:
@@ -530,21 +642,11 @@ func _build_page(page: int, page_title: String, options: Array, big: bool = fals
 		items_host.add_child(b)
 		list.append(b)
 
-	# 子页面底部统一加「返回」。
-	# 暂停页没有：它是根页面，「继续」就是退出去的意思，
-	# 再加一个「返回」只会让人分不清两个按钮的区别。
-	# 结算页同理：它是终点，只有「重新开始 / 返回主菜单」。
-	# 选车 / 选地图页也没有：它们的「返回」在右侧预览面板里，跟「确定」并排 ——
-	# 左边的列表已经顶到屏幕底了（9 辆车），再加一个按钮会把最后一项挤出去。
-	if page != Page.MAIN and page != Page.CAR and page != Page.MAP \
-			and page != Page.PAUSE and page != Page.RESULT:
-		host.add_child(_spacer(10))
-		var back := _make_option_button({
-			"key": "menu.back", "enabled": true,
-			"cb": func(): _pop()})
-		host.add_child(back)
+	# 「返回」按钮本体在顶栏上（子页面才有），
+	# 但在列表里**登记在末尾** —— 门禁和键盘导航都按「列表末尾 = 返回」这条约定来。
+	var back: Button = _back_buttons.get(page, null) as Button
+	if back != null and is_instance_valid(back):
 		list.append(back)
-		_back_buttons[page] = back
 
 	# 键盘导航用的顺序：滑条在前，按钮在后。
 	# 音量页的滑条不是 Button —— 只按 Button 走的话，
@@ -565,8 +667,39 @@ func _build_page(page: int, page_title: String, options: Array, big: bool = fals
 	_root_box.add_child(host)
 
 
+## 子页面顶栏：← 返回 + 页面标题。
+##
+## 返回按钮**登记在 _buttons 表的末尾**（跟以前「返回在列表最后」一致），
+## 但本体摆在顶栏上 —— 位置跟玩家的视线一致（左手边），不用翻到列表末尾找。
+func _build_top_bar(page: int, page_title: String, with_back: bool) -> Control:
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override(&"margin_left", 40)
+	margin.add_theme_constant_override(&"margin_right", 40)
+	margin.add_theme_constant_override(&"margin_top", 18)
+	margin.add_theme_constant_override(&"margin_bottom", 10)
+	var bar := HBoxContainer.new()
+	bar.add_theme_constant_override("separation", 16)
+	margin.add_child(bar)
+
+	if with_back:
+		var back := _make_option_button({
+			"key": "menu.back", "enabled": true, "icon": &"back",
+			"width": 132.0, "font_size": 18, "row_height": 44,
+			"cb": func(): _pop()})
+		back.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		bar.add_child(back)
+		_back_buttons[page] = back
+
+	var t := RaceTheme.title_label(I18n.t(page_title), 28)
+	t.set_meta("i18n_key", page_title)
+	t.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	bar.add_child(t)
+	_page_titles[page] = t
+	return margin
+
+
 func _make_option_button(o: Dictionary) -> Button:
-	# 样式（固定宽度 + 整行居中 + 文字居中）统一在 MenuTheme 里，
+	# 样式（固定宽度 + 整行居中 + 文字居中）统一在 RaceTheme 里，
 	# 暂停菜单用的是同一套，两个菜单才不会长得不一样。
 	# 选项给的是 i18n key（动态文字才直接给 text），key 记在 meta 里，
 	# 语言切换时照着 key 重刷一遍文字。
@@ -574,12 +707,17 @@ func _make_option_button(o: Dictionary) -> Button:
 	var label := str(o.get("text", ""))
 	if not key.is_empty():
 		label = I18n.t(key)
-	var b := MenuTheme.make_option_button(
+	var icon: StringName = o.get("icon", &"")
+	var b := RaceTheme.option_button(
 		label,
 		float(o.get("width", CONTENT_WIDTH)),
-		int(o.get("font_size", 26)),
-		float(o.get("row_height", 52)),
-		int(o.get("pad", 12)))
+		int(o.get("font_size", 20)),
+		float(o.get("row_height", 48)),
+		o.get("tone", GoStyle.Tone.NORMAL),
+		icon)
+	var pad := int(o.get("pad", 12))
+	if pad != 12:
+		RaceTheme.apply_padding(b, pad)
 	b.disabled = not o.get("enabled", true)
 	b.set_meta("orig_disabled", b.disabled)
 	# 「选中」用按钮自己的按下样式来表示（强调色底 + 橙边），
@@ -725,17 +863,15 @@ func set_page_info(page: int, rows: Array) -> void:
 
 	for row in rows:
 		var pair: Array = row
-		var label := Label.new()
-		label.text = str(pair[0])
+		var label := RaceTheme.text_label(str(pair[0]), 18, RaceTheme.TEXT_DIM)
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		label.add_theme_font_size_override("font_size", 22)
-		label.add_theme_color_override("font_color", TEXT_DIM)
 		grid.add_child(label)
 		var value := Label.new()
 		value.text = str(pair[1])
 		value.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-		value.add_theme_font_size_override("font_size", 22)
-		value.add_theme_color_override("font_color", TEXT)
+		value.add_theme_font_override(&"font", MenuTheme.make_num_font(700, true))
+		value.add_theme_font_size_override("font_size", 24)
+		value.add_theme_color_override("font_color", RaceTheme.ACCENT)
 		grid.add_child(value)
 
 
@@ -1316,7 +1452,11 @@ func _launch() -> void:
 func _rebuild_controls() -> void:
 	if _gi == null:
 		return
-	var host := _pages[Page.CONTROLS] as VBoxContainer
+	# 内容层（不是页面容器）：顶栏上的「返回」在页面容器里，
+	# 往页面容器里加按钮会把「返回」顶到顶栏下面去。
+	var host := _page_content.get(Page.CONTROLS, null) as Control
+	if host == null:
+		return
 	var grid := _scroll_items[Page.CONTROLS] as GridContainer
 	# 清掉旧的行（保留标题、滚动容器、返回按钮）
 	for c in grid.get_children():
@@ -1371,10 +1511,11 @@ func _rebuild_controls() -> void:
 	host.add_child(reset)
 	list.append(reset)
 
-	var back := _make_option_button({"key": "menu.back", "enabled": true, "cb": func(): _pop()})
-	host.add_child(back)
-	list.append(back)
-	_back_buttons[Page.CONTROLS] = back
+	# 「返回」在顶栏上（_build_page 建好的那个），登记进列表就行，别重建 ——
+	# 重建就会多出一个返回按钮。
+	var back: Button = _back_buttons.get(Page.CONTROLS, null) as Button
+	if back != null and is_instance_valid(back):
+		list.append(back)
 
 	_buttons[Page.CONTROLS] = list
 
@@ -1387,34 +1528,27 @@ func _rebuild_controls() -> void:
 ## 值那一列是普通按钮，点一下切到下一个值 —— 不用 radio，
 ## 因为八项之间本来就互相独立（阴影的档位不影响抗锯齿）。
 func _build_graphics_rows(rows: VBoxContainer, list: Array[Button]) -> void:
-	var grid := GridContainer.new()
-	grid.columns = 2
-	grid.add_theme_constant_override("h_separation", 12)
-	grid.add_theme_constant_override("v_separation", 4)
-	grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	rows.add_child(grid)
+	var card := RaceTheme.card()
+	card.custom_minimum_size = Vector2(760, 0)
+	var body := RaceTheme.card_body(card, 26)
+	rows.add_child(card)
 
 	for i in GraphicsSettings.count():
 		var key := GraphicsSettings.label_key(i)
-		var name_label := Label.new()
+		var name_label := RaceTheme.text_label(I18n.t(key), 18, RaceTheme.TEXT_DIM)
 		name_label.set_meta("i18n_key", key)
-		name_label.text = I18n.t(key)
-		name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		name_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		name_label.add_theme_font_size_override("font_size", 20)
-		name_label.add_theme_color_override("font_color", MenuTheme.TEXT_DIM)
-		name_label.custom_minimum_size = Vector2(250, 0)
-		grid.add_child(name_label)
+		name_label.custom_minimum_size = Vector2(300, 0)
 		_graphics_name_labels.append(name_label)
 
 		# 值按钮**不带 i18n_key**：它的文字是「当前值」（跟着设置走），
 		# 不是固定文案 —— 挂上 key 的话 _refresh_texts() 会按 key 把它刷错。
-		# pad = 4：紧凑档，行才压得住（八项 + 恢复默认 + 返回要一屏放下）。
-		var value_btn := MenuTheme.make_option_button("", 170, 20, 32, 4)
+		var value_btn := RaceTheme.value_button("", 170)
+		RaceTheme.apply_padding(value_btn, 4)
 		value_btn.pressed.connect(_on_option_pressed.bind(_on_graphics_value.bind(i), "toggle"))
-		grid.add_child(value_btn)
 		_graphics_value_buttons.append(value_btn)
 		list.append(value_btn)
+		body.add_child(_setting_row(name_label, value_btn))
+		body.add_child(RaceTheme.gap(8))
 
 	# 「恢复默认」：八项一次清回出厂值，不用一项项点回去。
 	var reset := _make_option_button({
@@ -1466,32 +1600,26 @@ func _refresh_graphics_values() -> void:
 ## 视角页的行：左边设置项名字，右边「当前值」按钮。
 ## 跟图形页一模一样的排法 —— 两列网格，不整块重建（重建会丢焦点）。
 func _build_look_rows(rows: VBoxContainer, list: Array[Button]) -> void:
-	var grid := GridContainer.new()
-	grid.columns = 2
-	grid.add_theme_constant_override("h_separation", 12)
-	grid.add_theme_constant_override("v_separation", 4)
-	grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	rows.add_child(grid)
+	var card := RaceTheme.card()
+	card.custom_minimum_size = Vector2(760, 0)
+	var body := RaceTheme.card_body(card, 26)
+	rows.add_child(card)
 
 	for i in LookSettings.count():
 		var key := LookSettings.label_key(i)
-		var name_label := Label.new()
+		var name_label := RaceTheme.text_label(I18n.t(key), 18, RaceTheme.TEXT_DIM)
 		name_label.set_meta("i18n_key", key)
-		name_label.text = I18n.t(key)
-		name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		name_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		name_label.add_theme_font_size_override("font_size", 20)
-		name_label.add_theme_color_override("font_color", MenuTheme.TEXT_DIM)
-		name_label.custom_minimum_size = Vector2(250, 0)
-		grid.add_child(name_label)
+		name_label.custom_minimum_size = Vector2(300, 0)
 		_look_name_labels.append(name_label)
 
 		# 值按钮**不带 i18n_key**：它的文字是「当前值」（跟着设置走）。
-		var value_btn := MenuTheme.make_option_button("", 170, 20, 32, 4)
+		var value_btn := RaceTheme.value_button("", 170)
+		RaceTheme.apply_padding(value_btn, 4)
 		value_btn.pressed.connect(_on_option_pressed.bind(_on_look_value.bind(i), "toggle"))
-		grid.add_child(value_btn)
 		_look_value_buttons.append(value_btn)
 		list.append(value_btn)
+		body.add_child(_setting_row(name_label, value_btn))
+		body.add_child(RaceTheme.gap(8))
 
 	var reset := _make_option_button({
 		"key": "look.reset", "enabled": true,
@@ -1539,41 +1667,31 @@ func _refresh_look_values() -> void:
 ##
 ## 滑条**不整块重建**（重建会丢焦点，玩家连点两下就发现方向键失灵了）。
 func _build_audio_rows(rows: VBoxContainer, list: Array[Button]) -> void:
-	var grid := GridContainer.new()
-	grid.columns = 3
-	grid.add_theme_constant_override("h_separation", 12)
-	grid.add_theme_constant_override("v_separation", 8)
-	grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	rows.add_child(grid)
+	var card := RaceTheme.card()
+	card.custom_minimum_size = Vector2(760, 0)
+	var body := RaceTheme.card_body(card, 26)
+	rows.add_child(card)
 
 	for i in AudioSettings.count():
 		var key := AudioSettings.label_key(i)
-		var name_label := Label.new()
+		var name_label := RaceTheme.text_label(I18n.t(key), 18, RaceTheme.TEXT_DIM)
 		name_label.set_meta("i18n_key", key)
-		name_label.text = I18n.t(key)
-		name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		name_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		name_label.add_theme_font_size_override("font_size", 20)
-		name_label.add_theme_color_override("font_color", MenuTheme.TEXT_DIM)
-		name_label.custom_minimum_size = Vector2(170, 0)
-		grid.add_child(name_label)
+		name_label.custom_minimum_size = Vector2(300, 0)
 		_audio_name_labels.append(name_label)
 
-		var slider := MenuTheme.make_volume_slider(220.0)
+		var slider := RaceTheme.slider(260.0)
 		slider.value = AudioSettings.value_of(i) * 100.0
 		slider.value_changed.connect(_on_audio_value.bind(i))
 		slider.drag_ended.connect(_on_audio_drag_ended)
-		grid.add_child(slider)
 		_audio_sliders.append(slider)
 
-		var val := Label.new()
-		val.text = "%d%%" % int(round(slider.value))
-		val.add_theme_font_size_override("font_size", 18)
-		val.add_theme_color_override("font_color", TEXT)
-		val.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		var val := RaceTheme.text_label("%d%%" % int(round(slider.value)), 18, RaceTheme.TEXT)
 		val.custom_minimum_size = Vector2(56, 0)
-		grid.add_child(val)
+		val.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		_audio_value_labels.append(val)
+
+		body.add_child(_audio_row(name_label, slider, val))
+		body.add_child(RaceTheme.gap(8))
 
 	var reset := _make_option_button({
 		"key": "audio.reset", "enabled": true,
@@ -1582,6 +1700,32 @@ func _build_audio_rows(rows: VBoxContainer, list: Array[Button]) -> void:
 	})
 	rows.add_child(reset)
 	list.append(reset)
+
+
+## 设置页的一行：左边名字、右边控件。
+func _setting_row(label_node: Label, control: Control) -> Control:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 16)
+	label_node.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	label_node.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(label_node)
+	control.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(control)
+	return row
+
+
+## 音频页的一行：名字 / 滑条 / 百分比。
+func _audio_row(label_node: Label, slider: HSlider, value_node: Label) -> Control:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 16)
+	label_node.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	label_node.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(label_node)
+	slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(slider)
+	value_node.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(value_node)
+	return row
 
 
 ## 滑条动了：写盘 + 立刻生效。
@@ -1906,7 +2050,11 @@ func goto_page(page_name: String) -> void:
 		"audio": target = Page.AUDIO
 		"language": target = Page.LANGUAGE
 		"pause": target = Page.PAUSE
+		"result": target = Page.RESULT
 	if target < 0:
+		return
+	# 结算页只有暂停菜单里才有（主菜单不建它）
+	if not _pages.has(target):
 		return
 	# 栈底随模式走：主菜单的根是主菜单页，暂停菜单的根是暂停页。
 	var root := Page.PAUSE if mode == Mode.PAUSE else Page.MAIN

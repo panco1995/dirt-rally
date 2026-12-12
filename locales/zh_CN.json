@@ -1,9 +1,9 @@
 {
   "game.title": "越野狂飙",
   "game.subtitle": "D I R T   R A L L Y",
-  "menu.start": "开始游戏",
+  "menu.start": "开始比赛",
   "menu.settings": "设置",
-  "menu.quit": "退出",
+  "menu.quit": "退出游戏",
   "menu.back": "返回",
   "menu.confirm": "确定",
   "menu.mode": "选择模式",
@@ -162,5 +162,8 @@
   "audio.engine": "引擎",
   "audio.vehicle": "车辆",
   "audio.sfx": "音效",
-  "audio.reset": "恢复默认"
+  "audio.reset": "恢复默认",
+  "menu.garage": "选车车库",
+  "menu.tracks": "赛道选择",
+  "menu.hint": "↑ ↓  选择        Enter  确认        Esc  返回"
 }

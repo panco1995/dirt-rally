@@ -5,14 +5,20 @@ extends RefCounted
 ## 主菜单（GameMenu）和暂停菜单（PauseMenu）共用这一套 —— 两个菜单长得不一样
 ## 会很别扭，暂停菜单看上去应该是从主菜单里「长出来」的，而不是另一个游戏。
 ##
+## **样式本体在 RaceTheme 里**（gohud 主题「赛事琥珀」+ 控件工厂），
+## 这里只留两件事：
+##   1. 字体 —— HUD 也用这几份（hud.gd 引的是这里的 make_font / make_num_font）
+##   2. 一层转接 —— 老的调用点（car_preview / map_preview / game_menu）
+##      还在用 MenuTheme.make_option_button 这些名字，不用全改一遍。
+##
 ## 全部是静态的：这里只管样式，不持有任何状态。
 
 ## 强调色：标题、focus、正在捕获按键的格子
-const ACCENT := Color(1.0, 0.78, 0.22)
+const ACCENT := RaceTheme.ACCENT
 ## 正文色
-const TEXT := Color(0.94, 0.94, 0.91)
+const TEXT := RaceTheme.TEXT
 ## 次要文字色（副标题、表头）
-const TEXT_DIM := Color(0.62, 0.63, 0.66)
+const TEXT_DIM := RaceTheme.TEXT_DIM
 
 
 ## 界面字体：中 / 日 / 英都要能显示，所以字体列表把三种文字的系统字体都列上，
@@ -63,67 +69,11 @@ static func make_num_font(weight: int = 700, italic: bool = true) -> SystemFont:
 
 
 ## 按钮 / 标签的通用主题。
-static func build_theme() -> Theme:
-	var t := Theme.new()
-	var font := make_font()
-	t.set_font("font", "Button", font)
-	t.set_font("font", "Label", font)
-	t.set_font_size("font_size", "Button", 26)
-	t.set_font_size("font_size", "Label", 20)
-
-	_ensure_boxes()
-	t.set_stylebox("normal", "Button", _boxes["normal"])
-	t.set_stylebox("hover", "Button", _boxes["hover"])
-	t.set_stylebox("pressed", "Button", _boxes["pressed"])
-	t.set_stylebox("disabled", "Button", _boxes["disabled"])
-	t.set_stylebox("focus", "Button", _boxes["focus"])
-	t.set_color("font_color", "Button", TEXT)
-	t.set_color("font_hover_color", "Button", Color(1, 1, 1))
-	t.set_color("font_focus_color", "Button", Color(1, 1, 1))
-	t.set_color("font_disabled_color", "Button", TEXT_DIM)
-	return t
-
-
-## 按钮的五套样式盒（正常 / 悬停 / 按下 / 禁用 / 焦点）。
 ##
-## 抽成静态的：紧凑档按钮（图形页的值列）直接从这里复制一份改边距，
-## 颜色不用抄两遍 —— 抄两遍的话以后改颜色就只改得到一半。
-static var _boxes: Dictionary = {}
-
-
-static func _ensure_boxes() -> void:
-	if not _boxes.is_empty():
-		return
-	var normal := StyleBoxFlat.new()
-	normal.bg_color = Color(1, 1, 1, 0.05)
-	normal.set_content_margin_all(12)
-	normal.set_corner_radius_all(4)
-	normal.border_width_bottom = 2
-	normal.border_color = Color(1, 1, 1, 0.10)
-
-	var hover := normal.duplicate() as StyleBoxFlat
-	hover.bg_color = Color(ACCENT.r, ACCENT.g, ACCENT.b, 0.16)
-	hover.border_color = ACCENT
-
-	var pressed := normal.duplicate() as StyleBoxFlat
-	pressed.bg_color = Color(ACCENT.r, ACCENT.g, ACCENT.b, 0.30)
-	pressed.border_color = ACCENT
-
-	var disabled := normal.duplicate() as StyleBoxFlat
-	disabled.bg_color = Color(1, 1, 1, 0.02)
-	disabled.border_color = Color(1, 1, 1, 0.05)
-
-	# focus 不画左侧竖条。
-	# 早先 focus 是「左侧 4px 橙边」，而每页打开时都会自动聚焦第一项，
-	# 于是每页第一项左边都杵着一根黄条，看着像列表被划了一道，非常干扰。
-	# 现在 focus 只剩一层极淡的底色 + 纯白字体，所有按钮统一走这一套样式。
-	var focus := StyleBoxFlat.new()
-	focus.bg_color = Color(1, 1, 1, 0.08)
-	focus.set_content_margin_all(12)
-	focus.set_corner_radius_all(4)
-
-	_boxes = {"normal": normal, "hover": hover, "pressed": pressed,
-		"disabled": disabled, "focus": focus}
+## 现在是 gohud 的「赛事琥珀」主题（见 RaceTheme）：
+## 一套主题管住所有按钮、面板、滑条，换风格只要改 RaceTheme 一处。
+static func build_theme() -> Theme:
+	return RaceTheme.apply()
 
 
 ## 选项按钮的统一样式：固定宽度、整行居中、文字居中。
@@ -138,19 +88,9 @@ static func _ensure_boxes() -> void:
 ## 八项摆下来图形页就顶出屏幕、「返回」被挤出可视区了。
 static func make_option_button(text: String, width: float, font_size: int = 26,
 		height: float = 52.0, pad: int = 12) -> Button:
-	var b := Button.new()
-	b.text = text
-	b.alignment = HORIZONTAL_ALIGNMENT_CENTER
-	b.add_theme_font_size_override("font_size", font_size)
-	b.custom_minimum_size = Vector2(width, height)
-	b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	b.focus_mode = Control.FOCUS_ALL
+	var b := RaceTheme.option_button(text, width, font_size, height)
 	if pad != 12:
-		_ensure_boxes()
-		for sname in _boxes.keys():
-			var sb := (_boxes[sname] as StyleBoxFlat).duplicate() as StyleBoxFlat
-			sb.set_content_margin_all(pad)
-			b.add_theme_stylebox_override(str(sname), sb)
+		RaceTheme.apply_padding(b, pad)
 	return b
 
 
@@ -158,48 +98,5 @@ static func make_option_button(text: String, width: float, font_size: int = 26,
 ##
 ## 默认主题的滑条是灰蓝色的，跟菜单的橙 / 黑配色不搭，
 ## 所以轨道和滑块都画成菜单自己的样子。
-##
-## 轨道厚度由 "slider" 这个 StyleBoxFlat 的内容边距决定（上下各 3 px = 6 px 粗）。
 static func make_volume_slider(width: float) -> HSlider:
-	var s := HSlider.new()
-	s.min_value = 0.0
-	s.max_value = 100.0
-	s.step = 1.0
-	s.custom_minimum_size = Vector2(width, 26.0)
-	s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	s.focus_mode = Control.FOCUS_ALL
-
-	var track := StyleBoxFlat.new()
-	track.bg_color = Color(1.0, 1.0, 1.0, 0.12)
-	track.set_content_margin_all(3)
-	track.set_corner_radius_all(3)
-	s.add_theme_stylebox_override("slider", track)
-
-	# 已填充的那一段（滑块左边）用强调色
-	var area := track.duplicate() as StyleBoxFlat
-	area.bg_color = Color(ACCENT.r, ACCENT.g, ACCENT.b, 0.55)
-	s.add_theme_stylebox_override("grabber_area", area)
-	s.add_theme_stylebox_override("grabber_area_highlight", area)
-
-	var dot := _make_dot_texture()
-	s.add_theme_icon_override("grabber", dot)
-	s.add_theme_icon_override("grabber_highlight", dot)
-	return s
-
-
-## 滑块上的橙色圆点（16×16）。
-##
-## 用代码画而不是找素材：就一个圆点，程序画一张贴图比塞一个 png 进来省事。
-static func _make_dot_texture() -> ImageTexture:
-	var n := 16
-	var img := Image.create_empty(n, n, false, Image.FORMAT_RGBA8)
-	img.fill(Color(0.0, 0.0, 0.0, 0.0))
-	var c := (n - 1) * 0.5
-	for y in n:
-		for x in n:
-			var d := Vector2(x - c, y - c).length()
-			if d <= 6.0:
-				img.set_pixel(x, y, ACCENT)
-			elif d <= 7.0:
-				img.set_pixel(x, y, Color(1.0, 1.0, 1.0, 0.45))
-	return ImageTexture.create_from_image(img)
+	return RaceTheme.slider(width)

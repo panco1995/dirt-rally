@@ -28,6 +28,11 @@ class_name CarPreview
 
 ## 展台转速（弧度 / 秒）。慢一点，看得清细节。
 const SPIN_SPEED := 0.5
+## 展台模式（主菜单背景）的相机：比面板模式远一点、角度低一点，
+## 整车能整个入画，车头朝着画面左边（菜单栏在左边，不能挡着）。
+const SHOWCASE_FOV := 31.0
+const SHOWCASE_POS := Vector3(4.7, 2.15, 8.9)
+const SHOWCASE_TARGET := Vector3(0.0, 0.62, 0.0)
 ## 面板宽度。左边是车列表（440），右边是这个面板，中间 30 的间距 —— 440+30+480=950，
 ## 1280 的窗口放得下（左右各留 140）。
 ## 480 是量出来的：四套调教排一行，日文最长（「モンスタートラック」16 号字 144 px，
@@ -51,6 +56,11 @@ signal back_pressed
 var confirm_button: Button = null
 ## 「返回」按钮
 var back_button: Button = null
+## 展台模式：只显示车，不带「返回 / 确定」那排按钮。
+## 主菜单拿它当背景（右边摆一台慢慢转的车）——
+## 面板模式是「选车页的右侧预览」，展台模式是「主菜单的背景展台」，
+## 两种用途的相机距离差很远，所以分开做。
+var showcase := false
 
 var _viewport: SubViewport
 var _footer: VBoxContainer           ## 底部插槽：车漆色板 + 引擎调教塞在这
@@ -62,13 +72,21 @@ var _paint: Dictionary = {}    ## 当前车的染色规格（见 CarPaint）
 
 
 func _ready() -> void:
-	custom_minimum_size = Vector2(PANEL_WIDTH, PANEL_HEIGHT)
+	if showcase:
+		# 展台模式：整个控件铺满父容器（主菜单把它摆在右半边）
+		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		custom_minimum_size = Vector2.ZERO
+	else:
+		custom_minimum_size = Vector2(PANEL_WIDTH, PANEL_HEIGHT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	# 展台底板：半透明深色 + 细边框，跟菜单其它面板一个风格。
 	# 不加的话车直接浮在菜单渐变背景上，看不出这是个「展台」。
-	var back := ColorRect.new()
-	back.color = Color(0.05, 0.06, 0.08, 0.72)
+	var back := Panel.new()
+	if showcase:
+		back.add_theme_stylebox_override(&"panel", StyleBoxEmpty.new())
+	else:
+		back.add_theme_stylebox_override(&"panel", GoStyle.box(GoTheme.BOX_CARD))
 	back.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	back.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(back)
@@ -77,28 +95,31 @@ func _ready() -> void:
 	var stack := VBoxContainer.new()
 	stack.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	# 底部留 8 px：按钮的样式本身带一点外扩，贴死底边会溢出展台底板
-	stack.offset_bottom = -8.0
+	stack.offset_bottom = 0.0 if showcase else -8.0
 	stack.add_theme_constant_override("separation", 10)
 	stack.alignment = BoxContainer.ALIGNMENT_CENTER
 	add_child(stack)
 
-	# 顶部操作行：「返回」+「确定」并排
-	var actions := HBoxContainer.new()
-	actions.add_theme_constant_override("separation", 10)
-	stack.add_child(actions)
+	# 顶部操作行：「返回」+「确定」并排（展台模式不要这一排）
+	if not showcase:
+		var actions := HBoxContainer.new()
+		actions.add_theme_constant_override("separation", 10)
+		stack.add_child(actions)
 
-	var back_btn := MenuTheme.make_option_button(I18n.t("menu.back"), BACK_WIDTH, 24, 46)
-	back_btn.set_meta("i18n_key", "menu.back")
-	back_btn.pressed.connect(func() -> void: back_pressed.emit())
-	actions.add_child(back_btn)
-	back_button = back_btn
+		var back_btn := MenuTheme.make_option_button(I18n.t("menu.back"), BACK_WIDTH, 24, 46)
+		back_btn.set_meta("i18n_key", "menu.back")
+		back_btn.pressed.connect(func() -> void: back_pressed.emit())
+		actions.add_child(back_btn)
+		back_button = back_btn
 
-	# 「确定」按钮：选完车按它才进下一页
-	var confirm := MenuTheme.make_option_button(I18n.t("menu.confirm"), CONFIRM_WIDTH, 24, 46)
-	confirm.set_meta("i18n_key", "menu.confirm")
-	confirm.pressed.connect(func() -> void: confirm_pressed.emit())
-	actions.add_child(confirm)
-	confirm_button = confirm
+		# 「确定」按钮：选完车按它才进下一页
+		var confirm := MenuTheme.make_option_button(I18n.t("menu.confirm"), CONFIRM_WIDTH, 24, 46,
+			12)
+		GoStyle.style_button(confirm, GoStyle.Tone.PRIMARY)
+		confirm.set_meta("i18n_key", "menu.confirm")
+		confirm.pressed.connect(func() -> void: confirm_pressed.emit())
+		actions.add_child(confirm)
+		confirm_button = confirm
 
 	# 视口容器：把视口纹理铺满本控件
 	var holder := SubViewportContainer.new()
@@ -155,11 +176,17 @@ func _ready() -> void:
 
 	# 相机：四分之三前侧方，俯视一点点
 	var cam := Camera3D.new()
-	cam.fov = 36.0
-	cam.position = Vector3(4.9, 2.35, 5.5)
-	# _ready() 里节点还没进树，look_at() 会报错（"Node not inside tree"），
-	# 必须用 look_at_from_position()
-	cam.look_at_from_position(cam.position, Vector3(0.0, 0.66, 0.0), Vector3.UP)
+	if showcase:
+		# 展台模式：远一点、低一点，整车入画（主菜单背景，不是选车预览）
+		cam.fov = SHOWCASE_FOV
+		cam.position = SHOWCASE_POS
+		cam.look_at_from_position(cam.position, SHOWCASE_TARGET, Vector3.UP)
+	else:
+		cam.fov = 34.0
+		cam.position = Vector3(4.3, 2.05, 4.9)
+		# _ready() 里节点还没进树，look_at() 会报错（"Node not inside tree"），
+		# 必须用 look_at_from_position()
+		cam.look_at_from_position(cam.position, Vector3(0.0, 0.66, 0.0), Vector3.UP)
 	_viewport.add_child(cam)
 	cam.current = true
 
@@ -171,13 +198,15 @@ func _ready() -> void:
 
 	# 底部插槽：菜单把「引擎调教」那一排按钮塞进来
 	# （GameMenu._build_tuning_row）。空着也不影响 —— 面板只是矮一截。
-	_footer = VBoxContainer.new()
-	_footer.add_theme_constant_override("separation", 4)
-	_footer.alignment = BoxContainer.ALIGNMENT_CENTER
-	stack.add_child(_footer)
-	# 面板还没进树的时候菜单就把内容塞过来了（set_footer 先存着）
-	for c in _pending_footers:
-		_footer.add_child(c)
+	# 展台模式不要这个插槽：主菜单背景不摆控件。
+	if not showcase:
+		_footer = VBoxContainer.new()
+		_footer.add_theme_constant_override("separation", 4)
+		_footer.alignment = BoxContainer.ALIGNMENT_CENTER
+		stack.add_child(_footer)
+		# 面板还没进树的时候菜单就把内容塞过来了（set_footer 先存着）
+		for c in _pending_footers:
+			_footer.add_child(c)
 	_pending_footers.clear()
 
 
