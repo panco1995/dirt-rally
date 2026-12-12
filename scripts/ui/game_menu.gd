@@ -191,6 +191,12 @@ var _time_buttons: Array[Button] = []
 ## boxes 留着是为了能改「原色」那个方块的颜色（它要显示这台车自己的原色）。
 var _paint_swatches: Array = []
 
+## 菜单音效（点击 / 页面进出 / 确认…）。一次性的音，播放器池在 UiAudio 里。
+var _audio: UiAudio = null
+## 这一次按下的按钮要用哪种角色音（空 = 用默认逻辑）。
+## 回调里如果会跳页面，_push / _pop 会看到它 —— 那样就只放角色音，不叠页面音。
+var _role_override := ""
+
 ## 玩家挑过的漆色：{车型 id: 调色板 id}。
 ##
 ## **只活在这次运行里，不落盘** —— 玩家挑的颜色下次进游戏就没了，
@@ -224,6 +230,11 @@ func _ready() -> void:
 		# 不设 ALWAYS 就再也收不到 Esc —— 开了就关不掉，只能靠鼠标点「继续」。
 		process_mode = Node.PROCESS_MODE_ALWAYS
 	_gi = _find_input()
+	# 菜单音效的播放器池。放在菜单节点底下 —— 菜单在哪个场景里建，
+	# 声音就跟到哪儿去，不会漏到比赛画面里。
+	_audio = UiAudio.new()
+	_audio.name = "UiAudio"
+	add_child(_audio)
 	# 上次选的引擎调教（写盘了）：开菜单就带着上次那套
 	_tuning_id = GameSettings.get_tuning()
 	# 上次选的时间也一样：换游戏不该把时刻重置回正午
@@ -324,7 +335,7 @@ func _build_ui() -> void:
 	])
 	_car_preview = CarPreview.new()
 	_car_preview.name = "CarPreview"
-	_car_preview.confirm_pressed.connect(func() -> void: _push(Page.MAP))
+	_car_preview.confirm_pressed.connect(_on_option_pressed.bind(func() -> void: _push(Page.MAP), "confirm"))
 	_car_preview.back_pressed.connect(func() -> void: _pop())
 	# 引擎调教排在预览面板的底部一行（原来「返回 / 确定」的位置）
 	# 车漆色板排在调教**上面**：先挑颜色再挑调教，顺序跟玩家的操作顺序一致
@@ -333,7 +344,7 @@ func _build_ui() -> void:
 	_build_page(Page.CAR, "menu.car", _car_items(), false, false, false, _car_preview)
 	_map_preview = MapPreview.new()
 	_map_preview.name = "MapPreview"
-	_map_preview.confirm_pressed.connect(func() -> void: _launch())
+	_map_preview.confirm_pressed.connect(_on_option_pressed.bind(func() -> void: _launch(), "confirm"))
 	_map_preview.back_pressed.connect(func() -> void: _pop())
 	_map_preview.set_footer(_build_time_row())
 	_build_page(Page.MAP, "menu.map", _map_items(), false, false, false, _map_preview)
@@ -555,7 +566,8 @@ func _make_option_button(o: Dictionary) -> Button:
 	b.set_meta("i18n_key", key)
 	var cb: Callable = o.get("cb", Callable())
 	if cb.is_valid():
-		b.pressed.connect(cb)
+		# 音效统一走 _on_option_pressed：先执行回调，再决定放什么音
+		b.pressed.connect(_on_option_pressed.bind(cb, str(o.get("sfx", ""))))
 	# 焦点回调：选车页用它把「当前聚焦的车」同步给右侧的预览面板
 	var on_focus: Callable = o.get("on_focus", Callable())
 	if on_focus.is_valid():
@@ -563,11 +575,36 @@ func _make_option_button(o: Dictionary) -> Button:
 	return b
 
 
+## 按钮按下：先执行回调，再决定放什么音。
+##
+## 顺序很重要：回调里可能直接跳到别的页面去了（_push / _pop），
+## 那种情况该放「页面进出」音，而不是再叠一个「点击」音 —— 两个一起响会糊成一团。
+##
+## role 非空时用它指定的角色音（"confirm" / "toggle" / …），
+## 这时页面音也不放（_role_override 就是给 _push / _pop 看的）。
+func _on_option_pressed(cb: Callable, role: String) -> void:
+	if _audio == null:
+		cb.call()
+		return
+	var before := _audio.sfx_count()
+	_role_override = role
+	cb.call()
+	_role_override = ""
+	if not role.is_empty():
+		_audio.play_role(role)
+	elif _audio.sfx_count() == before:
+		# 回调里什么都没响（不是导航按钮）→ 给个普通的点击音
+		_audio.play_role("click")
+
+
 # ---------------------------------------------------------------- 页面切换
 
 func _push(page: int) -> void:
 	_stack.append(page)
 	_show_page(page)
+	# 角色音优先：按钮自己指定了「确认」之类的，就不要再叠一个页面音
+	if _role_override.is_empty() and _audio != null:
+		_audio.play_role("page_in")
 
 
 ## 进设置页。已经在那儿了就别再 push ——
@@ -582,6 +619,8 @@ func _pop() -> void:
 	if _stack.size() > 1:
 		_stack.pop_back()
 		_show_page(_stack[_stack.size() - 1])
+		if _role_override.is_empty() and _audio != null:
+			_audio.play_role("page_out")
 		return
 	# 到底了：暂停模式直接把整个菜单收起来（Esc 退到底 = 继续游戏）。
 	# 主模式没有「返回」按钮，不会走到这里。
@@ -611,6 +650,8 @@ func open_pause() -> void:
 	_show_page(Page.PAUSE)
 	visible = true
 	get_tree().paused = true
+	if _audio != null:
+		_audio.play_role("page_in")
 	opened.emit()
 
 
@@ -620,6 +661,8 @@ func close_menu() -> void:
 		return
 	visible = false
 	get_tree().paused = false
+	if _role_override.is_empty() and _audio != null:
+		_audio.play_role("page_out")
 
 
 ## 显示结算页：比赛结束后由 main.gd 调用。
@@ -955,7 +998,7 @@ func _build_tuning_row() -> Control:
 		b.set_meta("i18n_key", key)
 		# 「选中」用按钮自己的按下样式表示（跟车一样）
 		b.toggle_mode = true
-		b.pressed.connect(func() -> void: _select_tuning(tid))
+		b.pressed.connect(_on_option_pressed.bind(func() -> void: _select_tuning(tid), "toggle"))
 		row.add_child(b)
 		_tuning_buttons.append(b)
 	return box
@@ -997,7 +1040,7 @@ func _build_time_row() -> Control:
 		b.set_meta("i18n_key", key)
 		# 「选中」用按钮自己的按下样式表示（跟车 / 调教一样）
 		b.toggle_mode = true
-		b.pressed.connect(func() -> void: _select_time(idx))
+		b.pressed.connect(_on_option_pressed.bind(func() -> void: _select_time(idx), "toggle"))
 		row.add_child(b)
 		_time_buttons.append(b)
 	_refresh_time_row()
@@ -1098,7 +1141,7 @@ func _build_paint_row() -> Control:
 	for p: Dictionary in CarPaint.PALETTE:
 		var sw := _make_swatch(p, group)
 		var pid := str(p["id"])
-		(sw["button"] as Button).pressed.connect(func() -> void: _select_paint(pid))
+		(sw["button"] as Button).pressed.connect(_on_option_pressed.bind(func() -> void: _select_paint(pid), "toggle"))
 		row.add_child(sw["button"])
 		_paint_swatches.append(sw)
 	return box
@@ -1325,7 +1368,7 @@ func _build_graphics_rows(rows: VBoxContainer, list: Array[Button]) -> void:
 		# 不是固定文案 —— 挂上 key 的话 _refresh_texts() 会按 key 把它刷错。
 		# pad = 4：紧凑档，行才压得住（八项 + 恢复默认 + 返回要一屏放下）。
 		var value_btn := MenuTheme.make_option_button("", 170, 20, 32, 4)
-		value_btn.pressed.connect(_on_graphics_value.bind(i))
+		value_btn.pressed.connect(_on_option_pressed.bind(_on_graphics_value.bind(i), "toggle"))
 		grid.add_child(value_btn)
 		_graphics_value_buttons.append(value_btn)
 		list.append(value_btn)
@@ -1402,7 +1445,7 @@ func _build_look_rows(rows: VBoxContainer, list: Array[Button]) -> void:
 
 		# 值按钮**不带 i18n_key**：它的文字是「当前值」（跟着设置走）。
 		var value_btn := MenuTheme.make_option_button("", 170, 20, 32, 4)
-		value_btn.pressed.connect(_on_look_value.bind(i))
+		value_btn.pressed.connect(_on_option_pressed.bind(_on_look_value.bind(i), "toggle"))
 		grid.add_child(value_btn)
 		_look_value_buttons.append(value_btn)
 		list.append(value_btn)
@@ -1578,7 +1621,7 @@ func _make_cell_button(action: String, slot: int) -> Button:
 	b.add_theme_stylebox_override("hover", _cell_style(0.12, 0.0))
 	b.add_theme_stylebox_override("pressed", _cell_style(0.30, 1.0))
 	b.add_theme_stylebox_override("focus", _cell_style(0.08, 0.0))
-	b.pressed.connect(func(): _begin_capture(action, slot))
+	b.pressed.connect(_on_option_pressed.bind(func() -> void: _begin_capture(action, slot), "toggle"))
 	return b
 
 

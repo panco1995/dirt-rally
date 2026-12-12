@@ -64,6 +64,61 @@ func _initialize() -> void:
 	_check_loop("高转层", EngineAudio.REV_TEX, LOOP_POINTS["rev"])
 	_check_loop("胎噪", AudioFx.SKID_TEX, LOOP_POINTS["skid"])
 
+	# ---- 菜单 / 比赛事件的素材 ----
+	# 这些是「一次性音效」，靠 UiAudio 的池子放。素材路径写错 = 一点声音都没有，
+	# 所以逐个确认能载进来。
+	var ui_missing: Array = []
+	for p in [UiAudio.CLICK, UiAudio.PAGE_IN, UiAudio.PAGE_OUT, UiAudio.CONFIRM,
+			UiAudio.CANCEL, UiAudio.TOGGLE, UiAudio.ERROR, UiAudio.COUNT_3,
+			UiAudio.COUNT_2, UiAudio.COUNT_1, UiAudio.GO, UiAudio.GO_WHOOSH,
+			UiAudio.LAP, UiAudio.BEST, UiAudio.FINISH]:
+		if load(p) as AudioStreamWAV == null:
+			ui_missing.append(str(p).get_file())
+	_check(ui_missing.is_empty(), "菜单与比赛事件的 15 个素材都载得进来%s" % (
+		"" if ui_missing.is_empty() else "（缺 %s）" % ", ".join(ui_missing)))
+
+	# 音效池真的能放出声：放一个音，看有没有播放器在响
+	var pool := UiAudio.new()
+	pool.name = "UiAudioProbe"
+	root.add_child(pool)
+	# 节点加进树之后 _ready 才会跑、播放器才会建出来 —— 而 _initialize 阶段
+	# 树还没开跑，所以得先过一帧
+	await process_frame
+	pool.play_role("click")
+	# click 只有 0.03 s，等两帧它早播完了 —— 这里查的是「播放器拿到了流、音量档位对不对」，
+	# 真正「有没有响」交给下面倒计时那一条（那个音 0.09 s，够看完两帧）
+	var probe_ok := pool.sfx_count() == 1
+	var probe_stream := false
+	for p2 in pool.get_children():
+		if p2 is AudioStreamPlayer and (p2 as AudioStreamPlayer).stream != null \
+				and is_equal_approx((p2 as AudioStreamPlayer).volume_db, -10.0):
+			probe_stream = true
+	_check(probe_ok and probe_stream, "音效池放得出声（click：播放器拿到了流、音量档位 -10 dB）")
+	pool.queue_free()
+
+	# ---- 倒计时的第一声真的响吗 ----
+	# 接线漏了就是「倒计时一声不吭」—— 游戏不会报错，只有玩家觉得闷。
+	var cd_race := RaceManager.new()
+	cd_race.name = "CountdownProbe"
+	cd_race.state = RaceManager.State.COUNTDOWN
+	cd_race.countdown_value = 3.0
+	root.add_child(cd_race)
+	var cd_hud := RaceHUD.new()
+	cd_hud.name = "CountdownHud"
+	cd_hud.race = cd_race
+	root.add_child(cd_hud)
+	await process_frame
+	await process_frame
+	var cd_playing := false
+	for c in cd_hud.get_children():
+		if c is UiAudio:
+			for p3 in c.get_children():
+				if p3 is AudioStreamPlayer and (p3 as AudioStreamPlayer).playing:
+					cd_playing = true
+	_check(cd_playing, "倒计时 3 这一声真的响了")
+	cd_hud.queue_free()
+	cd_race.queue_free()
+
 	# ---- 引擎交叉淡化 ----
 	print("")
 	print("=== 2. 引擎交叉淡化 ===")

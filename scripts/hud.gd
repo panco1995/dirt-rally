@@ -142,6 +142,8 @@ var _mc := Vector2.ZERO         ## 视点中心（世界 xz）
 var _myaw := 0.0                ## 地图旋转角 = 车头 yaw
 var _mk := 1.0                  ## 像素 / 米
 var _mpx := Vector2.ZERO        ## 面板中心（屏幕像素）
+## 比赛事件音效（倒计时三声 / GO / 单圈完成 / 破纪录 / 完赛）
+var _audio: UiAudio = null
 
 
 func _ready() -> void:
@@ -163,6 +165,10 @@ func _ready() -> void:
 	_gear_box.set_corner_radius_all(6)
 	_gear_box.set_border_width_all(1)
 	_gear_box.border_color = Color(1, 1, 1, 0.22)
+	# 比赛事件的音效播放器池（倒计时三声 / GO / 单圈完成…）
+	_audio = UiAudio.new()
+	_audio.name = "UiAudio"
+	add_child(_audio)
 
 
 func push_message(text: String, duration: float = 2.0, color: Color = ACCENT) -> void:
@@ -178,6 +184,41 @@ func push_message(text: String, duration: float = 2.0, color: Color = ACCENT) ->
 func show_go() -> void:
 	_go_left = GO_DURATION
 	_go_t = 0.0
+	if _audio != null:
+		# 「充能 + 呼啸」两层叠着放：充能声配上滑，配 GO 字的冲刺动画
+		_audio.play_pair(UiAudio.GO, -8.0, UiAudio.GO_WHOOSH, -13.0)
+
+
+## 倒计时提示音：3、2、1 各一声，音高一路往上。
+## 1 那声换成上滑音（pickup），接在 GO 的上滑声前面不突兀。
+func _play_countdown(v: int) -> void:
+	if _audio == null:
+		return
+	match v:
+		3:
+			_audio.play(UiAudio.COUNT_3, -14.0)
+		2:
+			_audio.play(UiAudio.COUNT_2, -14.0)
+		1:
+			_audio.play(UiAudio.COUNT_1, -13.0)
+
+
+## 单圈完成
+func play_lap() -> void:
+	if _audio != null:
+		_audio.play(UiAudio.LAP, -8.0)
+
+
+## 破个人纪录（跟单圈完成叠着放，所以压得低一点）
+func play_best() -> void:
+	if _audio != null:
+		_audio.play(UiAudio.BEST, -12.0)
+
+
+## 完赛
+func play_finish() -> void:
+	if _audio != null:
+		_audio.play(UiAudio.FINISH, -6.0)
 
 
 ## 清掉所有临时提示。
@@ -198,6 +239,7 @@ func _process(delta: float) -> void:
 		if v != _cd_v:
 			_cd_v = v
 			_cd_t = 0.0
+			_play_countdown(v)
 		else:
 			_cd_t += delta
 	else:

@@ -1871,9 +1871,11 @@ func _on_checkpoint(_count: int, _total: int) -> void:
 func _on_lap_completed(lap: int, lap_time: float) -> void:
 	if hud:
 		hud.push_message(I18n.t("hud.lap_done") % [lap, RaceManager.format_time(lap_time)], 2.5)
+		hud.play_lap()
 	if race.best_lap == lap_time:
 		if hud:
 			hud.push_message(I18n.t("hud.new_best"), 2.0, Color(0.4, 1.0, 0.5))
+			hud.play_best()
 
 
 func _on_countdown_finished() -> void:
@@ -1895,6 +1897,8 @@ func _on_countdown_finished() -> void:
 func _on_race_finished(summary: Dictionary) -> void:
 	if _pause_menu == null:
 		return
+	if hud:
+		hud.play_finish()
 	# 两列：标签 + 值。标签右对齐、值左对齐，
 	# 各语言标签长度不同，分列才排得齐。
 	var rows: Array = [
