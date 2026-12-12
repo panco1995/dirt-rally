@@ -56,6 +56,34 @@ const DRIVER_EYE := {
 ## 跟 E30 的值几乎一样 —— 归一后车长一样，驾驶座位置也就差不多。
 const DRIVER_EYE_DEFAULT := Vector3(-0.32, 0.93, -0.13)
 
+## 方向盘登记表：车模路径 → {axis: 转轴, nodes: 要跟着转的网格节点}
+##
+## 为什么要逐车登记（量出来的，不是猜的）：
+##   三个车模的方向盘既没有规律的名字，也没有一样的倾角：
+##     E30  节点叫 "Torus"，转向柱往后仰 34°，而且**倾角烘进了网格顶点**
+##           （节点的变换本身一点旋转都没有 —— 用节点的局部轴去量才对）
+##     911  节点叫 "Steer"，转向柱竖直（盘面垂直于 Z 轴，轮心在节点原点后方 7 cm）
+##     RS6  节点叫 "Wheels"（是方向盘，不是轮子），仰 14°
+##   所以：既不能靠节点名猜，也不能用**世界轴** ——
+##   世界轴跟车身姿态无关，转车的时候方向盘会「摆」而不是「转」。
+##
+## axis 是**第一个节点自己的局部轴**（节点局部，不是车体局部）：
+##   车模整体怎么摆（yaw）、怎么归一缩放，都不影响它。
+##   约定：轴**指向驾驶员**，于是绕轴正角度 = 从驾驶员看逆时针 = 左转，
+##   跟 GEVP 的「steering_input > 0 = 左转」对得上（见 RallyCar）。
+##
+## nodes 可以有多个：它们一起绕同一条轴转。
+##   E30 的方向盘是「轮圈 + 轮毂上的 BMW 标」两个节点 ——
+##   只转轮圈的话那个标会留在原地，看着像标自己在转。
+const STEERING_WHEEL := {
+	"res://bk_assets/models/cars/bmw-e30-car/bmw-e30-car_gltf_godot.glb":
+		{"axis": Vector3(0.0, 0.559, -0.829), "nodes": ["Torus", "Logo_004"]},
+	"res://bk_assets/models/cars/car-004-pourche-911-3d-model/car-004-pourche-911-3d-model_gltf_godot.glb":
+		{"axis": Vector3(0.0, 0.0, 1.0), "nodes": ["Steer"]},
+	"res://bk_assets/models/cars/car-006-audi-rs6-avant-2020/car-006-audi-rs6-avant-2020_gltf_godot.glb":
+		{"axis": Vector3(0.0, 1.0, 0.0), "nodes": ["Wheels"]},
+}
+
 
 ## 缓存：同一份模型只拆一次（拆网格不便宜，主菜单预览 + 4 台车会重复用到）
 static var _cache: Dictionary = {}
@@ -71,6 +99,13 @@ class WheelSpec:
 	var left: bool = false                ## 左轮？（车头朝 -Z 时左侧是 -X）
 
 
+## 方向盘的规格（从车模里量出来的）
+class SteeringSpec:
+	var parts: Array = []                ## [{mesh: Mesh, xform: Transform3D}] —— 要跟着转的零件
+	var pivot := Vector3.ZERO             ## 盘心（车身局部，旋转的枢轴）
+	var axis := Vector3.UP                ## 转轴（车身局部，单位向量，指向驾驶员）
+
+
 var body_parts: Array = []               ## [{mesh: Mesh, xform: Transform3D}] —— 车身零件
 var body_aabb: AABB = AABB()             ## 车身包围盒（游戏坐标）
 var wheels: Array = []                   ## Array[WheelSpec]，4 个
@@ -78,6 +113,8 @@ var source := ""                         ## 来源文件（写进 README 的致�
 ## 驾驶座视线的机位（车身局部坐标，见 DRIVER_EYE）。
 ## 零向量 = 这台车没登记过驾驶座机位，相机那边会退回默认值。
 var driver_eye := Vector3.ZERO
+## 方向盘（见 STEERING_WHEEL）。为 null = 这台车没登记方向盘。
+var steering_wheel: SteeringSpec = null
 
 
 ## 生成一个「只用来显示」的整车节点：车身 + 四个轮子，没有物理。
@@ -108,6 +145,13 @@ func build_display_node(paint: Dictionary = {}) -> Node3D:
 		mi.mesh = spec.mesh
 		mi.position = spec.center
 		root.add_child(mi)
+	# 方向盘：预览里是静止的（没有转向输入），但必须**在** ——
+	# 少了它，选车页看到的车跟赛道上那台就不是同一台了。
+	if steering_wheel != null:
+		var sw := SteeringWheelVisual.new()
+		sw.name = "SteeringWheel"
+		sw.setup(steering_wheel.parts, steering_wheel.pivot, steering_wheel.axis)
+		root.add_child(sw)
 	return root
 
 
@@ -189,6 +233,43 @@ func _load_model(entries: Array, yaw_deg: float) -> void:
 		e["candidate"] = true
 		candidates.append(e)
 
+	# 方向盘：从车身零件里摘出来
+	#
+	# 必须摘出来 —— 留在 body_parts 里就是一份**不会转的副本**，
+	# 跟真正在转的那份重叠在一起（Z-fighting），转起来还能看见两个方向盘。
+	var sw_cfg: Dictionary = STEERING_WHEEL.get(source, {})
+	var sw_nodes: Array = sw_cfg.get("nodes", [])
+	var sw_parts: Array = []
+	var sw_pivot := Vector3.ZERO
+	var sw_axis := Vector3.UP
+	# 枢轴和转轴都以**登记表里的第一个节点**（盘身）为基准。
+	# 不能用「遍历时第一个碰到的节点」—— 树里的顺序跟登记表无关：
+	# E30 的 "Logo_004"（轮毂上的 BMW 标）就排在 "Torus"（轮圈）前面，
+	# 拿它当基准的话枢轴会偏到轮毂标上，转轴也会用错节点的那套基向量。
+	var sw_ref := str(sw_nodes[0]) if not sw_nodes.is_empty() else ""
+	for e in entries:
+		var nm := str(e["name"])
+		if not sw_nodes.has(nm):
+			continue
+		var xf: Transform3D = e["xform"]
+		if nm == sw_ref:
+			# 枢轴 = 盘身节点的**局部包围盒中心**，不是节点原点。
+			# 911 的方向盘网格偏在原点后方 7 cm，用原点当枢轴的话
+			# 方向盘转起来会一边转一边往外飘。
+			var lb: AABB = (e["mesh"] as Mesh).get_aabb()
+			sw_pivot = xf * lb.get_center()
+			# 轴是**节点自己的局部轴**，换算到车身坐标：
+			# 这样车模整体怎么摆（yaw）、怎么缩放都不影响它。
+			var axis_local: Vector3 = sw_cfg.get("axis", Vector3.UP)
+			sw_axis = (xf.basis * axis_local).normalized()
+		sw_parts.append({"mesh": e["mesh"], "xform": xf})
+	if not sw_parts.is_empty():
+		var sw := SteeringSpec.new()
+		sw.parts = sw_parts
+		sw.pivot = sw_pivot
+		sw.axis = sw_axis
+		steering_wheel = sw
+
 	# 候选节点拆成碎块
 	var blobs: Array = []
 	for e in candidates:
@@ -218,6 +299,8 @@ func _load_model(entries: Array, yaw_deg: float) -> void:
 	# 车身：候选节点里没被轮子吃掉的碎块重新拼一块，其余节点原样保留
 	for e in entries:
 		var eid := str(e["name"])
+		if sw_nodes.has(eid):
+			continue   # 方向盘单独走，不留在车身上
 		if not bool(e.get("candidate", false)):
 			body_parts.append({"mesh": e["mesh"], "xform": e["xform"]})
 			continue
@@ -363,6 +446,11 @@ func _apply_scale(s: float) -> void:
 		w.radius *= s
 		w.width *= s
 		w.mesh = _bake(w.mesh, Transform3D(Basis.from_scale(Vector3(s, s, s)), Vector3.ZERO))
+	# 方向盘跟着一起缩放 —— 缩放是均匀的，所以转轴方向不受影响
+	if steering_wheel != null:
+		for p in steering_wheel.parts:
+			p["xform"] = Transform3D(Basis.from_scale(Vector3(s, s, s)), Vector3.ZERO) * p["xform"]
+		steering_wheel.pivot *= s
 	_refresh_body_aabb()
 
 
@@ -372,6 +460,10 @@ func _shift(delta: Vector3) -> void:
 		part["xform"] = Transform3D(Basis.IDENTITY, delta) * part["xform"]
 	for w in wheels:
 		w.center += delta
+	if steering_wheel != null:
+		for p in steering_wheel.parts:
+			p["xform"] = Transform3D(Basis.IDENTITY, delta) * p["xform"]
+		steering_wheel.pivot += delta
 	_refresh_body_aabb()
 
 

@@ -82,7 +82,7 @@ static func build_car(lib: MaterialLib, model: CarModel, car_name: String = "Car
 	# 车身是一组零件（外部车模有几十个网格节点，全烘成一块要把上百万个顶点
 	# 复制两遍）。零件挂在一个叫 "Body" 的容器节点下 —— 名字不能改：
 	# 第一人称视角要靠它把车身整个藏起来（见 RallyCar.set_body_visible）。
-	if not model.body_parts.is_empty():
+	if not model.body_parts.is_empty() or model.steering_wheel != null:
 		var body_root := Node3D.new()
 		body_root.name = "Body"
 		car.add_child(body_root)
@@ -96,6 +96,14 @@ static func build_car(lib: MaterialLib, model: CarModel, car_name: String = "Car
 			# 车窗玻璃：素材里是不透明的灰板，换成半透明 + 镜面（见 CarGlass）
 			CarGlass.apply(mi)
 			body_root.add_child(mi)
+		# 方向盘也挂在 Body 下面：它属于车身内部，
+		# 引擎盖视角藏车身时必须跟着藏（驾驶座视角反过来：车身留着，方向盘才看得见）。
+		if model.steering_wheel != null:
+			var sw := SteeringWheelVisual.new()
+			sw.name = "SteeringWheel"
+			sw.setup(model.steering_wheel.parts, model.steering_wheel.pivot, model.steering_wheel.axis)
+			body_root.add_child(sw)
+			car.steering_wheel = sw
 
 	# 轮子：GEVP 的 Wheel（射线）。射线原点 = 悬挂上支点，
 	# 高度 = 轮心高 + 静态压缩量（GEVP 自己算压缩量，位置得我们给对）。

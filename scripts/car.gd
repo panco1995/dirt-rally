@@ -98,6 +98,15 @@ var _asphalt_cof := DIRT_FRICTION * ASPHALT_FRICTION_RATIO   ## 生效的柏油�
 ## 零向量 = 没登记过，相机那边退回默认值。
 var driver_eye := Vector3.ZERO
 
+## 方向盘（视觉）：跟着前轮的实际转角转。
+##
+## 由 CarFactory 从车模带进来（见 CarModel.STEERING_WHEEL）：
+## 三个车模的方向盘节点名、倾角都不一样，转轴只能逐车登记，
+## 装的时候就把轴和枢轴一起带过来。
+## 每帧在 _physics_process 里按 GEVP 的 true_steering_amount 更新。
+## 为 null = 这台车没登记方向盘（车模里没认出来）。
+var steering_wheel: SteeringWheelVisual = null
+
 
 ## 轮胎摩擦倍率（1.0 = 泥土基准）。难度档靠它换轮胎。
 var grip: float:
@@ -149,6 +158,13 @@ func _physics_process(delta: float) -> void:
 	# GEVP 的物理先算完，玩法层再读它的状态。
 	super._physics_process(delta)
 
+	# 方向盘：跟着前轮的实际转角转。
+	#
+	# 放在 super **之后** —— true_steering_amount 是 GEVP 在 super 里更新的，
+	# 放在前面读到的是上一帧的值，方向盘会慢半拍。
+	if steering_wheel != null:
+		steering_wheel.set_angle(_steering_visual_angle())
+
 	# 车身侧滑角：车体坐标系里速度方向与车头方向的夹角。
 	#
 	# GEVP 的 local_velocity 是**车体坐标**下的速度（前进方向是 -Z），
@@ -194,6 +210,20 @@ func _physics_process(delta: float) -> void:
 	# 这几帧里车已经顺着坡开始滚了 → 永远等不到「停稳」→ 比赛结束时车溜坡。
 	if auto_park and not _parked and linear_velocity.length() < 0.6:
 		park()
+
+
+## 方向盘的视觉转角（弧度，正 = 左转）。
+##
+## 用**前轮实际转角**（true_steering_amount），不用原始输入：
+##   GEVP 会按车速放慢转向速度，打滑时还会把方向收一点，
+##   前轮真的转了多少方向盘就该转多少 —— 两边对不上最假。
+##
+## 按 max_steering_angle 归一化再乘视觉最大角：
+##   四套调教的 max_steering_angle 差很多（街机 0.698 rad / 漂移 1.2 / 越野 0.5），
+##   不归一化的话同一个「打死」在越野车上会转成一整圈。
+func _steering_visual_angle() -> float:
+	var max_a := maxf(max_steering_angle, 0.05)
+	return clampf(true_steering_amount / max_a, -1.0, 1.0) * SteeringWheelVisual.MAX_ANGLE
 
 
 ## 读玩家输入 → 写 GEVP 原生输入量。
@@ -331,6 +361,10 @@ func set_body_visible(v: bool) -> void:
 		for c in body.get_children():
 			if c is VisualInstance3D:
 				(c as VisualInstance3D).visible = v
+	# 方向盘在 Body 容器里，但它自己是个容器节点（不是 VisualInstance3D），
+	# 所以上面那圈遍历藏不到它，得单独说一声。
+	if steering_wheel != null:
+		steering_wheel.set_parts_visible(v)
 	for w in wheel_array:
 		if w.wheel_node == null:
 			continue
@@ -402,6 +436,10 @@ func reset_to_basis(pos: Vector3, basis_m: Basis) -> void:
 	brake_input = 0.0
 	steering_input = 0.0
 	handbrake_input = 0.0
+	# 方向盘也要归零 —— 不然复位之后方向盘还歪着，
+	# 直到下一帧物理跑起来才自己转回去（那一帧的画面是错的）。
+	if steering_wheel != null:
+		steering_wheel.set_angle(0.0)
 	_sync_wheel_state()
 
 
