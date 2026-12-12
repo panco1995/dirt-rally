@@ -79,6 +79,23 @@ func _initialize() -> void:
 	_check(ui_missing.is_empty(), "菜单与比赛事件的 21 个素材都载得进来%s" % (
 		"" if ui_missing.is_empty() else "（缺 %s）" % ", ".join(ui_missing)))
 
+	# ---- 背景音乐 ----
+	var bgm_missing: Array = []
+	for p in [BgmPlayer.MENU_TRACK] + BgmPlayer.RACE_TRACKS:
+		if load(p) as AudioStream == null:
+			bgm_missing.append(str(p).get_file())
+	_check(bgm_missing.is_empty(), "4 首 BGM 都载得进来%s" % (
+		"" if bgm_missing.is_empty() else "（缺 %s）" % ", ".join(bgm_missing)))
+	# 换歌不能接着重复同一首
+	var repeat := 0
+	var n := BgmPlayer.RACE_TRACKS.size()
+	for cur in range(n):
+		for i in 30:
+			if BgmPlayer.pick_next_index(cur, n) == cur:
+				repeat += 1
+	_check(n >= 2, "比赛 BGM 有 %d 首（至少两首才谈得上不重复）" % n)
+	_check(repeat == 0, "BGM 换歌不会接着重复同一首（90 次抽样里重复 %d 次）" % repeat)
+
 	# 音效池真的能放出声：放一个音，看有没有播放器在响
 	var pool := SfxPool.new()
 	pool.name = "SfxPoolProbe"

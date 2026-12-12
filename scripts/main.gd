@@ -99,6 +99,8 @@ var _fade_t := 0.0
 var _gate_highlight := -1
 var audio: EngineAudio
 var sfx: AudioFx
+## 背景音乐（菜单 / 比赛）。拆世界时它要活下来 —— 回到菜单还要接着放
+var bgm: BgmPlayer
 var _last_checkpoint := Vector3.ZERO
 var _last_yaw := 0.0
 var _player_progress := 0.0
@@ -162,6 +164,10 @@ var _paint_rng := RandomNumberGenerator.new()  ## AI 车随机漆色用的随机
 func _ready() -> void:
 	_parse_cmdline()
 	_apply_window_title()
+	# 背景音乐先起来：菜单一开就要有音乐
+	bgm = BgmPlayer.new()
+	bgm.name = "BgmPlayer"
+	add_child(bgm)
 	# 窗口尺寸 / 显示模式先套上：主菜单是在世界建好之前就弹出来的，
 	# 等 _build_environment() 才套的话，窗口会先以默认尺寸闪一下。
 	GraphicsSettings.apply_window()
@@ -184,6 +190,8 @@ func _setup_menu() -> void:
 	layer.layer = 20
 	add_child(layer)
 	_menu_layer = layer
+	if bgm:
+		bgm.play_menu()
 	_menu = GameMenu.new()
 	_menu.name = "GameMenu"
 	layer.add_child(_menu)
@@ -492,6 +500,8 @@ func _on_pause_action(action: int) -> void:
 ## 返回主菜单：把整个世界拆掉，主菜单重新露出来
 func _return_to_main_menu() -> void:
 	_teardown_world()
+	if bgm:
+		bgm.play_menu()
 	# 回主菜单了，鼠标还给玩家（主菜单里有按钮要点）
 	_release_mouse()
 	if _menu:
@@ -535,6 +545,9 @@ func _teardown_world() -> void:
 	_shutdown_terrain()
 	for c in get_children():
 		if _menu_layer != null and c == _menu_layer:
+			continue
+		# 背景音乐要活过拆世界：回主菜单时它还得接着放
+		if bgm != null and c == bgm:
 			continue
 		c.queue_free()
 	# 引用全部作废：这些节点这一帧之后才真正释放，
@@ -1671,6 +1684,8 @@ func _make_race() -> void:
 
 
 func _start_race() -> void:
+	if bgm:
+		bgm.play_race()
 	player.throttle_input = 0.0
 	player.brake_input = 0.0
 	player.steering_input = 0.0

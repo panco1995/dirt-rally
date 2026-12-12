@@ -1019,7 +1019,11 @@ CPU 每帧只写新增的那几块。整场胎痕是一个 MultiMesh，一个 dr
 - **车辆事件**：换挡（只在两个前进挡之间换挡时响，挂倒挡不响）、收油泄压、
   开赛点火（垫在倒计时底下）、翻车 / 复位提示
   - 收油泄压看的是**踏板**（`throttle_input`）不是平滑过的 `throttle_amount`：
-    换挡时 GEVP 会把后者直接砍到 0，用它会把每次换挡都当成收油
+	换挡时 GEVP 会把后者直接砍到 0，用它会把每次换挡都当成收油
+- **背景音乐**：`scripts/bgm_player.gd` —— 菜单一首（`bgm_menu_synthwave`，素材的
+  `.import` 里 `loop=true`，无缝循环），比赛三首随机轮播（dnb / electro / techno），
+  一首放完切到**没在放的那首**（挑法抽成纯函数 `pick_next_index`，门禁验「不重复」）
+  - 这 4 首 BGM 的来源 / 授权还没确认，商用前得补上（音效包那两套是可商用免署名的）
 - 循环点写在素材的 `.import` 里（`edit/loop_begin` / `edit/loop_end`），
   是离线按波形互相关量出来的；门禁 `make test_audio` 会核对这些循环点
 
@@ -1287,6 +1291,7 @@ scripts/
   audio_fx.gd           胎噪 / 撞击 / 过检查点音 / 换挡 / 收油泄压
   engine_audio.gd       引擎（两层循环按转速交叉淡化）
   sfx_pool.gd           一次性音效的播放器池（菜单 / 比赛事件 / 车辆事件）
+  bgm_player.gd         背景音乐（菜单循环 / 比赛三首随机轮播）
   tire_marks.gd         胎痕（GPU 褪色）
   game_input.gd         输入动作注册（autoload）
   ui/                   菜单 / 预览面板 / 加载页 / 主题
