@@ -35,7 +35,7 @@ const EXPECT_BUTTONS := {
 	# CAR / MAP 页的按钮数 = 各自的条目数（列表里没有「返回」）。
 	# 不写成常量：每加一辆车 / 一张地图都得回来改这里的数字，改漏了就是假红。
 	# 真正的期望值来自 GameMenu.CARS / GameMenu.MAPS，见 _check_button_counts()。
-	GameMenu.Page.SETTINGS: 6,    ## Controls / Difficulty / Language / Graphics / Camera / Back
+	GameMenu.Page.SETTINGS: 7,    ## Controls / Difficulty / Language / Graphics / Camera / Audio / Back
 	GameMenu.Page.DIFFICULTY: 4,  ## Easy / Normal / Hard / Back
 	GameMenu.Page.LANGUAGE: 4,    ## English / 中文 / 日本語 / Back
 }
@@ -267,13 +267,14 @@ func _check_option_labels() -> void:
 func _check_pages_exist() -> void:
 	var expect := [GameMenu.Page.MAIN, GameMenu.Page.MODE, GameMenu.Page.CAR, GameMenu.Page.MAP,
 		GameMenu.Page.SETTINGS, GameMenu.Page.CONTROLS, GameMenu.Page.DIFFICULTY,
-			GameMenu.Page.GRAPHICS, GameMenu.Page.CAMERA, GameMenu.Page.LANGUAGE]
+			GameMenu.Page.GRAPHICS, GameMenu.Page.CAMERA, GameMenu.Page.AUDIO,
+			GameMenu.Page.LANGUAGE]
 	var missing: Array[int] = []
 	for p in expect:
 		if not _menu._pages.has(p):
 			missing.append(p)
 	if missing.is_empty():
-		_ok("十个页面都建出来了（主菜单/模式/选车/选地图/设置/控制/难度/图形/视角/语言）")
+		_ok("十一个页面都建出来了（主菜单/模式/选车/选地图/设置/控制/难度/图形/视角/音频/语言）")
 	else:
 		_fail("缺页面: %s" % str(missing))
 
@@ -330,7 +331,17 @@ func _check_button_counts() -> void:
 	if look_got != look_want:
 		_fail("视角页应有 %d 个按钮（= 选项数 + 恢复默认 + 返回），实际 %d" % [look_want, look_got])
 		return
-	_ok("各页按钮数量都对（选车页 = CARS 的 %d 项，地图页 = MAPS 的 %d 项，图形页 / 视角页 = 选项数 + 2，子页末尾各带一个「返回」）" % [car_want, map_want])
+	# 音频页单独比：音量滑条**不是 Button**，所以按钮只有「恢复默认 + 返回」两个；
+	# 滑条的数量另查（= AudioSettings 的选项数）。
+	var audio_got := _btns(GameMenu.Page.AUDIO).size()
+	if audio_got != 2:
+		_fail("音频页应有 2 个按钮（恢复默认 + 返回），实际 %d" % audio_got)
+		return
+	var sliders := _menu._audio_sliders.size()
+	if sliders != AudioSettings.count():
+		_fail("音频页应有 %d 个音量滑条，实际 %d" % [AudioSettings.count(), sliders])
+		return
+	_ok("各页按钮数量都对（选车页 = CARS 的 %d 项，地图页 = MAPS 的 %d 项，图形页 / 视角页 = 选项数 + 2，音频页 = 2 个按钮 + %d 个滑条，子页末尾各带一个「返回」）" % [car_want, map_want, sliders])
 
 
 func _check_main_items() -> void:

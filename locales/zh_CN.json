@@ -13,6 +13,7 @@
   "menu.difficulty": "难度",
   "menu.graphics": "图形",
   "menu.camera": "视角",
+  "menu.audio": "音频",
   "menu.language": "语言",
   "menu.loading": "加载中…",
   "menu.reset_keys": "恢复默认按键",
@@ -155,5 +156,11 @@
   "look.sens_normal": "适中",
   "look.sens_fast": "快",
   "look.sens_very_fast": "很快",
-  "look.reset": "恢复默认"
+  "look.reset": "恢复默认",
+  "audio.master": "主音量",
+  "audio.music": "音乐",
+  "audio.engine": "引擎",
+  "audio.vehicle": "车辆",
+  "audio.sfx": "音效",
+  "audio.reset": "恢复默认"
 }

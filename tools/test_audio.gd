@@ -8,9 +8,10 @@ extends SceneTree
 ##   2. 引擎交叉淡化（纯函数）：低转纯怠速层、高转纯高转层；两层等功率；
 ##      基频随转速单调上升；两层的 pitch_scale 都不超过 4 倍
 ##   3. 静态映射：侧滑角 → 胎噪音量 必须命中 0°/-60dB、8°/-20dB、30°/-13dB
-##   4. 实车：直行时侧滑角 < 3°（胎噪静音），手刹甩尾时侧滑角 > 20°（胎噪 ≥ -20dB）
-##   5. **胎噪不能盖住引擎**：满油门甩尾时胎噪必须比引擎低 3 dB 以上
-##   6. 撞击：撞墙必须触发 impact 信号、强度 > 0.3、且撞击音真的播了
+##   4. **音频设置**：音量 → 分贝的映射、写盘、每一档真的落到播放器上
+##   5. 实车：直行时侧滑角 < 3°（胎噪静音），手刹甩尾时侧滑角 > 20°（胎噪 ≥ -20dB）
+##   6. **胎噪不能盖住引擎**：满油门甩尾时胎噪必须比引擎低 3 dB 以上
+##   7. 撞击：撞墙必须触发 impact 信号、强度 > 0.3、且撞击音真的播了
 ##
 ## 退出码：失败时 quit(1)，CI 靠它判红（Godot 的 quit() 默认返回 0）。
 ## 音效层的故障是「静默」的 —— 循环点错了、映射曲线错了、撞击音不播，游戏不会报错，
@@ -235,8 +236,170 @@ func _initialize() -> void:
 	_car.impact.connect(_on_impact)
 	_car.impact.connect(_fx.play_impact)
 
+	# ---- 音频设置 ----
+	await _check_audio_settings()
+
 	print("")
-	print("=== 4~6. 实车行为 ===")
+	print("=== 5~7. 实车行为 ===")
+
+
+## 音频设置的门禁。
+##
+## 这些东西坏掉的时候游戏**一声不吭**：菜单里滑条拖到底了，
+## 游戏里的引擎还是那么响；或者改完的音量下次启动又变回去。
+## 玩家只会当成「这设置没用」，所以必须靠门禁拦。
+##
+## 量播放器用**差值法**：同一个播放器把某一档从 100% 调到 50%，
+## 音量应该正好低 12 dB。差值法不用跟混音基准纠缠 ——
+## 绝对值要算引擎的 TRIM / 胎噪的让路，差值只测「设置 → 声音」这一段。
+##
+## ⚠️ 这里会写玩家的 settings.cfg（改音量 → 读回 → 改回去）。
+## 中途崩了的话玩家的音量会留在测试值上，下次进游戏再调回来就行。
+func _check_audio_settings() -> void:
+	print("")
+	print("=== 4. 音频设置 ===")
+	# 快照：门禁不能把玩家自己设的音量留在别处
+	var saved := AudioSettings.values()
+
+	# ---- 音量 → 分贝 ----
+	_check(is_equal_approx(AudioSettings.db_of(1.0), 0.0),
+		"音量 100%% → %.2f dB（期望 0：默认值不能改原来的混音）" % AudioSettings.db_of(1.0))
+	_check(is_equal_approx(AudioSettings.db_of(0.5), -12.0412),
+		"音量 50%% → %.2f dB（期望 -12.04，v² 曲线）" % AudioSettings.db_of(0.5))
+	_check(AudioSettings.db_of(0.0) <= -60.0,
+		"音量 0%% → %.1f dB（静默档，不是 -inf）" % AudioSettings.db_of(0.0))
+
+	# ---- 写盘 / 读回 ----
+	AudioSettings.set_value(AudioSettings.Cat.MUSIC, 0.5)
+	var on_disk := float(GameSettings.load_config().get_value("audio", "music", -1.0))
+	_check(is_equal_approx(on_disk, 0.5),
+		"改音量会写盘（盘上 music = %.2f）" % on_disk)
+	_check(is_equal_approx(AudioSettings.value_of(AudioSettings.Cat.MUSIC), 0.5),
+		"内存缓存跟着更新（音频节点每帧读的是它）")
+
+	# ---- 总音量加到每个分项上 ----
+	AudioSettings.set_value(AudioSettings.Cat.MASTER, 0.5)
+	var both := AudioSettings.total_db(AudioSettings.Cat.MUSIC)
+	_check(is_equal_approx(both, AudioSettings.db_of(0.5) * 2.0),
+		"总音量会加到每个分项上（总音量 50%% + 音乐 50%% = %.2f dB）" % both)
+	AudioSettings.set_value(AudioSettings.Cat.MASTER, 1.0)
+
+	# ---- 音效池：分项落到播放器上 ----
+	AudioSettings.set_value(AudioSettings.Cat.SFX, 1.0)
+	var pool_a := SfxPool.new()
+	pool_a.name = "SfxProbeA"
+	root.add_child(pool_a)
+	await process_frame
+	pool_a.play(SfxPool.CLICK, -10.0)
+	var sfx_hi := _pool_volume(pool_a)
+	AudioSettings.set_value(AudioSettings.Cat.SFX, 0.5)
+	var pool_b := SfxPool.new()
+	pool_b.name = "SfxProbeB"
+	root.add_child(pool_b)
+	await process_frame
+	pool_b.play(SfxPool.CLICK, -10.0)
+	var sfx_lo := _pool_volume(pool_b)
+	_check(absf((sfx_lo - sfx_hi) - (-12.0412)) < 0.05,
+		"音效池的音量跟着「音效」这一档走（100%% %.2f dB → 50%% %.2f dB，差 %.2f dB）"
+			% [sfx_hi, sfx_lo, sfx_lo - sfx_hi])
+	pool_a.queue_free()
+	pool_b.queue_free()
+
+	# ---- 同一个池子换个类别，音量跟着换 ----
+	AudioSettings.set_value(AudioSettings.Cat.VEHICLE, 0.5)
+	var pool_c := SfxPool.new()
+	pool_c.name = "SfxProbeC"
+	pool_c.category = AudioSettings.Cat.VEHICLE
+	root.add_child(pool_c)
+	await process_frame
+	pool_c.play(SfxPool.CLICK, -10.0)
+	var veh := _pool_volume(pool_c)
+	AudioSettings.set_value(AudioSettings.Cat.VEHICLE, 1.0)
+	var pool_d := SfxPool.new()
+	pool_d.name = "SfxProbeD"
+	pool_d.category = AudioSettings.Cat.VEHICLE
+	root.add_child(pool_d)
+	await process_frame
+	pool_d.play(SfxPool.CLICK, -10.0)
+	var veh_hi := _pool_volume(pool_d)
+	_check(absf((veh - veh_hi) - (-12.0412)) < 0.05,
+		"车辆那一档只影响车辆的声音（100%% %.2f dB → 50%% %.2f dB，差 %.2f dB）"
+			% [veh_hi, veh, veh - veh_hi])
+	pool_c.queue_free()
+	pool_d.queue_free()
+
+	# ---- BGM：音乐这一档落到播放器上 ----
+	var bgm := BgmPlayer.new()
+	bgm.name = "BgmProbe"
+	root.add_child(bgm)
+	await process_frame
+	AudioSettings.set_value(AudioSettings.Cat.MUSIC, 1.0)
+	bgm.play_menu()
+	for i in 240:
+		bgm._process(1.0 / 60.0)
+	var bgm_hi := bgm._player.volume_db
+	AudioSettings.set_value(AudioSettings.Cat.MUSIC, 0.5)
+	for i in 240:
+		bgm._process(1.0 / 60.0)
+	var bgm_lo := bgm._player.volume_db
+	_check(absf((bgm_lo - bgm_hi) - (-12.0412)) < 0.05,
+		"BGM 的音量跟着「音乐」这一档走（100%% %.2f dB → 50%% %.2f dB，差 %.2f dB）"
+			% [bgm_hi, bgm_lo, bgm_lo - bgm_hi])
+
+	# ---- 引擎：引擎这一档落到播放器上 ----
+	AudioSettings.set_value(AudioSettings.Cat.ENGINE, 1.0)
+	for i in 240:
+		_eng._process(1.0 / 60.0)
+	var eng_hi := _eng._idle.volume_db
+	AudioSettings.set_value(AudioSettings.Cat.ENGINE, 0.5)
+	for i in 240:
+		_eng._process(1.0 / 60.0)
+	var eng_lo := _eng._idle.volume_db
+	_check(absf((eng_lo - eng_hi) - (-12.0412)) < 0.05,
+		"引擎的音量跟着「引擎」这一档走（100%% %.2f dB → 50%% %.2f dB，差 %.2f dB）"
+			% [eng_hi, eng_lo, eng_lo - eng_hi])
+
+	# ---- 胎噪 / 过门：车辆这一档落到播放器上 ----
+	AudioSettings.set_value(AudioSettings.Cat.VEHICLE, 1.0)
+	for i in 240:
+		_fx._process(1.0 / 60.0)
+	var skid_hi := _fx._skid.volume_db - _fx._cur_skid_db
+	var gate_hi := _fx._gate.volume_db
+	AudioSettings.set_value(AudioSettings.Cat.VEHICLE, 0.5)
+	for i in 240:
+		_fx._process(1.0 / 60.0)
+	var skid_lo := _fx._skid.volume_db - _fx._cur_skid_db
+	var gate_lo := _fx._gate.volume_db
+	_check(absf((skid_lo - skid_hi) - (-12.0412)) < 0.05,
+		"胎噪跟着「车辆」这一档走（100%% %.2f dB → 50%% %.2f dB，差 %.2f dB）"
+			% [skid_hi, skid_lo, skid_lo - skid_hi])
+	_check(absf((gate_lo - gate_hi) - (-12.0412)) < 0.05,
+		"过门音跟着「车辆」这一档走（100%% %.2f dB → 50%% %.2f dB，差 %.2f dB）"
+			% [gate_hi, gate_lo, gate_lo - gate_hi])
+
+	# ---- 恢复默认 ----
+	AudioSettings.reset_all()
+	var all_one := true
+	for v in AudioSettings.values():
+		if not is_equal_approx(float(v), 1.0):
+			all_one = false
+	_check(all_one, "「恢复默认」把五项全回 100%")
+
+	# ---- 还原玩家自己的设置 ----
+	for i in AudioSettings.count():
+		AudioSettings.set_value(i, float(saved[i]))
+	bgm.queue_free()
+
+
+## 池子里刚放的那个音的音量。
+##
+## 只在**新建的池子**上用：池子里的播放器轮着用，
+## 放过几次之后好几个播放器都留着流，就分不清哪个是刚放的了。
+func _pool_volume(pool: SfxPool) -> float:
+	for p in pool.get_children():
+		if p is AudioStreamPlayer and (p as AudioStreamPlayer).stream != null:
+			return (p as AudioStreamPlayer).volume_db
+	return -999.0
 
 
 func _check_stream(label: String, path: String) -> void:

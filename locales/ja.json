@@ -13,6 +13,7 @@
   "menu.difficulty": "難易度",
   "menu.graphics": "グラフィック",
   "menu.camera": "カメラ",
+  "menu.audio": "オーディオ",
   "menu.language": "言語",
   "menu.loading": "読み込み…",
   "menu.reset_keys": "キーの既定値に戻す",
@@ -155,5 +156,11 @@
   "look.sens_normal": "標準",
   "look.sens_fast": "速い",
   "look.sens_very_fast": "とても速い",
-  "look.reset": "デフォルトに戻す"
+  "look.reset": "デフォルトに戻す",
+  "audio.master": "マスター音量",
+  "audio.music": "音楽",
+  "audio.engine": "エンジン",
+  "audio.vehicle": "車両",
+  "audio.sfx": "効果音",
+  "audio.reset": "デフォルトに戻す"
 }

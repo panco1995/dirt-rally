@@ -152,3 +152,54 @@ static func make_option_button(text: String, width: float, font_size: int = 26,
 			sb.set_content_margin_all(pad)
 			b.add_theme_stylebox_override(str(sname), sb)
 	return b
+
+
+## 音量滑条：暗色轨道 + 橙色已填充段 + 橙色圆点滑块。
+##
+## 默认主题的滑条是灰蓝色的，跟菜单的橙 / 黑配色不搭，
+## 所以轨道和滑块都画成菜单自己的样子。
+##
+## 轨道厚度由 "slider" 这个 StyleBoxFlat 的内容边距决定（上下各 3 px = 6 px 粗）。
+static func make_volume_slider(width: float) -> HSlider:
+	var s := HSlider.new()
+	s.min_value = 0.0
+	s.max_value = 100.0
+	s.step = 1.0
+	s.custom_minimum_size = Vector2(width, 26.0)
+	s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	s.focus_mode = Control.FOCUS_ALL
+
+	var track := StyleBoxFlat.new()
+	track.bg_color = Color(1.0, 1.0, 1.0, 0.12)
+	track.set_content_margin_all(3)
+	track.set_corner_radius_all(3)
+	s.add_theme_stylebox_override("slider", track)
+
+	# 已填充的那一段（滑块左边）用强调色
+	var area := track.duplicate() as StyleBoxFlat
+	area.bg_color = Color(ACCENT.r, ACCENT.g, ACCENT.b, 0.55)
+	s.add_theme_stylebox_override("grabber_area", area)
+	s.add_theme_stylebox_override("grabber_area_highlight", area)
+
+	var dot := _make_dot_texture()
+	s.add_theme_icon_override("grabber", dot)
+	s.add_theme_icon_override("grabber_highlight", dot)
+	return s
+
+
+## 滑块上的橙色圆点（16×16）。
+##
+## 用代码画而不是找素材：就一个圆点，程序画一张贴图比塞一个 png 进来省事。
+static func _make_dot_texture() -> ImageTexture:
+	var n := 16
+	var img := Image.create_empty(n, n, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.0, 0.0, 0.0, 0.0))
+	var c := (n - 1) * 0.5
+	for y in n:
+		for x in n:
+			var d := Vector2(x - c, y - c).length()
+			if d <= 6.0:
+				img.set_pixel(x, y, ACCENT)
+			elif d <= 7.0:
+				img.set_pixel(x, y, Color(1.0, 1.0, 1.0, 0.45))
+	return ImageTexture.create_from_image(img)

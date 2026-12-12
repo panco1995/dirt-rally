@@ -51,7 +51,7 @@ var mode: Mode = Mode.MAIN
 ## Esc 能不能打开暂停菜单。主菜单还开着 / 世界还在加载的时候不行。
 var can_open := false
 
-enum Page { MAIN, MODE, CAR, MAP, SETTINGS, CONTROLS, DIFFICULTY, GRAPHICS, CAMERA, LANGUAGE, PAUSE, RESULT }
+enum Page { MAIN, MODE, CAR, MAP, SETTINGS, CONTROLS, DIFFICULTY, GRAPHICS, CAMERA, AUDIO, LANGUAGE, PAUSE, RESULT }
 
 ## 一个动作有几个绑定槽位（= 控制页表格里的「绑定1 / 绑定2」两列）
 const BIND_SLOTS := 2
@@ -180,6 +180,15 @@ var _graphics_value_buttons: Array[Button] = []
 var _graphics_name_labels: Array[Label] = []
 var _look_value_buttons: Array[Button] = []
 var _look_name_labels: Array[Label] = []
+## 音频页：五个音量滑条（按下标对应 AudioSettings.OPTIONS）+ 右边的百分比 + 左边的名字
+var _audio_sliders: Array[HSlider] = []
+var _audio_value_labels: Array[Label] = []
+var _audio_name_labels: Array[Label] = []
+## 每一页可聚焦的控件（顺序 = 视觉顺序）：Page -> Array[Control]。
+##
+## 为什么要单独一份：音量页的滑条**不是 Button**，
+## 只按 Button 走的话键盘玩家按 ↓ 会直接跳过所有滑条 —— 永远调不了音量。
+var _focusables: Dictionary = {}
 ## 分组小标题（选车页预览面板底部的「引擎调教」那行）：语言切换时要跟着刷文字
 var _group_labels: Array[Label] = []
 ## 引擎调教的按钮（排在选车页右侧预览面板的底部一行，不在 _buttons 表里）
@@ -354,11 +363,13 @@ func _build_ui() -> void:
 		{"key": "menu.language", "enabled": true, "cb": func(): _push(Page.LANGUAGE)},
 		{"key": "menu.graphics", "enabled": true, "cb": func(): _push(Page.GRAPHICS)},
 		{"key": "menu.camera", "enabled": true, "cb": func(): _push(Page.CAMERA)},
+		{"key": "menu.audio", "enabled": true, "cb": func(): _push(Page.AUDIO)},
 	])
 	_build_page(Page.CONTROLS, "menu.controls", [], false, true)
 	_build_page(Page.DIFFICULTY, "menu.difficulty", [])
 	_build_page(Page.GRAPHICS, "menu.graphics", [])
 	_build_page(Page.CAMERA, "menu.camera", [])
+	_build_page(Page.AUDIO, "menu.audio", [])
 	_build_page(Page.LANGUAGE, "menu.language", [])
 
 	# 暂停页只有暂停菜单用得上，主菜单里不建（省一份没人会看的控件）
@@ -498,10 +509,10 @@ func _build_page(page: int, page_title: String, options: Array, big: bool = fals
 		host.add_child(rows)
 		_rows_items[page] = rows
 		items_host = rows
-	elif page == Page.GRAPHICS or page == Page.CAMERA:
-		# 图形页 / 视角页：两列网格 —— 左边是设置项名字，右边是「当前值」按钮。
-		# 这一页**不整块重建**（难度页那种）：
-		# 重建会把按钮全换掉，焦点跟着丢，玩家连点两下就发现方向键失灵了。
+	elif page == Page.GRAPHICS or page == Page.CAMERA or page == Page.AUDIO:
+		# 图形页 / 视角页 / 音频页：内容摆成网格，不整块重建
+		# （难度页那种：重建会把按钮全换掉，焦点跟着丢，
+		#  玩家连点两下就发现方向键失灵了）。
 		var rows := VBoxContainer.new()
 		rows.add_theme_constant_override("separation", 6)
 		host.add_child(rows)
@@ -509,8 +520,10 @@ func _build_page(page: int, page_title: String, options: Array, big: bool = fals
 		items_host = rows
 		if page == Page.GRAPHICS:
 			_build_graphics_rows(rows, list)
-		else:
+		elif page == Page.CAMERA:
 			_build_look_rows(rows, list)
+		else:
+			_build_audio_rows(rows, list)
 
 	for o in options:
 		var b := _make_option_button(o)
@@ -532,6 +545,17 @@ func _build_page(page: int, page_title: String, options: Array, big: bool = fals
 		host.add_child(back)
 		list.append(back)
 		_back_buttons[page] = back
+
+	# 键盘导航用的顺序：滑条在前，按钮在后。
+	# 音量页的滑条不是 Button —— 只按 Button 走的话，
+	# 键盘玩家按 ↓ 会直接跳过所有滑条，永远调不了音量。
+	var focus_list: Array = []
+	if page == Page.AUDIO:
+		for s in _audio_sliders:
+			focus_list.append(s)
+	for b in list:
+		focus_list.append(b)
+	_focusables[page] = focus_list
 
 	_pages[page] = host
 	_buttons[page] = list
@@ -746,6 +770,8 @@ func _refresh_dynamic(page: int) -> void:
 		_refresh_graphics_values()
 	elif page == Page.CAMERA:
 		_refresh_look_values()
+	elif page == Page.AUDIO:
+		_refresh_audio_values()
 	elif page == Page.LANGUAGE:
 		_rebuild_language()
 
@@ -857,25 +883,42 @@ func _refresh_texts() -> void:
 ## 注意 Godot 的方向键导航**只在已经有焦点时**才工作：
 ## 焦点为空时按 ↓ 什么都不会发生（实测），所以得手动把焦点放上去。
 func _focus_edge(page: int, from_end: bool) -> void:
-	var btns: Array = _buttons.get(page, [])
-	var n := btns.size()
+	var items: Array = _focusables.get(page, [])
+	if items.is_empty():
+		items = _buttons.get(page, [])
+	var n := items.size()
 	for k in n:
 		var i := (n - 1 - k) if from_end else k
-		var b := btns[i] as Button
-		if b != null and not b.disabled:
-			b.grab_focus()
-			return
+		var c := items[i] as Control
+		if c == null or not is_instance_valid(c):
+			continue
+		if c.focus_mode == Control.FOCUS_NONE:
+			continue
+		if c is Button and (c as Button).disabled:
+			continue
+		c.grab_focus()
+		return
 
 
 ## 触发这一页第一个可用按钮（相当于「焦点在第一项 + 按下 Enter」）。
 ##
 ## 页面不再自动聚焦，所以「打开菜单直接按 Enter」这条路得自己接上，
 ## 否则键盘玩家连主菜单都出不去。
+##
+## 音量页第一个能聚焦的不是按钮而是滑条：那就给滑条焦点 ——
+## 按 Enter 至少能把焦点带进来（再按 ← → 就能调音量）。
 func _activate_first(page: int) -> void:
-	var btns: Array = _buttons.get(page, [])
-	for b in btns:
-		if b is Button and not (b as Button).disabled:
-			(b as Button).pressed.emit()
+	var items: Array = _focusables.get(page, [])
+	if items.is_empty():
+		items = _buttons.get(page, [])
+	for c in items:
+		if c is Button:
+			if not (c as Button).disabled:
+				(c as Button).pressed.emit()
+				return
+			continue
+		if c is Control and (c as Control).focus_mode != Control.FOCUS_NONE:
+			(c as Control).grab_focus()
 			return
 
 
@@ -1487,6 +1530,103 @@ func _refresh_look_values() -> void:
 			lbl.text = I18n.t(str(lbl.get_meta("i18n_key", "")))
 
 
+# ---------------------------------------------------------------- 音频页
+
+## 音频页的行：左边设置项名字，右边音量滑条 + 百分比。
+##
+## 音量用滑条而不是「点一下切一档」：音量本来就是连续量，
+## 分档切（0 / 25 / 50 / 75 / 100）调不出「稍微小声一点」这种需求。
+##
+## 滑条**不整块重建**（重建会丢焦点，玩家连点两下就发现方向键失灵了）。
+func _build_audio_rows(rows: VBoxContainer, list: Array[Button]) -> void:
+	var grid := GridContainer.new()
+	grid.columns = 3
+	grid.add_theme_constant_override("h_separation", 12)
+	grid.add_theme_constant_override("v_separation", 8)
+	grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	rows.add_child(grid)
+
+	for i in AudioSettings.count():
+		var key := AudioSettings.label_key(i)
+		var name_label := Label.new()
+		name_label.set_meta("i18n_key", key)
+		name_label.text = I18n.t(key)
+		name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		name_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		name_label.add_theme_font_size_override("font_size", 20)
+		name_label.add_theme_color_override("font_color", MenuTheme.TEXT_DIM)
+		name_label.custom_minimum_size = Vector2(170, 0)
+		grid.add_child(name_label)
+		_audio_name_labels.append(name_label)
+
+		var slider := MenuTheme.make_volume_slider(220.0)
+		slider.value = AudioSettings.value_of(i) * 100.0
+		slider.value_changed.connect(_on_audio_value.bind(i))
+		slider.drag_ended.connect(_on_audio_drag_ended)
+		grid.add_child(slider)
+		_audio_sliders.append(slider)
+
+		var val := Label.new()
+		val.text = "%d%%" % int(round(slider.value))
+		val.add_theme_font_size_override("font_size", 18)
+		val.add_theme_color_override("font_color", TEXT)
+		val.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		val.custom_minimum_size = Vector2(56, 0)
+		grid.add_child(val)
+		_audio_value_labels.append(val)
+
+	var reset := _make_option_button({
+		"key": "audio.reset", "enabled": true,
+		"width": CONTENT_WIDTH, "font_size": 20, "row_height": 36, "pad": 4,
+		"cb": _reset_audio,
+	})
+	rows.add_child(reset)
+	list.append(reset)
+
+
+## 滑条动了：写盘 + 立刻生效。
+##
+## 不用发信号通知谁 —— 四个音量节点（BGM / 引擎 / 胎噪 / 音效池）每帧都读一次
+## AudioSettings，这里写进去，下一帧声音就变了。
+func _on_audio_value(value: float, idx: int) -> void:
+	AudioSettings.set_value(idx, value / 100.0)
+	_refresh_audio_values()
+
+
+## 松手时放一声试听，让玩家立刻听到「音效」这一档现在的响度。
+##
+## 音乐那一档在菜单里本来就放着（听得出来）；
+## 引擎 / 车辆那两档菜单里没有声音，放不了试听。
+func _on_audio_drag_ended(_changed: bool) -> void:
+	if _audio != null:
+		_audio.play_role("click")
+
+
+## 「恢复默认」：五项全回 100%。
+func _reset_audio() -> void:
+	AudioSettings.reset_all()
+	_refresh_audio_values()
+
+
+## 把每一项的当前音量刷到滑条和百分比上，左边的名字也按当前语言刷一遍。
+##
+## 用 set_value_no_signal：直接设 value 会又触发 value_changed →
+## 又去写盘 → 又刷一遍，来回打转。
+func _refresh_audio_values() -> void:
+	for i in _audio_sliders.size():
+		var s := _audio_sliders[i]
+		if s == null or not is_instance_valid(s):
+			continue
+		s.set_value_no_signal(AudioSettings.value_of(i) * 100.0)
+		if i < _audio_value_labels.size():
+			var lbl := _audio_value_labels[i]
+			if lbl != null and is_instance_valid(lbl):
+				lbl.text = "%d%%" % int(round(s.value))
+	for name_lbl in _audio_name_labels:
+		if name_lbl != null and is_instance_valid(name_lbl):
+			name_lbl.text = I18n.t(str(name_lbl.get_meta("i18n_key", "")))
+
+
 func _rebuild_difficulty() -> void:
 	var rows := _rows_items[Page.DIFFICULTY] as VBoxContainer
 	# 整块清空重建。先 remove_child 把它从树上摘掉（这样这一帧就不会
@@ -1763,6 +1903,7 @@ func goto_page(page_name: String) -> void:
 		"difficulty": target = Page.DIFFICULTY
 		"graphics": target = Page.GRAPHICS
 		"camera": target = Page.CAMERA
+		"audio": target = Page.AUDIO
 		"language": target = Page.LANGUAGE
 		"pause": target = Page.PAUSE
 	if target < 0:

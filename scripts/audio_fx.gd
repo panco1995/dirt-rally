@@ -106,9 +106,15 @@ var _skid_db := -60.0
 var _skid_pitch := 1.0
 var _cur_skid_db := -60.0
 var _impact_count := 0
+## 车辆这一档的音量增益（分贝）：跟着设置走，平滑逼近。
+## 平滑是必须的 —— 一次降 20 dB 会有「咔」的一声。
+var _gain_db := 0.0
 
 
 func _ready() -> void:
+	# 暂停菜单里也能调「车辆音量」——菜单开着的时候整棵树是冻着的，
+	# 不设 ALWAYS 的话滑条拖了也没反应（_process 不跑，音量刷不到）。
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	_skid = _make_player("Skid", SKID_TEX, -60.0, true)
 	# 撞击音共用同一个流对象（只是多开几个播放器）
 	for i in IMPACT_POOL:
@@ -119,6 +125,9 @@ func _ready() -> void:
 	# 换挡 / 收油泄压的播放器池
 	_sfx = SfxPool.new()
 	_sfx.name = "SfxPool"
+	# 这个池子放的是车辆的声音（换挡 / 泄压 / 喇叭 / 车灯），
+	# 所以它算「车辆」那一档，不跟菜单的点击音混在一起。
+	_sfx.category = AudioSettings.Cat.VEHICLE
 	add_child(_sfx)
 
 
@@ -212,7 +221,7 @@ func play_impact(strength: float) -> void:
 		return
 	var p := _impacts[_impact_index]
 	_impact_index = (_impact_index + 1) % _impacts.size()
-	p.volume_db = db + IMPACT_TRIM_DB
+	p.volume_db = db + IMPACT_TRIM_DB + _gain_db
 	p.pitch_scale = clampf(0.82 + strength * 0.35, 0.8, 1.2)
 	p.play()
 	_impact_count += 1
@@ -245,10 +254,17 @@ func play_light_switch() -> void:
 
 
 func _process(delta: float) -> void:
+	# 车辆这一档的音量：跟着设置走，改完下一帧就生效（不用重开比赛）。
+	_gain_db = lerpf(_gain_db, AudioSettings.total_db(AudioSettings.Cat.VEHICLE),
+		1.0 - exp(-10.0 * delta))
 	if _skid:
 		_cur_skid_db = lerpf(_cur_skid_db, _skid_db, 1.0 - exp(-9.0 * delta))
-		_skid.volume_db = _cur_skid_db + SKID_TRIM_DB
+		_skid.volume_db = _cur_skid_db + SKID_TRIM_DB + _gain_db
 		_skid.pitch_scale = _skid_pitch
+	if _gate:
+		# 过门音是常驻播放器（不是放一次重设一次音量），
+		# 所以它的音量得每帧跟着设置刷。
+		_gate.volume_db = GATE_DB + GATE_TRIM_DB + _gain_db
 
 
 # ---------------------------------------------------------------- 量化验收用

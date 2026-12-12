@@ -24,12 +24,19 @@ const BGM_DB := -15.0
 var _player: AudioStreamPlayer
 var _mode := ""          ## "menu" / "race" / ""（空 = 没在放）
 var _current := -1       ## 当前放的是 RACE_TRACKS 的第几首（-1 = 菜单或没在放）
+## 音乐这一档的音量增益（分贝）：跟着设置走，平滑逼近。
+## 平滑是必须的 —— 一次降 20 dB 会有「咔」的一声。
+var _gain_db := 0.0
 
 
 func _ready() -> void:
+	# 暂停菜单里也能调 BGM 音量 —— 菜单开着的时候整棵树是冻着的，
+	# 不设 ALWAYS 的话滑条拖了也没反应（_process 不跑，音量刷不到）。
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	_gain_db = AudioSettings.total_db(AudioSettings.Cat.MUSIC)
 	_player = AudioStreamPlayer.new()
 	_player.name = "BgmStream"
-	_player.volume_db = BGM_DB
+	_player.volume_db = BGM_DB + _gain_db
 	add_child(_player)
 	_player.finished.connect(_on_finished)
 
@@ -96,8 +103,16 @@ func _play(path: String) -> void:
 		push_error("BGM 素材 %s 载不进来（先跑一次 make import）" % path)
 		return
 	_player.stream = stream
-	_player.volume_db = BGM_DB
+	_player.volume_db = BGM_DB + _gain_db
 	_player.play()
+
+
+## 音乐这一档的音量：跟着设置走，改完下一帧就生效。
+func _process(delta: float) -> void:
+	_gain_db = lerpf(_gain_db, AudioSettings.total_db(AudioSettings.Cat.MUSIC),
+		1.0 - exp(-10.0 * delta))
+	if _player != null:
+		_player.volume_db = BGM_DB + _gain_db
 
 
 func _on_finished() -> void:

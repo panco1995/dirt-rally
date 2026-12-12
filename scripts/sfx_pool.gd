@@ -66,6 +66,12 @@ const ROLES := {
 	"error": [ERROR, -9.0],
 }
 
+## 这一池子里的声音算哪一类音量（AudioSettings.Cat）。
+##
+## 菜单 / HUD 的池子用默认的「音效」（点击、翻页、倒计时、圈数、完赛…）；
+## AudioFx 自己那个池子（换挡 / 泄压 / 喇叭 / 车灯）设成「车辆」。
+var category: int = AudioSettings.Cat.SFX
+
 var _players: Array[AudioStreamPlayer] = []
 var _next := 0
 var _count := 0
@@ -90,7 +96,8 @@ func play(path: String, db: float = -10.0, pitch: float = 1.0) -> void:
 	var p := _players[_next]
 	_next = (_next + 1) % _players.size()
 	p.stream = stream
-	p.volume_db = db
+	# 音量 = 素材档位 + 这一类的音量设置（总音量已经含在 total_db 里）
+	p.volume_db = db + AudioSettings.total_db(category)
 	p.pitch_scale = pitch
 	p.play()
 	_count += 1

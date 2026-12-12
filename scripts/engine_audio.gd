@@ -53,6 +53,9 @@ var _pitch := 0.85
 var _target_pitch := 0.85
 var _target_db := -20.0
 var _cur_db := -20.0
+## 引擎这一档的音量增益（分贝）：跟着设置走，平滑逼近。
+## 跟胎噪分开 —— 有人就想听引擎不想听轮胎。
+var _gain_db := 0.0
 
 
 ## 引擎音量（分贝）：油门越大声，车速越高也越响。
@@ -85,6 +88,9 @@ static func idle_ratio(pitch: float) -> float:
 
 
 func _ready() -> void:
+	# 暂停菜单里也能调「引擎音量」——菜单开着的时候整棵树是冻着的，
+	# 不设 ALWAYS 的话滑条拖了也没反应（_process 不跑，音量刷不到）。
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	_idle = _make_player("EngineIdle", IDLE_TEX)
 	_rev = _make_player("EngineRev", REV_TEX)
 
@@ -149,10 +155,13 @@ func update_engine(speed: float, throttle: float, gear: int = -1) -> void:
 func _process(delta: float) -> void:
 	if _idle == null or _rev == null:
 		return
+	# 引擎这一档的音量：跟着设置走（一次降 20 dB 会咔一声，所以平滑）
+	_gain_db = lerpf(_gain_db, AudioSettings.total_db(AudioSettings.Cat.ENGINE),
+		1.0 - exp(-10.0 * delta))
 	_pitch = lerpf(_pitch, _target_pitch, 1.0 - exp(-8.0 * delta))
 	_cur_db = lerpf(_cur_db, _target_db, 1.0 - exp(-6.0 * delta))
 	var f := fundamental_for(_pitch)
 	_idle.pitch_scale = f / IDLE_F0
 	_rev.pitch_scale = f / REV_F0
-	_idle.volume_db = _cur_db + ENGINE_TRIM_DB + linear_to_db(maxf(idle_ratio(_pitch), MIN_GAIN))
-	_rev.volume_db = _cur_db + ENGINE_TRIM_DB + linear_to_db(maxf(rev_ratio(_pitch), MIN_GAIN))
+	_idle.volume_db = _cur_db + ENGINE_TRIM_DB + linear_to_db(maxf(idle_ratio(_pitch), MIN_GAIN)) + _gain_db
+	_rev.volume_db = _cur_db + ENGINE_TRIM_DB + linear_to_db(maxf(rev_ratio(_pitch), MIN_GAIN)) + _gain_db

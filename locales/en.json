@@ -13,6 +13,7 @@
   "menu.difficulty": "Difficulty",
   "menu.graphics": "Graphics",
   "menu.camera": "Camera",
+  "menu.audio": "Audio",
   "menu.language": "Language",
   "menu.loading": "Loading…",
   "menu.reset_keys": "Reset Keys",
@@ -155,5 +156,11 @@
   "look.sens_normal": "Normal",
   "look.sens_fast": "Fast",
   "look.sens_very_fast": "Very Fast",
-  "look.reset": "Reset to Defaults"
+  "look.reset": "Reset to Defaults",
+  "audio.master": "Master Volume",
+  "audio.music": "Music",
+  "audio.engine": "Engine",
+  "audio.vehicle": "Vehicle",
+  "audio.sfx": "Effects",
+  "audio.reset": "Reset to Defaults"
 }
