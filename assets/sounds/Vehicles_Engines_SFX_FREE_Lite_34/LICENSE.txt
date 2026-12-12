@@ -1,0 +1,4 @@
+LICENSE - Vehicles & Engines SFX Pack (procedurally synthesized)
+You may use these sounds in unlimited commercial and non-commercial projects (games, apps, videos, streams), modified or unmodified, without attribution.
+You may NOT resell or redistribute the sounds as a standalone sound/asset pack.
+All sounds were generated from scratch by DSP synthesis code. No samples, no recordings, no generative-AI audio models. (The synthesis code was written with an AI coding assistant.)

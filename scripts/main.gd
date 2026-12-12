@@ -1641,7 +1641,7 @@ func _build_hud() -> void:
 	audio.name = "EngineAudio"
 	add_child(audio)
 
-	# 车辆音效层：胎噪 / 砂砾滚动 / 撞击
+	# 车辆音效层：胎噪 / 撞击 / 过检查点音
 	sfx = AudioFx.new()
 	sfx.name = "AudioFx"
 	add_child(sfx)
