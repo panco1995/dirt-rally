@@ -23,6 +23,13 @@ extends RayCast3D
 ## 回弹时照样把车掀上天。真正的解法是「只在下沉方向给力」（见 process_suspension）。
 const BUMP_STOP_STIFFNESS := 300.0
 
+## 缓冲块支撑力的**过渡带**（m/s）。
+##
+## 支撑力按「车还在往下沉多少」连续撤除：竖直速度 ≤ −BUMP_STOP_FADE 时全额支撑，
+## 到 0 的过程中线性撤干净。
+## 不用「竖直速度 < 0」这种开关，是因为开关会造出力突变（见 process_suspension）。
+const BUMP_STOP_FADE := 2.0
+
 ## The [Node3D] correlating to this Wheel, which will have its
 ## rotation manipulated to make it spin and rotate.
 ## [br][br]
@@ -70,6 +77,7 @@ var previous_global_position := Vector3.ZERO
 var force_vector := Vector2.ZERO
 var slip_vector := Vector2.ZERO
 var previous_compression := 0.0
+var previous_raw_length := 0.0
 var spring_current_length := 0.0
 var max_spring_length := 0.0
 var antiroll_force := 0.0
@@ -226,8 +234,19 @@ func process_forces(opposite_compression : float, braking : bool, delta : float)
 		return 0.0
 
 func process_suspension(opposite_compression : float, delta : float) -> float:
+	## 未夹紧的悬挂长度（米）：**回程**的速度要用它算。
+	##
+	## 夹紧发生在两头：压穿（< 0）和伸到顶（> max_spring_length）。
+	## 夹紧之后压缩量就是个常数，**速度恒为 0** —— 而「从压穿状态弹回来」
+	## 整段都在压穿区里，于是回程阻尼等于没接：
+	## 悬挂里存的 2.6 kJ 弹簧储能一点都漏不出去，车被弹起来 23 cm。
+	## 所以这里留一份没夹紧的原始长度专供回程算速度。
+	var raw_length := spring_length
 	if is_colliding() and last_collider:
-		spring_current_length = last_collision_point.distance_to(global_position) - tire_radius
+		raw_length = last_collision_point.distance_to(global_position) - tire_radius
+
+	if is_colliding() and last_collider:
+		spring_current_length = raw_length
 	else:
 		spring_current_length = spring_length
 	
@@ -248,8 +267,24 @@ func process_suspension(opposite_compression : float, delta : float) -> float:
 	
 	var compression := (spring_length - spring_current_length) * 1000.0
 	
-	var spring_speed_mm_per_seconds := (compression - previous_compression) / delta
+	## 压缩速度（mm/s，正 = 正在压缩）。
+	##
+	## **回程用未夹紧的长度差分，压缩方向仍用夹紧后的**：
+	##   · 回程：压穿段的压缩量是常数，夹紧后速度恒为 0 → 回弹时没有阻尼，
+	##     弹簧储能原样还给车（这就是「落地弹起来一抖一抖」的来源）。
+	##     改用未夹紧的速度之后，回弹有阻尼，储能被耗散掉。
+	##   · 压缩：保持跟上游一致（夹紧后的速度），
+	##     刹车时前悬压穿的那一段阻尼不变 —— 换了会把法向载荷抬高、
+	##     摩擦上限跟着抬高，刹车力凭空涨 59%（实测漂移调教 13.7 → 21.8 m/s²）。
+	##
+	## 夹紧值 ±20 m/s 是安全阀：轮子离地 / 重新着地那一下长度会跳，
+	## 差分出来的速度能到几万 mm/s（真实冲击只有 3 m/s 左右）。
+	var clamped_speed := (compression - previous_compression) / delta
+	var raw_speed := ((previous_raw_length - raw_length) * 1000.0) / delta
+	previous_raw_length = raw_length
 	previous_compression = compression
+	raw_speed = clampf(raw_speed, -20000.0, 20000.0)
+	var spring_speed_mm_per_seconds := raw_speed if raw_speed < 0.0 else clamped_speed
 	
 	spring_force = compression * spring_rate
 	antiroll_force = antiroll * (compression - opposite_compression)
@@ -279,9 +314,16 @@ func process_suspension(opposite_compression : float, delta : float) -> float:
 		##
 		## 刚度见 BUMP_STOP_STIFFNESS。
 		var stiffness := mass_over_wheel * vehicle.current_gravity.length() * BUMP_STOP_STIFFNESS
-		var support := 0.0
-		if vehicle.linear_velocity.y < 0.0:
-			support = stiffness * bottom_out_depth
+		## 支撑力**连续**撤除，不用「车体竖直速度 < 0」那种开关。
+		##
+		## 开关的坏处：车一抬头（开始回弹）四个轮子的支撑**同时**被抽掉，
+		## 实测落差 1.4 m 落地时单轮支撑力从 90 kN 一帧掉到 11 kN，
+		## 四轮合计 344 kN 凭空消失 → 车被弹起、单边的力差把车头踢上去。
+		##
+		## 改成按竖直速度连续过渡：压得越狠支撑越足，
+		## 回到 0 的过程中线性撤干净，力没有突变。
+		var engage := clampf(-vehicle.linear_velocity.y / BUMP_STOP_FADE, 0.0, 1.0)
+		var support := stiffness * bottom_out_depth * engage
 		bottom_out_force = (support
 			+ (mass_over_wheel * vehicle.current_gravity.length() * gravity_on_spring)) * bump_stop_multiplier
 		bottom_out_damping = -slow_bump

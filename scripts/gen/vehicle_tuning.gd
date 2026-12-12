@@ -52,7 +52,7 @@ const PRESETS := [
 		"upstream": "addons/gevp/scenes/arcade_car.tscn",
 		"ref_radius": 0.30,
 		"friction": 2.4,
-		"capability": {"top_speed": 36.5, "lat_accel": 14.9, "brake_decel": 15.4, "max_accel": 8.3},
+		"capability": {"top_speed": 36.5, "lat_accel": 14.9, "brake_decel": 15.0, "max_accel": 8.3},
 		"params": {
 			"steering_slip_assist": 0.15,
 			"countersteer_assist": 0.9,
@@ -114,7 +114,7 @@ const PRESETS := [
 		"upstream": "addons/gevp/scenes/drift_car.tscn",
 		"ref_radius": 0.38,
 		"friction": 2.4,
-		"capability": {"top_speed": 47.0, "lat_accel": 16.0, "brake_decel": 10.0, "max_accel": 7.4},
+		"capability": {"top_speed": 47.0, "lat_accel": 16.0, "brake_decel": 9.3, "max_accel": 7.4},
 		"params": {
 			# 转向
 			"steering_slip_assist": 0.5,

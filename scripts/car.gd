@@ -179,6 +179,9 @@ func _sync_wheel_state() -> void:
 		w.previous_global_position = wp
 		# 悬挂压缩量（毫米）：同步成当前值，避免复位后出现假的阻尼尖峰
 		w.previous_compression = (w.spring_length - w.spring_current_length) * 1000.0
+		# 未夹紧的悬挂长度：悬挂速度要用它差分，同样要同步，
+		# 否则复位后第一帧的「速度」是几十米 → 假阻尼力把车弹飞。
+		w.previous_raw_length = w.spring_current_length
 
 
 func _physics_process(delta: float) -> void:

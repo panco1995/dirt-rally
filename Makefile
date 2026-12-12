@@ -90,6 +90,7 @@ DIAGS := \
 	diag_track_profile \
 	diag_props \
 	diag_rubber_band_effect \
+	diag_bounce \
 	tune_ai_tier
 
 # ─────────────────────────────────────────────────────────────
@@ -389,6 +390,13 @@ diag_props:
 diag_rubber_band_effect:
 	@mkdir -p $(LOG_DIR)
 	@$(GODOT) --headless --fixed-fps 60 --path . -s res://tools/diag_rubber_band_effect.gd 2>&1 | tee $(LOG_DIR)/diag_rubber_band_effect.log
+
+# 落地抖动诊断：车从高处落地时的逐帧数据（回弹 / 弹跳次数 / 俯仰侧倾 / 底盘蹭地），
+# 外加「换车重 / 换落地姿态」的对比 —— 用来分清是重量问题还是悬挂问题。
+# 只出数据，不判红（判红的是 test_landing）。
+diag_bounce:
+	@mkdir -p $(LOG_DIR)
+	@$(GODOT) --headless --fixed-fps 60 --path . -s res://tools/diag_bounce.gd 2>&1 | tee $(LOG_DIR)/diag_bounce.log
 
 # AI 难度档位调参：扫 (安全系数 × 轮胎 grip)，输出圈速 / 峰值侧滑角 / 救援次数。
 # 改 scripts/game_difficulty.gd 的档位表之前先跑这个扫表。
