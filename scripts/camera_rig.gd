@@ -152,10 +152,16 @@ var _look_yaw := 0.0           ## 左右偏转（正 = 看左）
 var _look_idle := 99.0         ## 鼠标已经静止了多久（秒）
 
 
-func setup(p_target: RallyCar) -> void:
+## 接管一台车。
+##
+## view_index：开赛用哪个视角（VIEWS 的下标）。主场景传的是**上次用的那个**
+## （存在设置里，见 LookSettings.view_index），默认第一个（近身追尾）。
+## 这里是**硬切**（_apply_view(true)），没有过渡 —— 开赛第一帧就该是那个视角。
+func setup(p_target: RallyCar, view_index: int = 0) -> void:
 	target = p_target
 	near = 0.15
 	far = 900.0
+	view = clampi(view_index, 0, VIEWS.size() - 1)
 	_apply_view(true)
 
 
@@ -231,14 +237,6 @@ func _recenter_look(delta: float) -> void:
 ## 当前视角的 id（写进设置 / 调试输出用）
 func view_id() -> String:
 	return str(VIEWS[view]["id"])
-
-
-## 当前视角的 i18n key（HUD 提示用）
-##
-## 追尾有两档（近身 / 远景），画面上不像引擎盖和驾驶座那样一眼能分出来，
-## 切视角时得报一下名字。
-func view_name_key() -> String:
-	return str(VIEWS[view]["name"])
 
 
 ## 镜头到车的水平距离（米）—— 实测值，机位实际变换算出来的。

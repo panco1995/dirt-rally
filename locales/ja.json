@@ -145,6 +145,7 @@
   "look.enabled": "マウス視点",
   "look.sensitivity": "マウス感度",
   "look.recenter": "自動リセット",
+  "look.view": "カメラ視点",
   "look.on": "オン",
   "look.off": "オフ",
   "look.sens_very_slow": "とても遅い",

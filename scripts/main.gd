@@ -437,6 +437,10 @@ func _setup_pause_menu() -> void:
 ## （菜单按钮要点）。等菜单收起时 `_capture_mouse()` 会按新状态决定锁不锁。
 func _on_look_changed() -> void:
 	LookSettings.refresh()
+	# 设置页里换了「镜头视角」：游戏里的镜头立刻跟上。
+	# 菜单开着的时候看不出来，收起菜单就是新视角 —— 不接的话要在下一次开赛才生效。
+	if camera:
+		camera.set_view(LookSettings.view_index())
 
 
 ## 允许 Esc 打开暂停菜单。主菜单还开着的时候不能开 ——
@@ -1623,7 +1627,8 @@ func _build_hud() -> void:
 	# 相机节点在 _build_terrain 里就建好了（Terrain3D 进树时就要有相机），
 	# 这里只把玩家车交给它。
 	_ensure_camera()
-	camera.setup(player)
+	# 上次用的视角（写盘了）：开赛就带着它
+	camera.setup(player, LookSettings.view_index())
 	# 命令行指定的视角（--view <id>）
 	var want_view := _selection.get("view", "") as String
 	if not want_view.is_empty():
@@ -1759,6 +1764,11 @@ func _print_race_state() -> void:
 func _handle_input() -> void:
 	if _demo_autopilot:
 		return
+	# 切视角跟「车能不能动」无关：倒计时期间也允许 —— 等发车的时候先把视角摆好。
+	# 比赛结束后不许：那时弹的是结算页，按键归它。
+	if Input.is_action_just_pressed("camera") and camera \
+			and race.state != RaceManager.State.FINISHED:
+		_cycle_camera()
 	if race.state == RaceManager.State.COUNTDOWN or race.state == RaceManager.State.FINISHED:
 		player.throttle_input = 0.0
 		player.brake_input = 0.0
@@ -1788,17 +1798,12 @@ func _handle_input() -> void:
 		_reset_to_checkpoint()
 	if Input.is_action_just_pressed("toggle_hud") and hud:
 		hud.visible = not hud.visible
-	if Input.is_action_just_pressed("camera") and camera:
-		_cycle_camera()
 
 
-## 切换视角。报一下切到哪个视角。
-##
-## 追尾有两档（近身 / 远景），光看画面分不出来 —— 引擎盖和驾驶座倒是很明显。
+## 切换视角（循环），并把新视角写盘 —— 下次开赛还是它。
 func _cycle_camera() -> void:
 	camera.cycle_view()
-	if hud:
-		hud.push_message(I18n.t(camera.view_name_key()), 1.2, Color(0.9, 0.95, 1.0))
+	LookSettings.set_value(LookSettings.Opt.VIEW, camera.view)
 
 
 func _reset_to_checkpoint() -> void:

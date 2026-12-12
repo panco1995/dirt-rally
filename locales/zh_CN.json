@@ -145,6 +145,7 @@
   "look.enabled": "鼠标视角",
   "look.sensitivity": "鼠标灵敏度",
   "look.recenter": "停手回中",
+  "look.view": "镜头视角",
   "look.on": "开",
   "look.off": "关",
   "look.sens_very_slow": "很慢",

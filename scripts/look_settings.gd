@@ -1,6 +1,6 @@
 class_name LookSettings
 extends RefCounted
-## 鼠标视角设置：开关 / 灵敏度 / 回中。
+## 视角设置：镜头用哪个视角 + 鼠标视角的开关 / 灵敏度 / 回中。
 ##
 ## 为什么单独一个文件：这套参数同时被 CameraRig（读）和菜单（改）用。
 ## 跟 GraphicsSettings 一个套路 —— 唯一定义处，两边各取所需，
@@ -12,7 +12,7 @@ extends RefCounted
 ## 别的赛车游戏和 GTA 都是鼠标视角默认开着的，开着才符合直觉。
 
 ## 选项下标（和 OPTIONS 的顺序一一对应）
-enum Opt { ENABLED, SENSITIVITY, RECENTER }
+enum Opt { ENABLED, SENSITIVITY, RECENTER, VIEW }
 
 ## 灵敏度档位 → 实际值（**度 / 像素**）。
 ##
@@ -41,6 +41,12 @@ const OPTIONS := [
 		"id": "recenter", "label": "look.recenter",
 		"values": ["look.on", "look.off"], "default": 0,
 	},
+	{
+		# 镜头用哪个视角。存的是 **CameraRig.VIEWS 的下标**（跟 CameraRig.view 同一个数），
+		# 值列表不写死 —— option() 里按视角表现算，视角表加一项这里就多一项。
+		"id": "view", "label": "look.view",
+		"values": [], "default": 0,
+	},
 ]
 
 
@@ -50,8 +56,20 @@ static func count() -> int:
 
 
 ## 取一项的定义
+##
+## 「视角」这一项的 values 是**现算**的：按 CameraRig.VIEWS 的顺序取每个视角的名字 key。
+## 写死一份副本的话，视角表加一项这里就少一项 —— 菜单上看着能选，
+## 选下去镜头却不是那个，而且完全不报错。
 static func option(idx: int) -> Dictionary:
-	return OPTIONS[idx]
+	var o: Dictionary = OPTIONS[idx]
+	if str(o["id"]) != "view":
+		return o
+	var out := o.duplicate()
+	var keys: Array = []
+	for v: Dictionary in CameraRig.VIEWS:
+		keys.append(str(v["name"]))
+	out["values"] = keys
+	return out
 
 
 ## 这一项的名字（i18n key）
@@ -63,7 +81,8 @@ static func label_key(idx: int) -> String:
 static func values() -> Array:
 	var cfg := GameSettings.load_config()
 	var out: Array = []
-	for o: Dictionary in OPTIONS:
+	for i in OPTIONS.size():
+		var o := option(i)
 		var v := int(cfg.get_value("look", str(o["id"]), int(o["default"])))
 		out.append(_clamp_value(o, v))
 	return out
@@ -157,3 +176,12 @@ static func sensitivity_deg() -> float:
 static func recenter() -> bool:
 	_ensure()
 	return int(_cache[Opt.RECENTER]) == 0
+
+
+## 镜头用哪个视角（CameraRig.VIEWS 的下标）
+##
+## 开赛时读它（主场景），游戏里按 V 切完也写回它 —— 两边走的是同一个数，
+## 所以「游戏里切到驾驶座 → 下次开赛还是驾驶座」是白来的。
+static func view_index() -> int:
+	_ensure()
+	return int(_cache[Opt.VIEW])

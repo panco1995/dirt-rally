@@ -18,6 +18,7 @@ extends SceneTree
 ##   **任何视角下 FOV 都必须等于视角表里写死的那个值。**
 ##
 ## 判据：
+##   0. 倒计时期间按 V 也能切视角，而且切完写盘（不然下次开赛又变回去）
 ##   1. V 键能把视角依次轮完，且顺序跟视角表一致
 ##   2. 车速从 0 涨到高速的过程中，FOV 一动不动
 ##   3. 第一人称视角分两种：引擎盖**藏**住自己的车身，驾驶座**不藏**
@@ -87,10 +88,14 @@ var _v_samples: Array = []       ## FOV 采样：{速度: FOV}
 var _v_seen: Dictionary = {}     ## 视角循环检查：{id: 是否出现过}
 var _v_checked: Dictionary = {}  ## 已经核对过显隐的视角
 var _v_throttle_down := false
-var _v_ticks := 0                ## 比赛开始之后的帧数（倒计时期间按键不处理，阶段计时不能用帧号）
+var _v_ticks := 0                ## 比赛开始之后的帧数（阶段计时不能用帧号）
 var _v_sample_no := 0            ## FOV 采样序号（用来轮换视角）
 var _v_fov_bad := ""
 var _v_body_bad := ""
+var _v_saved_view := 0           ## 门禁跑之前玩家选的视角（按 V 会写盘，跑完写回去）
+var _v_cd_frame := 0             ## 倒计时期间的帧计数
+var _v_cd_before := 0            ## 倒计时里按 V 之前的视角
+var _v_cd_bad := ""
 
 # --- 距离面的状态 ---
 var _d_frame := 0
@@ -120,8 +125,10 @@ var _l_snap_hood2 := {}          ## 引擎盖：喂了 400 px 之后（还是完
 
 func _initialize() -> void:
 	print("=== 相机门禁 ===")
-	print("  视角面: 视角轮得完   FOV 与速度无关   第一人称藏车身   名字齐全")
+	print("  视角面: 倒计时也能切   视角轮得完   FOV 与速度无关   第一人称藏车身   名字齐全")
 	print("  距离面: 任何车速下 镜头离车的距离都等于视角表写死的值")
+	# 玩家自己选的视角：门禁里按 V 会写盘，跑完原样写回去
+	_v_saved_view = LookSettings.value_of(LookSettings.Opt.VIEW)
 	_main = load("res://scenes/main.tscn").instantiate()
 	root.add_child(_main)
 
@@ -176,8 +183,12 @@ func _run_views() -> bool:
 	if cam == null or player == null:
 		return false
 
-	# 倒计时期间 _handle_input 直接 return，按键是不处理的 —— 得等比赛真的开始
+	# 倒计时期间**也要能切视角**（等发车的时候先把视角摆好）：单独验一段。
+	# 剩下的阶段要等比赛真的开始。
 	var race = _main.get("race")
+	if race != null and race.state == RaceManager.State.COUNTDOWN:
+		_check_countdown_switch(cam)
+		return false
 	if race != null and race.state != RaceManager.State.RACING:
 		return false
 	_v_ticks += 1
@@ -240,8 +251,34 @@ func _run_views() -> bool:
 	return false
 
 
+## 倒计时期间按 V：视角要切得动，而且切完要写盘。
+##
+## 这条容易静默失效：按键处理在 main._handle_input 里，倒计时 / 完赛两个状态是
+## 在函数开头直接 return 的 —— 把「切视角」放回那个 return 后面，
+## 平时一切正常，只有倒计时那 3 秒按了没反应。
+func _check_countdown_switch(cam: CameraRig) -> void:
+	_v_cd_frame += 1
+	if _v_cd_frame == 5:
+		_v_cd_before = cam.view
+		_press_key(KEY_V)
+	elif _v_cd_frame == 12:
+		var want := (_v_cd_before + 1) % CameraRig.VIEWS.size()
+		if cam.view != want:
+			_v_cd_bad = "倒计时期间按 V 没切视角（还是 %s）" % cam.view_id()
+		elif LookSettings.value_of(LookSettings.Opt.VIEW) != cam.view:
+			_v_cd_bad = "倒计时期间切了视角但没写盘（盘上是 %d，镜头是 %d）" % [
+				LookSettings.value_of(LookSettings.Opt.VIEW), cam.view]
+
+
 func _report_views() -> void:
 	print("")
+	# 倒计时期间也能切
+	if _v_cd_bad != "":
+		_bad += 1
+		print("✗ [视角] %s" % _v_cd_bad)
+	else:
+		print("✓ [视角] 倒计时期间按 V 也能切视角，切完写盘")
+
 	# 视角是否轮全了
 	var missing := ""
 	for spec: Dictionary in CameraRig.VIEWS:
@@ -653,6 +690,7 @@ func _start_distance_phase() -> void:
 	# （门禁不能改人家改好的设置）。
 	LookSettings.set_value(LookSettings.Opt.ENABLED, _l_saved_enabled)
 	LookSettings.set_value(LookSettings.Opt.RECENTER, _l_saved_recenter)
+	LookSettings.set_value(LookSettings.Opt.VIEW, _v_saved_view)
 	LookSettings.refresh()
 	# 鼠标面那辆车冻在原点，不清掉的话距离面的车起步就被它挡着。
 	# 相机也要一起清：它还在树里就会继续 _process，

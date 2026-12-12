@@ -145,6 +145,7 @@
   "look.enabled": "Mouse Look",
   "look.sensitivity": "Mouse Sensitivity",
   "look.recenter": "Recenter",
+  "look.view": "Camera View",
   "look.on": "On",
   "look.off": "Off",
   "look.sens_very_slow": "Very Slow",
