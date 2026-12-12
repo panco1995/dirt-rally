@@ -1,6 +1,6 @@
 extends Node
-class_name UiAudio
-## 一次性音效的播放器池：菜单点击、页面进出、倒计时提示、完赛提示……
+class_name SfxPool
+## 一次性音效的播放器池：菜单点击、页面进出、倒计时提示、换挡、完赛提示……
 ##
 ## 为什么自己做一个池：
 ##   * 一个 AudioStreamPlayer 同时只能放一个流，连着点几个按钮会互相打断。
@@ -11,9 +11,9 @@ class_name UiAudio
 ## 素材来自 SynthForge 的 Arcade & UI / Vehicles & Engines 免费包（可商用、免署名）。
 ##
 ## 用法：
-##   var a := UiAudio.new(); add_child(a)
+##   var a := SfxPool.new(); add_child(a)
 ##   a.play_role("click")               # 菜单角色的音（档位已经定好）
-##   a.play(UiAudio.GO, -8.0)           # 原始路径 + 音量
+##   a.play(SfxPool.GO, -8.0)           # 原始路径 + 音量
 
 ## 池子大小：菜单连点、倒计时 + GO 叠两层，8 个够用
 const POOL_SIZE := 8
@@ -38,6 +38,18 @@ const GO_WHOOSH := "res://assets/sounds/ArcadeUI_SFX_FREE_Lite_56/WAV/Arcade/who
 const LAP := "res://assets/sounds/ArcadeUI_SFX_FREE_Lite_56/WAV/Arcade/levelup/levelup_02.wav"
 const BEST := "res://assets/sounds/ArcadeUI_SFX_FREE_Lite_56/WAV/Arcade/sparkle/sparkle_01.wav"
 const FINISH := "res://assets/sounds/ArcadeUI_SFX_FREE_Lite_56/WAV/Arcade/levelup/levelup_01.wav"
+## 车辆事件（Vehicles & Engines 包）
+## 换挡：0.35 s，实际只有前 0.1 s 有能量（一记「咔」）
+const GEAR_SHIFT := "res://assets/sounds/Vehicles_Engines_SFX_FREE_Lite_34/WAV/Engines/gear_shift/gear_shift_01.wav"
+## 收油泄压：0.65 s，从 -13 dB 一路泄到 -43 dB
+const BLOWOFF := "res://assets/sounds/Vehicles_Engines_SFX_FREE_Lite_34/WAV/Engines/turbo_blowoff/turbo_blowoff_01.wav"
+## 点火：2.37 s —— 前 0.6 s 是起动机突突，之后稳住
+const START_UP := "res://assets/sounds/Vehicles_Engines_SFX_FREE_Lite_34/WAV/Engines/start_up/start_up_01.wav"
+## 熄火：1.5 s，从 -4 dB 一路衰减到 -20 dB
+const SHUT_OFF := "res://assets/sounds/Vehicles_Engines_SFX_FREE_Lite_34/WAV/Engines/shut_off/shut_off_01.wav"
+## 提示音（Arcade & UI 包）
+const FLIP := "res://assets/sounds/ArcadeUI_SFX_FREE_Lite_56/WAV/UI/error/error_01.wav"
+const RESET := "res://assets/sounds/ArcadeUI_SFX_FREE_Lite_56/WAV/UI/pop/pop_01.wav"
 
 ## 菜单角色的音 + 音量档。
 ## 名字跟调用点一一对应：`play_role("page_in")`。

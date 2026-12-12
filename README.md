@@ -1012,10 +1012,14 @@ CPU 每帧只写新增的那几块。整场胎痕是一个 MultiMesh，一个 dr
   转速还是按真实挡位分段抬升。包里的 `rev` / `accelerate` 是扫频的一次性音效，不能当循环用
 - **胎噪**：`audio_fx.gd` 的 `tire_skid_01`，音量跟侧滑角走，并让路给引擎
 - **撞击 / 过检查点**：各一个素材（`car_crash_01` / `coin_01`）
-- **菜单 UI**：`scripts/ui/ui_audio.gd` 的一次性音效池 —— 按钮点击、页面进出、
+- **菜单 UI**：`scripts/sfx_pool.gd` 的一次性音效池 —— 按钮点击、页面进出、
   确认 / 取消、设置项切换、暂停菜单开合。点会跳页面的按钮只放页面音，不叠点击音
 - **比赛事件**：倒计时 3 / 2 / 1 三声（音高一路往上）、GO（充能 + 呼啸两层，
-  配 GO 字的冲刺动画）、单圈完成、破纪录、完赛
+  配 GO 字的冲刺动画）、单圈完成、破纪录、完赛（同时熄火）
+- **车辆事件**：换挡（只在两个前进挡之间换挡时响，挂倒挡不响）、收油泄压、
+  开赛点火（垫在倒计时底下）、翻车 / 复位提示
+  - 收油泄压看的是**踏板**（`throttle_input`）不是平滑过的 `throttle_amount`：
+    换挡时 GEVP 会把后者直接砍到 0，用它会把每次换挡都当成收油
 - 循环点写在素材的 `.import` 里（`edit/loop_begin` / `edit/loop_end`），
   是离线按波形互相关量出来的；门禁 `make test_audio` 会核对这些循环点
 
@@ -1280,11 +1284,12 @@ scripts/
   camera_rig.gd         跟随相机与视角切换
   steering_wheel.gd     方向盘节点：绕自己的轴、自己的中心转
   hud.gd                仪表盘 / 圈数 / 名次 / 小地图
-  audio_fx.gd           胎噪 / 撞击 / 过检查点音
+  audio_fx.gd           胎噪 / 撞击 / 过检查点音 / 换挡 / 收油泄压
   engine_audio.gd       引擎（两层循环按转速交叉淡化）
+  sfx_pool.gd           一次性音效的播放器池（菜单 / 比赛事件 / 车辆事件）
   tire_marks.gd         胎痕（GPU 褪色）
   game_input.gd         输入动作注册（autoload）
-  ui/                   菜单 / 预览面板 / 加载页 / 主题 / 音效池（ui_audio.gd）
+  ui/                   菜单 / 预览面板 / 加载页 / 主题
   gen/                  生成器：地形 / 赛道 / 路面 / 贴图 / 群系 / 材质 / 网格 / 道具 / 车模 / 车漆 / 引擎调教
 	terrain3d_world.gd  Terrain3D 世界：高度图 / 颜色图导入、碰撞、材质装配
 	road_mesh.gd        路面 ribbon 网格（沿赛道独立生成）

@@ -143,7 +143,7 @@ var _myaw := 0.0                ## 地图旋转角 = 车头 yaw
 var _mk := 1.0                  ## 像素 / 米
 var _mpx := Vector2.ZERO        ## 面板中心（屏幕像素）
 ## 比赛事件音效（倒计时三声 / GO / 单圈完成 / 破纪录 / 完赛）
-var _audio: UiAudio = null
+var _audio: SfxPool = null
 
 
 func _ready() -> void:
@@ -166,8 +166,8 @@ func _ready() -> void:
 	_gear_box.set_border_width_all(1)
 	_gear_box.border_color = Color(1, 1, 1, 0.22)
 	# 比赛事件的音效播放器池（倒计时三声 / GO / 单圈完成…）
-	_audio = UiAudio.new()
-	_audio.name = "UiAudio"
+	_audio = SfxPool.new()
+	_audio.name = "SfxPool"
 	add_child(_audio)
 
 
@@ -186,7 +186,7 @@ func show_go() -> void:
 	_go_t = 0.0
 	if _audio != null:
 		# 「充能 + 呼啸」两层叠着放：充能声配上滑，配 GO 字的冲刺动画
-		_audio.play_pair(UiAudio.GO, -8.0, UiAudio.GO_WHOOSH, -13.0)
+		_audio.play_pair(SfxPool.GO, -8.0, SfxPool.GO_WHOOSH, -13.0)
 
 
 ## 倒计时提示音：3、2、1 各一声，音高一路往上。
@@ -196,29 +196,47 @@ func _play_countdown(v: int) -> void:
 		return
 	match v:
 		3:
-			_audio.play(UiAudio.COUNT_3, -14.0)
+			_audio.play(SfxPool.COUNT_3, -14.0)
+			# 开赛点火：起动机突突 0.6 s 然后稳住 —— 正好垫在倒计时底下。
+			# 压得比三声「滴」低，不然会盖掉它们
+			_audio.play(SfxPool.START_UP, -20.0)
 		2:
-			_audio.play(UiAudio.COUNT_2, -14.0)
+			_audio.play(SfxPool.COUNT_2, -14.0)
 		1:
-			_audio.play(UiAudio.COUNT_1, -13.0)
+			_audio.play(SfxPool.COUNT_1, -13.0)
 
 
 ## 单圈完成
 func play_lap() -> void:
 	if _audio != null:
-		_audio.play(UiAudio.LAP, -8.0)
+		_audio.play(SfxPool.LAP, -8.0)
 
 
 ## 破个人纪录（跟单圈完成叠着放，所以压得低一点）
 func play_best() -> void:
 	if _audio != null:
-		_audio.play(UiAudio.BEST, -12.0)
+		_audio.play(SfxPool.BEST, -12.0)
 
 
 ## 完赛
 func play_finish() -> void:
 	if _audio != null:
-		_audio.play(UiAudio.FINISH, -6.0)
+		_audio.play(SfxPool.FINISH, -6.0)
+		# 发动机同时熄火（1.5 s 一路衰减下去）。压得比完赛的音低，
+		# 不然那声「轰」会把完赛的提示音盖掉
+		_audio.play(SfxPool.SHUT_OFF, -14.0)
+
+
+## 翻车提示
+func play_flip() -> void:
+	if _audio != null:
+		_audio.play(SfxPool.FLIP, -12.0)
+
+
+## 复位提示
+func play_reset() -> void:
+	if _audio != null:
+		_audio.play(SfxPool.RESET, -12.0)
 
 
 ## 清掉所有临时提示。

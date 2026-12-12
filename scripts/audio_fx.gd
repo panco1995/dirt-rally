@@ -93,6 +93,13 @@ var _impacts: Array[AudioStreamPlayer] = []
 var _gate: AudioStreamPlayer
 var _players: Array[AudioStreamPlayer] = []
 var _impact_index := 0
+## 一次性的车辆音（换挡 / 收油泄压）：单独一个池子，跟胎噪循环互不干扰
+var _sfx: SfxPool = null
+## 上一帧的挡位与踏板开度，用来判断「换挡了」「松油门了」
+var _last_gear := 0
+var _last_throttle := 0.0
+var _shift_count := 0
+var _blowoff_count := 0
 
 # 目标音量/音高，由 update_vehicle 每帧设定；_process 平滑逼近，避免突变爆音
 var _skid_db := -60.0
@@ -109,6 +116,10 @@ func _ready() -> void:
 		if p != null:
 			_impacts.append(p)
 	_gate = _make_player("Gate", GATE_TEX, GATE_DB + GATE_TRIM_DB, false)
+	# 换挡 / 收油泄压的播放器池
+	_sfx = SfxPool.new()
+	_sfx.name = "SfxPool"
+	add_child(_sfx)
 
 
 ## 退出时释放音频流，否则会多出 ObjectDB 泄漏警告
@@ -165,6 +176,31 @@ func update_vehicle(car: RallyCar) -> void:
 	_skid_db = skid_db_with_duck(car.slip_angle, spd, car.throttle_amount) if slipping else -60.0
 	# 胎噪的亮度随车速上升（声音变尖），滑得越狠越"毛"
 	_skid_pitch = clampf(0.85 + spd * 0.018 + car.slip_angle * 0.004, 0.8, 1.6)
+	_update_vehicle_events(car)
+
+
+## 换挡音 + 收油泄压
+##
+## **换挡**：只在两个前进挡之间换挡时响。挂挡 / 挂倒挡（挡位 0 / -1）不响 ——
+## GEVP 刹车停住会自动挂倒挡（1 → 0 → -1 两下），那一声一声响太吵。
+##
+## **收油泄压**：脚从油门上松开的那一瞬间。
+## 用 `throttle_input`（踏板）而不是 `throttle_amount`（平滑过的）——
+## 换挡时 GEVP 会把 throttle_amount 直接砍到 0，用它会把每次换挡都当成收油。
+func _update_vehicle_events(car: RallyCar) -> void:
+	var gear := car.current_gear
+	var gear_changed := gear != _last_gear
+	if gear_changed:
+		var old := _last_gear
+		_last_gear = gear
+		if old >= 1 and gear >= 1 and _sfx != null:
+			_sfx.play(SfxPool.GEAR_SHIFT, -13.0)
+			_shift_count += 1
+	var thr := car.throttle_input
+	if _last_throttle > 0.55 and thr < 0.12 and not gear_changed and _sfx != null:
+		_sfx.play(SfxPool.BLOWOFF, -14.0)
+		_blowoff_count += 1
+	_last_throttle = thr
 
 
 ## 播放一次撞击音
@@ -208,3 +244,13 @@ func skid_db() -> float:
 ## 撞击音播放次数
 func impact_count() -> int:
 	return _impact_count
+
+
+## 换挡音播放次数
+func shift_count() -> int:
+	return _shift_count
+
+
+## 收油泄压音播放次数
+func blowoff_count() -> int:
+	return _blowoff_count

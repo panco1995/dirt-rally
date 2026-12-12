@@ -65,21 +65,23 @@ func _initialize() -> void:
 	_check_loop("胎噪", AudioFx.SKID_TEX, LOOP_POINTS["skid"])
 
 	# ---- 菜单 / 比赛事件的素材 ----
-	# 这些是「一次性音效」，靠 UiAudio 的池子放。素材路径写错 = 一点声音都没有，
+	# 这些是「一次性音效」，靠 SfxPool 的池子放。素材路径写错 = 一点声音都没有，
 	# 所以逐个确认能载进来。
 	var ui_missing: Array = []
-	for p in [UiAudio.CLICK, UiAudio.PAGE_IN, UiAudio.PAGE_OUT, UiAudio.CONFIRM,
-			UiAudio.CANCEL, UiAudio.TOGGLE, UiAudio.ERROR, UiAudio.COUNT_3,
-			UiAudio.COUNT_2, UiAudio.COUNT_1, UiAudio.GO, UiAudio.GO_WHOOSH,
-			UiAudio.LAP, UiAudio.BEST, UiAudio.FINISH]:
+	for p in [SfxPool.CLICK, SfxPool.PAGE_IN, SfxPool.PAGE_OUT, SfxPool.CONFIRM,
+			SfxPool.CANCEL, SfxPool.TOGGLE, SfxPool.ERROR, SfxPool.COUNT_3,
+			SfxPool.COUNT_2, SfxPool.COUNT_1, SfxPool.GO, SfxPool.GO_WHOOSH,
+			SfxPool.LAP, SfxPool.BEST, SfxPool.FINISH, SfxPool.GEAR_SHIFT,
+			SfxPool.BLOWOFF, SfxPool.START_UP, SfxPool.SHUT_OFF, SfxPool.FLIP,
+			SfxPool.RESET]:
 		if load(p) as AudioStreamWAV == null:
 			ui_missing.append(str(p).get_file())
-	_check(ui_missing.is_empty(), "菜单与比赛事件的 15 个素材都载得进来%s" % (
+	_check(ui_missing.is_empty(), "菜单与比赛事件的 21 个素材都载得进来%s" % (
 		"" if ui_missing.is_empty() else "（缺 %s）" % ", ".join(ui_missing)))
 
 	# 音效池真的能放出声：放一个音，看有没有播放器在响
-	var pool := UiAudio.new()
-	pool.name = "UiAudioProbe"
+	var pool := SfxPool.new()
+	pool.name = "SfxPoolProbe"
 	root.add_child(pool)
 	# 节点加进树之后 _ready 才会跑、播放器才会建出来 —— 而 _initialize 阶段
 	# 树还没开跑，所以得先过一帧
@@ -111,7 +113,7 @@ func _initialize() -> void:
 	await process_frame
 	var cd_playing := false
 	for c in cd_hud.get_children():
-		if c is UiAudio:
+		if c is SfxPool:
 			for p3 in c.get_children():
 				if p3 is AudioStreamPlayer and (p3 as AudioStreamPlayer).playing:
 					cd_playing = true
@@ -339,6 +341,21 @@ func _report() -> void:
 	# 甩尾全程胎噪都不能盖住引擎（半油门甩尾时引擎最弱，是最危险的一档）
 	_check(_drift_over <= 0.0, "甩尾全程胎噪没盖住引擎（最差一帧：胎噪 %.1f dB vs 引擎 %.1f dB，车速 %.1f m/s，差 %+.1f dB）" % [
 		_drift_over_skid, _drift_over_eng, _drift_over_speed, _drift_over])
+	# --- 换挡 / 收油泄压 ---
+	# 直线全油门那段这台车挂着一挡跑完全程（12 m/s 还升不上去），
+	# 所以直接拨挡位、踩放踏板来验接线 —— 声音该在「状态变化的那一刻」响。
+	_car.current_gear = 2
+	_fx.update_vehicle(_car)
+	var shifts_before := _fx.shift_count()
+	_car.current_gear = 3
+	_fx.update_vehicle(_car)
+	_check(_fx.shift_count() == shifts_before + 1, "挡位一变，换挡音就响（2 → 3 挡）")
+	var blow_before := _fx.blowoff_count()
+	_car.throttle_input = 1.0
+	_fx.update_vehicle(_car)
+	_car.throttle_input = 0.0
+	_fx.update_vehicle(_car)
+	_check(_fx.blowoff_count() == blow_before + 1, "松开油门，泄压音就响")
 	# --- 撞击 ---
 	var max_hit := 0.0
 	for h in _hits:

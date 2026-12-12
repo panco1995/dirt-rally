@@ -191,8 +191,8 @@ var _time_buttons: Array[Button] = []
 ## boxes 留着是为了能改「原色」那个方块的颜色（它要显示这台车自己的原色）。
 var _paint_swatches: Array = []
 
-## 菜单音效（点击 / 页面进出 / 确认…）。一次性的音，播放器池在 UiAudio 里。
-var _audio: UiAudio = null
+## 菜单音效（点击 / 页面进出 / 确认…）。一次性的音，播放器池在 SfxPool 里。
+var _audio: SfxPool = null
 ## 这一次按下的按钮要用哪种角色音（空 = 用默认逻辑）。
 ## 回调里如果会跳页面，_push / _pop 会看到它 —— 那样就只放角色音，不叠页面音。
 var _role_override := ""
@@ -232,8 +232,8 @@ func _ready() -> void:
 	_gi = _find_input()
 	# 菜单音效的播放器池。放在菜单节点底下 —— 菜单在哪个场景里建，
 	# 声音就跟到哪儿去，不会漏到比赛画面里。
-	_audio = UiAudio.new()
-	_audio.name = "UiAudio"
+	_audio = SfxPool.new()
+	_audio.name = "SfxPool"
 	add_child(_audio)
 	# 上次选的引擎调教（写盘了）：开菜单就带着上次那套
 	_tuning_id = GameSettings.get_tuning()

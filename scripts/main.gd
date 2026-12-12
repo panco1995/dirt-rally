@@ -1740,6 +1740,7 @@ func _update_flip_hint() -> void:
 		_flip_hint_shown = true
 		if hud:
 			hud.push_message(I18n.t("hud.flipped"), 2.5, Color(1.0, 0.45, 0.30))
+			hud.play_flip()
 	elif not flipped:
 		_flip_hint_shown = false
 
@@ -1811,6 +1812,7 @@ func _reset_to_checkpoint() -> void:
 		path.surface_normal(_player_idx))
 	if hud:
 		hud.push_message(I18n.t("hud.reset_done"), 1.2, Color(0.9, 0.95, 1.0))
+		hud.play_reset()
 
 
 func _update_progress() -> void:
