@@ -104,6 +104,16 @@ static func build_car(lib: MaterialLib, model: CarModel, car_name: String = "Car
 			sw.setup(model.steering_wheel.parts, model.steering_wheel.pivot, model.steering_wheel.axis)
 			body_root.add_child(sw)
 			car.steering_wheel = sw
+		# 驾驶员：坐在驾驶位上，双手握方向盘。
+		# 放在 Body 容器里 —— 引擎盖视角要把车身整个藏掉，人也得跟着藏。
+		if model.steering_wheel != null and model.steering_wheel.driver_scale > 0.0:
+			var drv := DriverRig.new()
+			drv.name = "Driver"
+			body_root.add_child(drv)
+			drv.setup(model.driver_eye, model.steering_wheel.pivot,
+				model.steering_wheel.axis, model.steering_wheel.rim_radius,
+				model.steering_wheel.driver_scale, model.steering_wheel.driver_lean)
+			car.driver = drv
 
 	# 轮子：GEVP 的 Wheel（射线）。射线原点 = 悬挂上支点，
 	# 高度 = 轮心高 + 静态压缩量（GEVP 自己算压缩量，位置得我们给对）。

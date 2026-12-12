@@ -66,6 +66,29 @@ const IMPACT_V_SPEED := 6.0    ## 落地前垂直速度超过此值(m/s)才判�
 ## 难度档靠它给对手换更好的轮胎（见 GameDifficulty.ai_grip）。
 const DEFAULT_GRIP := 1.0
 
+## ── 方向盘的视觉表现 ──
+##
+## ## 为什么不跟前轮 1:1 走
+##
+## 原来方向盘的视觉转角 = 前轮转角归一化 × 150°，
+## 也就是「打死方向时方向盘转 150°」。
+## 实测这个太快了：前轮只是轻轻一打，方向盘就唰地甩过去，
+## 看着不像人在打方向，像方向盘自己抽了一下。
+##
+## 真车的方向盘转过的角度**远大于**前轮（打死要转两圈以上），
+## 但那是真车的方向盘；这里的车厢窄、方向盘在画面里偏下，
+## 转太多会有一圈扫出画面。所以给个**减速比**：
+## 打死方向时方向盘转 150° × 0.45 ≈ 67° —— 明显比前轮慢，
+## 看着才像「在打方向」。
+const STEER_VISUAL_GAIN := 0.45
+##
+## ## 再加一点阻尼
+##
+## 光有减速比还是「一打就到位」。真人转方向盘是**渐进**的，
+## 所以方向盘每帧朝目标角靠近一点点（时间常数 1/8 s ≈ 0.12 s，
+## 大约 0.4 s 走完 95%）。回正的时候也一样慢慢回。
+const STEER_VISUAL_DAMP := 8.0
+
 # --- 车辆物理能力（全部由 tools/bench_handling.gd 实测得到，AI 限速要用）---
 # 注意：grip 变了横向能力就得跟着变 —— AI 的弯道限速公式直接用它算目标速度
 # （v = safety × √(a_lat × r)）。不改的话 AI 会按旧能力限速，
@@ -106,6 +129,15 @@ var driver_eye := Vector3.ZERO
 ## 每帧在 _physics_process 里按 GEVP 的 true_steering_amount 更新。
 ## 为 null = 这台车没登记方向盘（车模里没认出来）。
 var steering_wheel: SteeringWheelVisual = null
+
+## 驾驶员（视觉）：坐在驾驶位上，手握着方向盘（见 DriverRig）。
+## 每帧跟着方向盘的转角走 —— 手会跟着轮圈转。
+## 为 null = 这台车没配驾驶员。
+var driver: DriverRig = null
+
+## 方向盘当前的（平滑后的）视觉转角（弧度，正 = 左转）。
+## 这是**阻尼累加**出来的值，不是前轮转角直接换算的 —— 见 _steer_visual_smooth。
+var _steer_visual := 0.0
 
 
 ## 轮胎摩擦倍率（1.0 = 泥土基准）。难度档靠它换轮胎。
@@ -158,12 +190,17 @@ func _physics_process(delta: float) -> void:
 	# GEVP 的物理先算完，玩法层再读它的状态。
 	super._physics_process(delta)
 
-	# 方向盘：跟着前轮的实际转角转。
+	# 方向盘：跟着前轮的实际转角转，但**比前轮慢**（减速比 + 阻尼）。
 	#
 	# 放在 super **之后** —— true_steering_amount 是 GEVP 在 super 里更新的，
 	# 放在前面读到的是上一帧的值，方向盘会慢半拍。
 	if steering_wheel != null:
-		steering_wheel.set_angle(_steering_visual_angle())
+		_steer_visual = _steer_visual_smooth(_steer_visual,
+			_steering_visual_angle(), delta)
+		steering_wheel.set_angle(_steer_visual)
+		# 驾驶员的手跟着方向盘走（手在轮圈上，方向盘转手就转）
+		if driver != null:
+			driver.set_steer(_steer_visual)
 
 	# 车身侧滑角：车体坐标系里速度方向与车头方向的夹角。
 	#
@@ -212,7 +249,7 @@ func _physics_process(delta: float) -> void:
 		park()
 
 
-## 方向盘的视觉转角（弧度，正 = 左转）。
+## 方向盘的**目标**视觉转角（弧度，正 = 左转）。
 ##
 ## 用**前轮实际转角**（true_steering_amount），不用原始输入：
 ##   GEVP 会按车速放慢转向速度，打滑时还会把方向收一点，
@@ -221,9 +258,21 @@ func _physics_process(delta: float) -> void:
 ## 按 max_steering_angle 归一化再乘视觉最大角：
 ##   四套调教的 max_steering_angle 差很多（街机 0.698 rad / 漂移 1.2 / 越野 0.5），
 ##   不归一化的话同一个「打死」在越野车上会转成一整圈。
+##
+## 最后乘 STEER_VISUAL_GAIN：**方向盘比前轮转得慢**（见常量区的说明）。
 func _steering_visual_angle() -> float:
 	var max_a := maxf(max_steering_angle, 0.05)
-	return clampf(true_steering_amount / max_a, -1.0, 1.0) * SteeringWheelVisual.MAX_ANGLE
+	return clampf(true_steering_amount / max_a, -1.0, 1.0) \
+		* SteeringWheelVisual.MAX_ANGLE * STEER_VISUAL_GAIN
+
+
+## 方向盘当前转角朝目标角靠近（阻尼）。
+##
+## 用指数收敛（1 - e^(-k·dt)）而不是固定步长 lerp：
+## 帧率变了收敛速度不变，60 fps 和 144 fps 看起来一样。
+func _steer_visual_smooth(cur: float, target: float, delta: float) -> float:
+	var k := 1.0 - exp(-STEER_VISUAL_DAMP * delta)
+	return cur + (target - cur) * k
 
 
 ## 读玩家输入 → 写 GEVP 原生输入量。
@@ -365,12 +414,27 @@ func set_body_visible(v: bool) -> void:
 	# 所以上面那圈遍历藏不到它，得单独说一声。
 	if steering_wheel != null:
 		steering_wheel.set_parts_visible(v)
+	# 驾驶员同理：他在 Body 容器里，但人是个容器节点。
+	if driver != null:
+		driver.set_parts_visible(v)
 	for w in wheel_array:
 		if w.wheel_node == null:
 			continue
 		for gc in w.wheel_node.get_children():
 			if gc is MeshInstance3D:
 				(gc as MeshInstance3D).visible = v
+
+
+## 显示 / 隐藏驾驶员（跟「藏车身」是两回事）。
+##
+## 驾驶座视角要单独藏人：镜头就在驾驶员的眼睛位置，
+## 看到的「自己的手」是贴在镜头前的一小块网格 ——
+## 手握轮圈的姿态很难调到既不穿模又不挡视线，
+## 而且第一人称视角本来也看不见自己的身体。
+## 车外视角（追车 / 车外环绕）里人照常显示。
+func set_driver_visible(v: bool) -> void:
+	if driver != null:
+		driver.set_view_visible(v)
 
 
 ## 车身当前是不是看得见的（门禁用来核对第一人称视角确实藏了车身）
@@ -438,6 +502,10 @@ func reset_to_basis(pos: Vector3, basis_m: Basis) -> void:
 	handbrake_input = 0.0
 	# 方向盘也要归零 —— 不然复位之后方向盘还歪着，
 	# 直到下一帧物理跑起来才自己转回去（那一帧的画面是错的）。
+	#
+	# 平滑后的那个角度也要一起清 —— 它是阻尼累加出来的，
+	# 不清的话复位后会从旧角度慢慢滑回中间，看着像方向盘自己转了一下。
+	_steer_visual = 0.0
 	if steering_wheel != null:
 		steering_wheel.set_angle(0.0)
 	_sync_wheel_state()

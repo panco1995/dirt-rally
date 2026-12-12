@@ -298,6 +298,11 @@ func _apply_view(instant: bool) -> void:
 	_look_yaw = 0.0
 	if target != null and target.has_method("set_body_visible"):
 		target.set_body_visible(not bool(VIEWS[view].get("hide_body", false)))
+	# 驾驶座视角不显示驾驶员：镜头就在驾驶员眼睛的位置，
+	# 看到的「自己的手」是贴在镜头前的一小块网格，很难调。
+	# 车外视角里人照常显示（追车视角能看到驾驶员的脑袋）。
+	if target != null and target.has_method("set_driver_visible"):
+		target.set_driver_visible(str(VIEWS[view]["kind"]) != "cockpit")
 	if instant:
 		_blend = 0.0
 		_initialized = false

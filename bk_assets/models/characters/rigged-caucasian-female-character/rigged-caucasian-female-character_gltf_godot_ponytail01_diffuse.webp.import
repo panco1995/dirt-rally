@@ -1,0 +1,45 @@
+[remap]
+
+importer="texture"
+type="CompressedTexture2D"
+uid="uid://6sg7vihn33cf"
+path.s3tc="res://.godot/imported/rigged-caucasian-female-character_gltf_godot_ponytail01_diffuse.webp-65bf19f6aaf76f702f8d991a299cca73.s3tc.ctex"
+path.etc2="res://.godot/imported/rigged-caucasian-female-character_gltf_godot_ponytail01_diffuse.webp-65bf19f6aaf76f702f8d991a299cca73.etc2.ctex"
+metadata={
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
+}
+generator_parameters={
+"md5": "6c91a264065a8d35ad6260cdb2d506f1"
+}
+
+[deps]
+
+source_file="res://bk_assets/models/characters/rigged-caucasian-female-character/rigged-caucasian-female-character_gltf_godot_ponytail01_diffuse.webp"
+dest_files=["res://.godot/imported/rigged-caucasian-female-character_gltf_godot_ponytail01_diffuse.webp-65bf19f6aaf76f702f8d991a299cca73.s3tc.ctex", "res://.godot/imported/rigged-caucasian-female-character_gltf_godot_ponytail01_diffuse.webp-65bf19f6aaf76f702f8d991a299cca73.etc2.ctex"]
+
+[params]
+
+compress/mode=2
+compress/high_quality=false
+compress/lossy_quality=0.7
+compress/uastc_level=0
+compress/rdo_quality_loss=0.0
+compress/hdr_compression=1
+compress/normal_map=0
+compress/channel_pack=0
+mipmaps/generate=true
+mipmaps/limit=-1
+roughness/mode=0
+roughness/src_normal=""
+process/channel_remap/red=0
+process/channel_remap/green=1
+process/channel_remap/blue=2
+process/channel_remap/alpha=3
+process/fix_alpha_border=true
+process/premult_alpha=false
+process/normal_map_invert_y=false
+process/hdr_as_srgb=false
+process/hdr_clamp_exposure=false
+process/size_limit=0
+detect_3d/compress_to=0

@@ -56,7 +56,7 @@ const DRIVER_EYE := {
 ## 跟 E30 的值几乎一样 —— 归一后车长一样，驾驶座位置也就差不多。
 const DRIVER_EYE_DEFAULT := Vector3(-0.32, 0.93, -0.13)
 
-## 方向盘登记表：车模路径 → {axis: 转轴, nodes: 要跟着转的网格节点}
+## 方向盘登记表：车模路径 → {axis: 转轴, nodes: 要跟着转的网格节点, driver: 驾驶员参数}
 ##
 ## 为什么要逐车登记（量出来的，不是猜的）：
 ##   三个车模的方向盘既没有规律的名字，也没有一样的倾角：
@@ -75,13 +75,24 @@ const DRIVER_EYE_DEFAULT := Vector3(-0.32, 0.93, -0.13)
 ## nodes 可以有多个：它们一起绕同一条轴转。
 ##   E30 的方向盘是「轮圈 + 轮毂上的 BMW 标」两个节点 ——
 ##   只转轮圈的话那个标会留在原地，看着像标自己在转。
+##
+## driver 是驾驶员的参数（见 DriverRig）：
+##   scale 人物缩放。**必须缩**：车的座舱只有实车的 ~2/3
+##         （方向盘离视线 0.32 m，真车 0.55~0.65 m），
+##         1:1 放一个 1.59 m 的人进去，手够不到轮圈。
+##   lean  上身前倾角（弧度）。绕**髋关节**转，腿才不会跟着倒。
+##         前倾是**节点旋转**做的（素材的骨骼链分叉，
+##         只有 DEF-spine 在躯干那条链上，改它头和手臂不会跟着动）。
 const STEERING_WHEEL := {
 	"res://bk_assets/models/cars/bmw-e30-car/bmw-e30-car_gltf_godot.glb":
-		{"axis": Vector3(0.0, 0.559, -0.829), "nodes": ["Torus", "Logo_004"]},
+		{"axis": Vector3(0.0, 0.559, -0.829), "nodes": ["Torus", "Logo_004"],
+			"driver": {"scale": 0.85, "lean": 0.12}},
 	"res://bk_assets/models/cars/car-004-pourche-911-3d-model/car-004-pourche-911-3d-model_gltf_godot.glb":
-		{"axis": Vector3(0.0, 0.0, 1.0), "nodes": ["Steer"]},
+		{"axis": Vector3(0.0, 0.0, 1.0), "nodes": ["Steer"],
+			"driver": {"scale": 0.85, "lean": 0.12}},
 	"res://bk_assets/models/cars/car-006-audi-rs6-avant-2020/car-006-audi-rs6-avant-2020_gltf_godot.glb":
-		{"axis": Vector3(0.0, 1.0, 0.0), "nodes": ["Wheels"]},
+		{"axis": Vector3(0.0, 1.0, 0.0), "nodes": ["Wheels"],
+			"driver": {"scale": 0.85, "lean": 0.12}},
 }
 
 
@@ -104,6 +115,9 @@ class SteeringSpec:
 	var parts: Array = []                ## [{mesh: Mesh, xform: Transform3D}] —— 要跟着转的零件
 	var pivot := Vector3.ZERO             ## 盘心（车身局部，旋转的枢轴）
 	var axis := Vector3.UP                ## 转轴（车身局部，单位向量，指向驾驶员）
+	var rim_radius := 0.15                ## 轮圈半径（米）—— 驾驶员的手要握在这个圆上
+	var driver_scale := 0.0               ## 驾驶员缩放（0 = 这台车不配驾驶员）
+	var driver_lean := 0.0                ## 驾驶员上身前倾角（弧度）
 
 
 var body_parts: Array = []               ## [{mesh: Mesh, xform: Transform3D}] —— 车身零件
@@ -268,6 +282,21 @@ func _load_model(entries: Array, yaw_deg: float) -> void:
 		sw.parts = sw_parts
 		sw.pivot = sw_pivot
 		sw.axis = sw_axis
+		# 轮圈半径：离转轴最远的顶点到轴的距离。
+		# 驾驶员的手要握在这个圆上（见 DriverRig），所以得量出来。
+		var rim := 0.0
+		for p in sw_parts:
+			var pm: Mesh = p["mesh"]
+			var px: Transform3D = p["xform"]
+			for si in pm.get_surface_count():
+				var arr := pm.surface_get_arrays(si)
+				for v in arr[Mesh.ARRAY_VERTEX]:
+					var w: Vector3 = px * v
+					rim = maxf(rim, (w - sw_pivot).cross(sw_axis).length())
+		sw.rim_radius = rim
+		var drv: Dictionary = sw_cfg.get("driver", {})
+		sw.driver_scale = float(drv.get("scale", 0.0))
+		sw.driver_lean = float(drv.get("lean", 0.0))
 		steering_wheel = sw
 
 	# 候选节点拆成碎块
