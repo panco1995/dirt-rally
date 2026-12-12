@@ -24,22 +24,52 @@ const DIAL_TICKS := 40
 const GO_DURATION := 1.1
 ## ── 倒计时 / GO 的视觉 ─────────────────────────────────────
 ##
-## 三个坑，每一个都是「看不清」：
+## 用美术素材画（`assets/ui/countdown.png`）：一张图里横排四块 —— 3 / 2 / 1 / GO!，
+## 每块自带底板（数字是蓝色科技圆盘，GO! 是金色爆发），所以**不再画**以前那个
+## 深色圆底 + 橙圈 + 白字。
 ##
-## 1) **位置**：原来画在屏幕正中偏上（vp.y*0.42），而车正好在那个高度 ——
-##    大数字被车压掉一半。现在提到屏幕上方 28%，圆心完全在车顶之上。
-## 2) **底衬**：浅灰半透明圆在浅色沙地 / 浅蓝天空上等于没有 ——
-##    改成**深色半透明**圆，白字压在上面才够对比。
-## 3) **描边**：数字直接画在天空上会糊。加一圈深色描边，任何背景都读得出。
+## 1) **位置**：画在屏幕上方 28% 处。以前是画在正中偏上（vp.y*0.42），
+##    而车正好在那个高度 —— 大数字被车压掉一半。
+## 2) **源矩形是量出来的，不是四等分**：四块宽度不一样（GO! 那块宽得多），
+##    相邻两块的光晕还几乎连着。左右边界取的是图里不透明像素之间的间隔；
+##    上下统一用 y 310~636 这一条带 —— 四块缩放比例一致、数字的基线也齐，
+##    换数字的时候不会跳。
+## 3) **素材带在屏幕上的高度固定**（COUNTDOWN_SPRITE_H）：跟 HUD 其它元素一样
+##    用固定像素，不跟着窗口大小变。
+const COUNTDOWN_TEX := "res://assets/ui/countdown.png"
+const COUNTDOWN_FRAMES := [
+	Rect2(0, 310, 394, 326),      ## 3
+	Rect2(394, 310, 361, 326),    ## 2
+	Rect2(755, 310, 345, 326),    ## 1
+	Rect2(1100, 310, 572, 326),   ## GO!
+]
+const COUNTDOWN_CY := 0.28          ## 中心在屏幕高度的百分之多少处
+const COUNTDOWN_SPRITE_H := 230.0   ## 素材带在屏幕上的高度（px）
+
+## ── 倒计时动画 ─────────────────────────────────────────────
 ##
-## 圆底再配一圈亮橙色描边，呼应 HUD 里的橙色强调色。
-const COUNTDOWN_CY := 0.28          ## 圆心在屏幕高度的百分之多少处
-const COUNTDOWN_FONT := 132         ## 数字字号
-const COUNTDOWN_GO_FONT := 100      ## GO 字号（两个字母，要塞进同一个圆里）
-const COUNTDOWN_DISC_R := 92.0      ## 圆底半径 (px)
-const COUNTDOWN_DISC_COLOR := Color(0.05, 0.06, 0.09, 0.45)  ## 深色底：白字压得住
-const COUNTDOWN_RING_COLOR := Color(1.0, 0.72, 0.22, 0.85)   ## 亮橙描边
-const COUNTDOWN_TEXT := Color(1, 1, 1)
+## 3 / 2 / 1：**弹出** —— 每次换数字从 0.5 倍冲过 1.0（过冲约 12%）再落回来。
+## 早先那个「一秒内从 1.0 慢慢涨到 1.12」的脉冲换掉了：那是匀速放大，
+## 没有「砸下来」的感觉，跟 GO 的冲刺也对不上。
+const POP_TIME := 0.26        ## 弹出动画时长（秒）
+const POP_FROM := 0.5         ## 从几倍开始
+const POP_OVERSHOOT := 3.0    ## 过冲力度（ease-out-back 的 c1；3.0 → 峰值约 1.25）
+const POP_FADE := 0.07        ## 淡入时长（秒）
+## 环形脉冲：数字出现时从底盘边缘往外扩一圈、边扩边淡的环。
+## 「轻微」= 最多 0.45 不透明、线宽 4 px；两圈错开 0.3 s，第二圈更淡。
+const RING_TIME := 0.75       ## 一圈扩多久（秒）
+const RING_STAGGER := 0.30    ## 第二圈比第一圈晚多久（秒）
+const RING_R0 := 100.0        ## 起始半径（px）≈ 素材里数字底盘在屏幕上的半径
+const RING_R1 := 168.0        ## 结束半径（px）
+const RING_ALPHA := 0.45
+const RING_WIDTH := 4.0
+const RING_COLOR := Color(0.30, 0.72, 1.0)   ## 跟素材的蓝色霓虹一致
+## GO!：**白色闪光** + **冲刺**（冲进来之后继续朝镜头放大，边冲边淡出）。
+const GO_FLASH_TIME := 0.18   ## 闪光时长（秒）
+const GO_FLASH_ALPHA := 0.32  ## 整屏那层白的不透明度（只是「闪一下」，不能盖住画面）
+const GO_PUNCH_TIME := 0.16   ## 冲进来的时长（秒）
+const GO_PUNCH_FROM := 0.4    ## 从几倍开始冲
+const GO_ZOOM := 0.22         ## 冲进来之后到淡出结束一共再放大多少
 
 ## ── 小地图（跟随窗口，车头朝上）────────────────────────────
 ## 圆形面板的直径 (px)
@@ -93,11 +123,18 @@ var _font_bold: SystemFont
 var _font_italic: SystemFont          ## 斜体（中文标签用）
 var _font_italic_bold: SystemFont     ## 斜体加粗
 var _font_num: SystemFont             ## 仪表盘数字（拉丁窄斜体）
+var _countdown_tex: Texture2D = null  ## 倒计时素材（3 / 2 / 1 / GO! 四连图）
 var _gear_box := StyleBoxFlat.new()   ## 挡位框（圆角，预先建好别每帧 new）
 var _messages: Array = []      ## [{text, time, color}]
 ## GO 字的剩余显示时间（0 = 不显示）。
 ## 它画在**倒计时数字同一个位置**，所以单独一个计时器，不进消息队列。
 var _go_left := 0.0
+## GO! 已经显示了多久（冲刺 / 闪光的动画时钟，show_go() 时清零）
+var _go_t := 0.0
+## 当前显示的倒计时数字（3 / 2 / 1；0 = 没在倒计时）。
+## 换数字的那一刻把 _cd_t 清零 —— 弹出动画和环形脉冲都从那一刻起算。
+var _cd_v := 0
+var _cd_t := 0.0
 ## 每条边的世界 XZ 点（0 = 主线，其余 = 分叉），由 set_track() 填
 var _map_edges: Array = []
 ## 小地图当前的视点状态（_process 更新，_draw 用）
@@ -117,6 +154,11 @@ func _ready() -> void:
 	_font_italic_bold = MenuTheme.make_hud_italic(800)
 	# 大数字单独一套拉丁窄斜体（界面字体的中文数字太圆润）
 	_font_num = MenuTheme.make_num_font(800, true)
+	_countdown_tex = load(COUNTDOWN_TEX) as Texture2D
+	if _countdown_tex == null:
+		# 素材没导入（.godot/imported 里没有）时会走到这儿 —— 倒计时会整个不显示，
+		# 属于「静默坏掉」，所以直接报错到日志里，别让游戏悄悄少一块 UI。
+		push_error("倒计时素材 %s 载不进来（先跑一次 make import）" % COUNTDOWN_TEX)
 	_gear_box.bg_color = Color(0.10, 0.11, 0.13, 0.88)
 	_gear_box.set_corner_radius_all(6)
 	_gear_box.set_border_width_all(1)
@@ -135,6 +177,7 @@ func push_message(text: String, duration: float = 2.0, color: Color = ACCENT) ->
 ## 不走消息队列 —— 消息队列在屏幕正中偏下，跟倒计时的大数字对不齐。
 func show_go() -> void:
 	_go_left = GO_DURATION
+	_go_t = 0.0
 
 
 ## 清掉所有临时提示。
@@ -148,6 +191,17 @@ func clear_messages() -> void:
 func _process(delta: float) -> void:
 	if _go_left > 0.0:
 		_go_left -= delta
+		_go_t += delta
+	# 倒计时数字换了就把动画时钟清零（暂停时树停住，这个时钟也跟着停）
+	if race != null and race.state == RaceManager.State.COUNTDOWN:
+		var v := _countdown_number()
+		if v != _cd_v:
+			_cd_v = v
+			_cd_t = 0.0
+		else:
+			_cd_t += delta
+	else:
+		_cd_v = 0
 	for i in range(_messages.size() - 1, -1, -1):
 		_messages[i]["time"] = float(_messages[i]["time"]) - delta
 		if float(_messages[i]["time"]) <= 0.0:
@@ -176,6 +230,8 @@ func _draw() -> void:
 	if race == null:
 		return
 	var vp := get_viewport_rect().size
+	# GO 的白色闪光画在**所有面板之前**：它闪的是 3D 画面，不该把圈数 / 名次面板也洗白
+	_draw_go_flash(vp)
 	_draw_lap_panel()
 	_draw_rank_panel(vp)
 	_draw_checkpoint_panel(vp)
@@ -685,58 +741,92 @@ func _draw_north() -> void:
 		Color(1, 1, 1, 0.92))
 
 
-## 倒计时数字（和 GO）背后的圆：深色半透明底 + 一圈亮橙描边。
+## 当前该显示的倒计时数字（3 / 2 / 1）
+func _countdown_number() -> int:
+	return clampi(int(ceil(max(race.countdown_value, 0.0))), 1, 3)
+
+
+## 倒计时（和 GO）的中心位置 —— 屏幕上方，避开车。
+func _countdown_center(vp: Vector2) -> Vector2:
+	return Vector2(vp.x * 0.5, vp.y * COUNTDOWN_CY + 60.0)
+
+
+## ease-out-back：0 → 1，中途冲过 1 再落回来（弹出 / 冲进来的「弹」就靠它）。
 ##
-## 圆心跟着数字走，半径跟着数字的缩放脉冲一起变 ——
-## 圆始终把字包在里面，不会出现「字跑出圆外」。
-func _draw_countdown_disc(vp: Vector2, scale_pop: float, alpha: float = 1.0) -> void:
-	var c := _countdown_center(vp, scale_pop)
-	var r := COUNTDOWN_DISC_R * scale_pop
-	var fill := COUNTDOWN_DISC_COLOR
-	fill.a *= alpha
-	draw_circle(c, r, fill)
-	var ring := COUNTDOWN_RING_COLOR
-	ring.a *= alpha
-	draw_arc(c, r - 2.0, 0.0, TAU, 64, ring, 3.0, true)
+## c1 越大冲得越过头：1.70158 是 CSS 那套的默认值（过冲约 10%），
+## 这里用 3.0（过冲 25%），因为是从 0.5 倍起跳 —— 折算到实际缩放上峰值约 1.12。
+static func _ease_out_back(u: float, c1: float) -> float:
+	var c3 := c1 + 1.0
+	return 1.0 + c3 * pow(u - 1.0, 3.0) + c1 * pow(u - 1.0, 2.0)
 
 
-## 倒计时圆（和数字）的中心位置 —— 屏幕上方，避开车。
-func _countdown_center(vp: Vector2, scale_pop: float) -> Vector2:
-	return Vector2(vp.x * 0.5, vp.y * COUNTDOWN_CY + 60.0 * scale_pop)
-
-
-## 倒计时的大字：白色 + 深色描边。
+## 画素材里的一块（frame：0 = 3、1 = 2、2 = 1、3 = GO!）。
 ##
-## 描边是必需的：纯白字压在浅蓝天空 / 米黄沙地上会糊成一团。
-## 描边颜色带一点透明，边缘才不会显得生硬。
-func _draw_countdown_text(vp: Vector2, scale_pop: float, txt: String,
-		font_size: int, alpha: float = 1.0) -> void:
-	var c := _countdown_center(vp, scale_pop)
-	var size_px := int(font_size * scale_pop)
-	# 基线在圆心下方：字形高约 0.72 em，往上挪一半字高就正好居中
-	var base := Vector2(vp.x * 0.5 - 120.0, c.y + 46.0 * scale_pop)
-	draw_string_outline(_font_bold, base, txt, HORIZONTAL_ALIGNMENT_CENTER, 240, size_px, 6,
-		Color(0, 0, 0, 0.8 * alpha))
-	var col := COUNTDOWN_TEXT
-	col.a *= alpha
-	draw_string(_font_bold, base, txt, HORIZONTAL_ALIGNMENT_CENTER, 240, size_px, col)
+## scale：整块绕中心缩放；alpha：整块透明度。
+func _draw_countdown_sprite(vp: Vector2, frame: int, scale: float, alpha: float) -> void:
+	if _countdown_tex == null:
+		return
+	var src: Rect2 = COUNTDOWN_FRAMES[clampi(frame, 0, COUNTDOWN_FRAMES.size() - 1)]
+	var k := COUNTDOWN_SPRITE_H / src.size.y * scale
+	var dst_size := src.size * k
+	draw_texture_rect_region(_countdown_tex,
+		Rect2(_countdown_center(vp) - dst_size * 0.5, dst_size), src, Color(1, 1, 1, alpha))
+
+
+## 环形脉冲：两圈错开的环，从数字底盘的边缘往外扩，边扩边淡。
+##
+## 画在数字**下面**（先画环再画数字），环从底盘外沿起跳，所以不会盖住数字。
+## t 是这个数字已经显示了多久 —— 换数字时清零，环跟着重新扩。
+func _draw_ring_pulse(vp: Vector2, t: float) -> void:
+	var c := _countdown_center(vp)
+	for k in 2:
+		var tt := t - float(k) * RING_STAGGER
+		if tt < 0.0 or tt > RING_TIME:
+			continue
+		var u := tt / RING_TIME
+		var e := 1.0 - pow(1.0 - u, 3.0)      ## 先快后慢
+		var col := RING_COLOR
+		col.a = RING_ALPHA * (1.0 - u) * (1.0 if k == 0 else 0.55)
+		draw_arc(c, lerpf(RING_R0, RING_R1, e), 0.0, TAU, 72, col,
+			RING_WIDTH * (1.0 - 0.5 * u), true)
+
+
+## GO 的白色闪光：整屏一层很淡的白 + 数字背后一团柔光，0.18 秒内衰减掉。
+##
+## 柔光是几个同心圆叠出来的（越靠里越亮）—— 一次 draw_circle 画出来的是硬边圆，
+## 看着像贴了个白盘子，不像光。
+func _draw_go_flash(vp: Vector2) -> void:
+	if _go_left <= 0.0 or _go_t >= GO_FLASH_TIME:
+		return
+	var f := 1.0 - _go_t / GO_FLASH_TIME
+	draw_rect(Rect2(Vector2.ZERO, vp), Color(1, 1, 1, GO_FLASH_ALPHA * f * f))
+	var c := _countdown_center(vp)
+	for i in 5:
+		var r := lerpf(RING_R1 * 1.15, RING_R0 * 0.45, float(i) / 4.0)
+		draw_circle(c, r, Color(1, 1, 1, 0.14 * f))
 
 
 func _draw_center(vp: Vector2) -> void:
 	if race.state == RaceManager.State.COUNTDOWN:
-		var v := int(ceil(max(race.countdown_value, 0.0)))
-		var scale_pop := 1.0 + 0.12 * fmod(race.countdown_value, 1.0)
-		var txt := str(maxi(v, 1))
-		_draw_countdown_disc(vp, scale_pop)
-		_draw_countdown_text(vp, scale_pop, txt, COUNTDOWN_FONT)
+		# 倒计时 3 → 2 → 1，素材里是第 0 / 1 / 2 块
+		var v := _countdown_number()
+		_draw_ring_pulse(vp, _cd_t)
+		var scale := lerpf(POP_FROM, 1.0, _ease_out_back(clampf(_cd_t / POP_TIME, 0.0, 1.0), POP_OVERSHOOT))
+		var alpha := clampf(_cd_t / POP_FADE, 0.0, 1.0)
+		_draw_countdown_sprite(vp, 3 - v, scale, alpha)
 		return
-	# GO：跟倒计时数字同一个位置、同一个字号，只是慢慢淡出
+	# GO!：跟倒计时数字同一个位置
 	if _go_left <= 0.0:
 		return
+	# 冲刺：先冲进来（带过冲），再继续朝镜头放大，同时淡出
+	var scale := 1.0
+	if _go_t < GO_PUNCH_TIME:
+		scale = lerpf(GO_PUNCH_FROM, 1.0, _ease_out_back(_go_t / GO_PUNCH_TIME, POP_OVERSHOOT))
+	else:
+		scale = 1.0 + GO_ZOOM * clampf((_go_t - GO_PUNCH_TIME) / (GO_DURATION - GO_PUNCH_TIME), 0.0, 1.0)
 	var u := 1.0 - _go_left / GO_DURATION
 	var alpha := clampf(1.0 - u * u, 0.0, 1.0)
-	_draw_countdown_disc(vp, 1.0, alpha)
-	_draw_countdown_text(vp, 1.0, "GO", COUNTDOWN_GO_FONT, alpha)
+	_draw_countdown_sprite(vp, 3, scale, alpha)
 
 
 func _draw_messages(vp: Vector2) -> void:
