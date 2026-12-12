@@ -395,6 +395,17 @@ func set_headlights(on: bool) -> void:
 			(c as Light3D).visible = on
 
 
+## 车灯现在是开着的吗（手动切灯要用：亮着就关、灭着就开）
+func headlights_on() -> bool:
+	var hl := get_node_or_null("Headlights")
+	if hl == null:
+		return false
+	for c in hl.get_children():
+		if c is Light3D and (c as Light3D).visible:
+			return true
+	return false
+
+
 ## 显示 / 隐藏车身网格（第一人称视角用）。
 ##
 ## 相机坐进车厢后，车身会挡住大半个视野 —— 第一人称视角要把车身整个藏起来，

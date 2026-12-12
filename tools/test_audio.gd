@@ -73,10 +73,10 @@ func _initialize() -> void:
 			SfxPool.COUNT_2, SfxPool.COUNT_1, SfxPool.GO, SfxPool.GO_WHOOSH,
 			SfxPool.LAP, SfxPool.BEST, SfxPool.FINISH, SfxPool.GEAR_SHIFT,
 			SfxPool.BLOWOFF, SfxPool.START_UP, SfxPool.SHUT_OFF, SfxPool.FLIP,
-			SfxPool.RESET]:
+			SfxPool.RESET, SfxPool.HORN, SfxPool.LIGHT_SWITCH]:
 		if load(p) as AudioStreamWAV == null:
 			ui_missing.append(str(p).get_file())
-	_check(ui_missing.is_empty(), "菜单与比赛事件的 21 个素材都载得进来%s" % (
+	_check(ui_missing.is_empty(), "菜单与比赛事件的 23 个素材都载得进来%s" % (
 		"" if ui_missing.is_empty() else "（缺 %s）" % ", ".join(ui_missing)))
 
 	# ---- 背景音乐 ----
@@ -245,6 +245,17 @@ func _check_stream(label: String, path: String) -> void:
 		"%s 载得进来（%s，%.2f s）" % [label, path.get_file(), s.get_length() if s != null else 0.0])
 
 
+## 某个输入动作绑着的物理键码
+func _action_keys(action: String) -> Array:
+	var out: Array = []
+	if not InputMap.has_action(action):
+		return out
+	for e in InputMap.action_get_events(action):
+		if e is InputEventKey:
+			out.append((e as InputEventKey).physical_keycode)
+	return out
+
+
 func _check_loop(label: String, path: String, want: Array) -> void:
 	var s := load(path) as AudioStreamWAV
 	if s == null:
@@ -358,6 +369,14 @@ func _report() -> void:
 	# 甩尾全程胎噪都不能盖住引擎（半油门甩尾时引擎最弱，是最危险的一档）
 	_check(_drift_over <= 0.0, "甩尾全程胎噪没盖住引擎（最差一帧：胎噪 %.1f dB vs 引擎 %.1f dB，车速 %.1f m/s，差 %+.1f dB）" % [
 		_drift_over_skid, _drift_over_eng, _drift_over_speed, _drift_over])
+	# --- 车灯 ---
+	# 手动切灯（H 键）要用「现在是开着吗」这个查询，开关状态得对得上
+	_car.set_headlights(true)
+	var light_on := _car.headlights_on()
+	_car.set_headlights(false)
+	var light_off := not _car.headlights_on()
+	_check(light_on and light_off, "车灯能开关（开 → 关 → 状态对得上）")
+
 	# --- 换挡 / 收油泄压 ---
 	# 直线全油门那段这台车挂着一挡跑完全程（12 m/s 还升不上去），
 	# 所以直接拨挡位、踩放踏板来验接线 —— 声音该在「状态变化的那一刻」响。
@@ -373,6 +392,12 @@ func _report() -> void:
 	_car.throttle_input = 0.0
 	_fx.update_vehicle(_car)
 	_check(_fx.blowoff_count() == blow_before + 1, "松开油门，泄压音就响")
+	# 喇叭 / 车灯的按键注册：写错了玩家按了没反应，这种错只有门禁能拦
+	var horn_keys := _action_keys("horn")
+	var light_keys := _action_keys("headlights")
+	_check(KEY_G in horn_keys, "喇叭默认键是 G（实际 %s）" % str(horn_keys))
+	_check(KEY_H in light_keys, "车灯默认键是 H（实际 %s）" % str(light_keys))
+
 	# --- 撞击 ---
 	var max_hit := 0.0
 	for h in _hits:

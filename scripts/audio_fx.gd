@@ -227,6 +227,23 @@ func play_gate() -> void:
 		_gate.play()
 
 
+## 喇叭（G 键）：按一下响一声。
+##
+## 不做「按住持续鸣」：窗口失焦时松开键的事件收不到，
+## 一个卡住的喇叭是停不下来的那种烦。
+func play_horn() -> void:
+	if _sfx == null:
+		return
+	_sfx.play(SfxPool.HORN, -10.0)
+
+
+## 车灯开关（H 键）那声「咔」
+func play_light_switch() -> void:
+	if _sfx == null:
+		return
+	_sfx.play(SfxPool.LIGHT_SWITCH, -14.0)
+
+
 func _process(delta: float) -> void:
 	if _skid:
 		_cur_skid_db = lerpf(_cur_skid_db, _skid_db, 1.0 - exp(-9.0 * delta))

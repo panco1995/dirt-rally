@@ -50,6 +50,9 @@ const SHUT_OFF := "res://assets/sounds/Vehicles_Engines_SFX_FREE_Lite_34/WAV/Eng
 ## 提示音（Arcade & UI 包）
 const FLIP := "res://assets/sounds/ArcadeUI_SFX_FREE_Lite_56/WAV/UI/error/error_01.wav"
 const RESET := "res://assets/sounds/ArcadeUI_SFX_FREE_Lite_56/WAV/UI/pop/pop_01.wav"
+## 车外的东西：喇叭（G 键）、车灯开关（H 键）
+const HORN := "res://assets/sounds/Vehicles_Engines_SFX_FREE_Lite_34/WAV/Horns_Doors/horn/horn_01.wav"
+const LIGHT_SWITCH := "res://assets/sounds/ArcadeUI_SFX_FREE_Lite_56/WAV/UI/toggle/toggle_01.wav"
 
 ## 菜单角色的音 + 音量档。
 ## 名字跟调用点一一对应：`play_role("page_in")`。

@@ -52,6 +52,8 @@
   "action.reset_car": "复位",
   "action.toggle_hud": "HUD",
   "action.camera": "切换视角",
+  "action.horn": "喇叭",
+  "action.headlights": "车灯",
   "key.space": "空格",
   "key.enter": "回车",
   "difficulty.easy": "简单",

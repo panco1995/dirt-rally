@@ -10,8 +10,12 @@ const ACTIONS := {
 	"steer_right": [KEY_D, KEY_RIGHT],
 	"handbrake": [KEY_SPACE],
 	"reset_car": [KEY_R],
-	"toggle_hud": [KEY_H],
+	## HUD 开关原来占着 H，H 让给车灯了（用户指定的键位）。
+	## 想换回来在「设置 → 控制」里重绑就行。
+	"toggle_hud": [KEY_F1],
 	"camera": [KEY_V],
+	"horn": [KEY_G],
+	"headlights": [KEY_H],
 }
 
 ## 动作的 i18n key（菜单里显示的名字走翻译）
@@ -24,6 +28,8 @@ const ACTION_LABEL_KEYS := {
 	"reset_car": "action.reset_car",
 	"toggle_hud": "action.toggle_hud",
 	"camera": "action.camera",
+	"horn": "action.horn",
+	"headlights": "action.headlights",
 }
 
 ## 常用键的显示名。键码是逻辑键码（转换过物理键码之后的那个）。

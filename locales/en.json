@@ -52,6 +52,8 @@
   "action.reset_car": "Reset",
   "action.toggle_hud": "HUD",
   "action.camera": "Camera",
+  "action.horn": "Horn",
+  "action.headlights": "Headlights",
   "key.space": "Space",
   "key.enter": "Enter",
   "difficulty.easy": "Easy",

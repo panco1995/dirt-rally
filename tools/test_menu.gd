@@ -36,12 +36,12 @@ const EXPECT_BUTTONS := {
 	# 不写成常量：每加一辆车 / 一张地图都得回来改这里的数字，改漏了就是假红。
 	# 真正的期望值来自 GameMenu.CARS / GameMenu.MAPS，见 _check_button_counts()。
 	GameMenu.Page.SETTINGS: 6,    ## Controls / Difficulty / Language / Graphics / Camera / Back
-	GameMenu.Page.CONTROLS: 18,   ## 8 个动作 x 2 个绑定格子 + 恢复默认按键 + 返回
 	GameMenu.Page.DIFFICULTY: 4,  ## Easy / Normal / Hard / Back
 	GameMenu.Page.LANGUAGE: 4,    ## English / 中文 / 日本語 / Back
 }
-# 图形页 / 视角页不在这个表里：它们的按钮数 = 选项数 + 恢复默认 + 返回，
-# 而选项数是运行时才知道的（见 _check_button_counts）。
+# 控制页不在这个表里：它的按钮数 = 动作数 x 2 + 恢复默认 + 返回，
+# 而动作数是运行时才知道的（见 _check_button_counts）。
+# 加一个动作（喇叭、车灯…）不用回来改这个表。
 
 var _bad := 0
 var _menu: GameMenu
@@ -293,6 +293,14 @@ func _check_button_counts() -> void:
 			_fail("页面 %d 应有 %d 个按钮，实际 %d" % [page, want, got])
 			return
 
+	# 控制页单独比：每个动作两个绑定格子，外加恢复默认 + 返回。
+	# 期望值直接来自 InputBindings 的动作表，加一个动作不用改门禁。
+	var ctl_want := InputBindings.ACTIONS.size() * 2 + 2
+	var ctl_got := _btns(GameMenu.Page.CONTROLS).size()
+	if ctl_got != ctl_want:
+		_fail("控制页应有 %d 个按钮（= %d 个动作 x 2 + 恢复默认 + 返回），实际 %d" % [
+			ctl_want, InputBindings.ACTIONS.size(), ctl_got])
+		return
 	# 选车页单独比：期望值直接来自 CARS 表，加一辆车不用改门禁。
 	# 引擎调教的那四个按钮不在列表里（排在右侧预览面板的底部一行），
 	# 所以这里仍然只是 CARS 的条目数。

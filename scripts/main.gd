@@ -101,6 +101,8 @@ var audio: EngineAudio
 var sfx: AudioFx
 ## 背景音乐（菜单 / 比赛）。拆世界时它要活下来 —— 回到菜单还要接着放
 var bgm: BgmPlayer
+## 车灯的手动开关：-1 = 跟时间档走（夜里自动开），0 = 关，1 = 开
+var _lights_manual := -1
 var _last_checkpoint := Vector3.ZERO
 var _last_yaw := 0.0
 var _player_progress := 0.0
@@ -1211,6 +1213,8 @@ func _update_hud_gate() -> void:
 
 
 func _build_cars() -> void:
+	# 新一局：车灯回到「跟时间档走」（夜里自动开），手动切灯的状态不留到下一局
+	_lights_manual = -1
 	_car_model = CarModel.get_model(_car_path, _car_yaw)
 	if _car_model == null:
 		push_error("车模载入失败：%s" % _car_path)
@@ -1255,7 +1259,7 @@ func _build_cars() -> void:
 	player.grip = RallyCar.DEFAULT_GRIP
 	# 赛道：轮胎靠它查「这里是柏油还是土路」（柏油段摩擦更高，见 car.gd）
 	player.track_path = path
-	player.set_headlights(lights_on)
+	player.set_headlights(lights_on if _lights_manual < 0 else _lights_manual == 1)
 	_apply_capability(player, cap)
 	var start_idx := path.start_index
 	# 靠右行驶：车发在**右车道**（路面中线往右一个车道），不是中线上
@@ -1814,6 +1818,25 @@ func _handle_input() -> void:
 		_reset_to_checkpoint()
 	if Input.is_action_just_pressed("toggle_hud") and hud:
 		hud.visible = not hud.visible
+	if Input.is_action_just_pressed("horn"):
+		# AI 不会按喇叭 —— 只有玩家按（用户明确要求）
+		if sfx:
+			sfx.play_horn()
+	if Input.is_action_just_pressed("headlights"):
+		_toggle_headlights()
+
+
+## 手动画灯：现在是亮着就关掉，是灭的就打开。
+##
+## 跟时间档自动开灯的关系：**手动切过一次之后，这一局就以手动为准**，
+## 不再被时间档覆盖（夜里自动开的灯也能手动关掉）。
+func _toggle_headlights() -> void:
+	if player == null:
+		return
+	_lights_manual = 0 if player.headlights_on() else 1
+	player.set_headlights(_lights_manual == 1)
+	if sfx:
+		sfx.play_light_switch()
 
 
 ## 切换视角（循环），并把新视角写盘 —— 下次开赛还是它。
