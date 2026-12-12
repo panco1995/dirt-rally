@@ -1,15 +1,22 @@
 class_name VehicleTuning
 extends RefCounted
-## 引擎调教表：GEVP 上游的四套车辆预设，玩家在选车页挑一套。
+## 引擎调教表：GEVP 上游的三套车辆预设，玩家在选车页挑一套。
 ##
-## 四套预设的数值**照搬上游**（上游仓库 addons/gevp/scenes/ 下的 demo 车场景）：
+## 三套预设的数值**照搬上游**（上游仓库 addons/gevp/scenes/ 下的 demo 车场景）：
 ##   drift         upstream drift_car.tscn      —— 本项目按车重 / 轮径折算过，见下
 ##   arcade        upstream arcade_car.tscn
 ##   simcade       upstream simcade_car.tscn
-##   monster_truck upstream monster_truck.tscn
+##
+## 曾经还有第四套「越野」（上游 monster_truck.tscn），已经删掉：
+##   它的悬挂行程是 0.711 m，而 GEVP 把轮子的**视觉位置**直接摆在
+##   「弹簧当前长度」上（addons/gevp/scripts/wheel.gd 的 _process，行程 1:1、没有夹紧）。
+##   那个行程是给上游那台 0.85 m 轮径、轮拱巨大无比的卡车准备的；
+##   原样套到本项目 0.23 m 轮径的轿车上，轮心能往上抬 0.5 m ——
+##   轮胎直接穿过轮眉钻进引擎盖，再叠上 beam_axle 让左右轮互相倾斜，
+##   整台车看着像变形了。要加回来就得先把行程收进车模装得下的范围。
 ##
 ## 唯一一处**必须**动的是齿轮比：上游的齿比是按它自己那台车的轮径调的
-## （arcade 0.30 / simcade 0.355 / drift 0.38 / monster 0.85 m），
+## （arcade 0.30 / simcade 0.355 / drift 0.38 m），
 ## 本项目的车模轮径只有 0.23 m。齿比按轮径等比缩放之后，
 ## 转速曲线（rpm ∝ v·k/r）和驱动力曲线（F ∝ T·k/r）里的 k/r 都不变，
 ## 于是**加速能力和极速跟上游一模一样**（推导见 apply()）。
@@ -17,12 +24,12 @@ extends RefCounted
 ## 轮胎半径本身不能照抄：轮子网格就是车模里那几只，物理半径必须跟网格一致，
 ## 否则车轮转速和实际车速对不上（看起来在原地空转）。
 ##
-## 上游四套预设共用同一条扭矩曲线（Curve_bt7kc）。
+## 上游三套预设共用同一条扭矩曲线（Curve_bt7kc）。
 
 ## 路面类型。整张图只有泥土一种路面（见 RallyCar.SURFACE_DIRT）。
 const SURFACE_DIRT := "Dirt"
 
-## 上游四套预设共用的扭矩曲线（上游的 Curve_bt7kc）：
+## 上游三套预设共用的扭矩曲线（上游的 Curve_bt7kc）：
 ## 低转 0.49 → 0.618 转处到 1.0 → 断油转速回落到 0.69。
 const TORQUE_CURVE_POINTS := [Vector2(0.0, 0.4945), Vector2(0.618, 1.0), Vector2(1.0, 0.6923)]
 
@@ -233,68 +240,6 @@ const PRESETS := [
 			"longitudinal_grip": 0.56,
 		},
 	},
-	{
-		"id": "monster_truck",
-		"name": "tuning.monster_truck",
-		"desc": "tuning.monster_truck.desc",
-		"upstream": "addons/gevp/scenes/monster_truck.tscn",
-		"ref_radius": 0.85,
-		"friction": 2.4,
-		"capability": {"top_speed": 76.2, "lat_accel": 7.0, "brake_decel": 15.3, "max_accel": 9.2},
-		"params": {
-			"steering_slip_assist": 0.6,
-			"countersteer_assist": 0.0,
-			"max_steering_angle": 0.5,
-			"enable_stability": true,
-			"stability_yaw_engage_angle": 0.0,
-			"stability_yaw_strength": 0.0,
-			"stability_yaw_ground_multiplier": 0.0,
-			"max_torque": 3390.0,
-			"max_rpm": 7000.0,
-			"idle_rpm": 1000.0,
-			"motor_moment": 0.5,
-			"gear_ratios": [1.0, 0.8],
-			"final_drive": 16.192,
-			"reverse_ratio": 1.0,
-			"shift_time": 0.3,
-			"automatic_transmission": true,
-			"front_torque_split": 0.5,
-			"variable_torque_split": false,
-			"front_variable_split": 0.5,
-			"front_torque_vectoring": 0.1,
-			"rear_torque_vectoring": 0.1,
-			"vehicle_mass": 4536.0,
-			"front_weight_distribution": 0.5,
-			"center_of_gravity_height_offset": -0.8,
-			"front_spring_length": 0.711,
-			"rear_spring_length": 0.711,
-			"front_resting_ratio": 0.3,
-			"rear_resting_ratio": 0.3,
-			"front_damping_ratio": 0.2,
-			"rear_damping_ratio": 0.2,
-			"front_bump_damp_multiplier": 1.0,
-			"front_rebound_damp_multiplier": 1.0,
-			"rear_bump_damp_multiplier": 1.0,
-			"rear_rebound_damp_multiplier": 1.0,
-			"front_arb_ratio": 0.0,
-			"rear_arb_ratio": 0.0,
-			"front_camber": 0.01745329,
-			"rear_camber": 0.01745329,
-			"front_toe": 0.01,
-			"rear_toe": 0.01,
-			"front_beam_axle": true,
-			"rear_beam_axle": true,
-			"front_tire_width": 1000.0,
-			"rear_tire_width": 1000.0,
-			"front_wheel_mass": 363.0,
-			"rear_wheel_mass": 363.0,
-			"braking_grip_multiplier": 1.5,
-			"coefficient_of_drag": 0.3,
-			"frontal_area": 2.0,
-			"tire_stiffness": 0.5,
-			"longitudinal_grip": 0.5,
-		},
-	},
 ]
 
 
@@ -349,7 +294,7 @@ static func apply(car: RallyCar, model: CarModel, preset_id: String) -> void:
 		else:
 			car.set(k, params[k])
 
-	# 2. 扭矩曲线：上游四套预设共用同一条
+	# 2. 扭矩曲线：上游三套预设共用同一条
 	car.torque_curve = _torque_curve()
 
 	# 3. 轮胎半径跟着车模走

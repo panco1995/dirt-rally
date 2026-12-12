@@ -142,8 +142,6 @@
   "tuning.arcade.desc": "安定で扱いやすい — 一番走りやすい",
   "tuning.simcade": "シムケード",
   "tuning.simcade.desc": "半シミュレーション：グリップが低く、ブレーキが効く",
-  "tuning.monster_truck": "モンスタートラック",
-  "tuning.monster_truck.desc": "長ストロークの柔らかな足回り・大きなトルク・2速",
   "look.enabled": "マウス視点",
   "look.sensitivity": "マウス感度",
   "look.recenter": "自動リセット",

@@ -1,5 +1,5 @@
 extends SceneTree
-## 引擎调教门禁：四套调教的参数、齿比折算、菜单接线、难度倍率。
+## 引擎调教门禁：三套调教的参数、齿比折算、菜单接线、难度倍率。
 ##
 ## 为什么要有这个门禁：调教是**会静默出错**的东西。
 ##   · GEVP 的导出参数写错一个名字，`car.set()` 直接忽略 —— 车照跑，
@@ -7,17 +7,17 @@ extends SceneTree
 ##   · 齿比折算算错（轮径比值搞反、参考半径写错），车不是跑不动就是跑到 267 km/h，
 ##     而且是「能开」的那种坏，肉眼很难当场看出来。
 ##   · 难度档从绝对值改成倍率，改漏一处，AI 就会按错的车能力限速
-##     （越野调教里狂打滑 / 街机调教里慢成爬行）。
+##     （拟真调教里狂打滑 / 街机调教里慢成爬行）。
 ##
 ## 检查项：
 ##   1. 调教表本身：id 唯一、默认调教、必填字段、参数名在 GEVP 上真实存在
 ##   2. 齿比折算：final_drive / reverse_ratio == 上游值 × 轮径比
 ##   3. 每套调教建出来的车，关键参数确实与表一致（apply 真的生效了）
-##   4. 四套调教互不相同（没有两套悄悄长一样）
+##   4. 三套调教互不相同（没有两套悄悄长一样）
 ##   5. 默认调教 drift 的数值与改造前一致（默认体验没被动过）
 ##   6. 玩家车与 AI 车拿到同一套调教
 ##   7. 难度倍率 × 参考值 == 改造前的绝对值（漂移调教下难度档行为不变）
-##   8. i18n：四套调教的名字 / 说明在三种语言里都在
+##   8. i18n：三套调教的名字 / 说明在三种语言里都在
 ##
 ## 跑法: godot --headless --fixed-fps 60 --path . -s res://tools/test_vehicle_tuning.gd
 
@@ -117,8 +117,8 @@ func _check_table() -> void:
 				_fail("调教 %s 的 capability.%s 缺失或非正数（AI 限速模型要用）" % [id, k])
 	if VehicleTuning.default_id() != "arcade":
 		_fail("默认调教是 %s，应为 arcade（街机）" % VehicleTuning.default_id())
-	if VehicleTuning.ids().size() != 4:
-		_fail("调教表有 %d 项，应为 4 项（arcade / drift / simcade / monster_truck）"
+	if VehicleTuning.ids().size() != 3:
+		_fail("调教表有 %d 项，应为 3 项（arcade / drift / simcade）"
 			% VehicleTuning.ids().size())
 	# 第一项就是默认调教，菜单里排最上面
 	if VehicleTuning.ids()[0] != VehicleTuning.default_id():
@@ -165,7 +165,7 @@ func _check_i18n() -> void:
 	if not missing.is_empty():
 		_fail("调教相关 i18n key 缺失：%s" % str(missing))
 		return
-	_ok("四套调教的名字 / 说明在 %d 种语言里都齐" % I18n.SUPPORTED.size())
+	_ok("三套调教的名字 / 说明在 %d 种语言里都齐" % I18n.SUPPORTED.size())
 
 
 ## 4. 齿比折算
@@ -193,7 +193,7 @@ func _check_gear_scaling(model: CarModel) -> void:
 				str(p["id"]), car.reverse_ratio, want_r])
 		car.free()
 	if _bad == 0:
-		_ok("齿比折算正确：四套调教的 final_drive / reverse_ratio 都 = 上游值 × 轮径比")
+		_ok("齿比折算正确：三套调教的 final_drive / reverse_ratio 都 = 上游值 × 轮径比")
 
 
 ## 5. 每套调教真的铺到车上了
@@ -220,10 +220,10 @@ func _check_apply_effective(model: CarModel) -> void:
 			_fail("调教 %s 没铺到车上：%s" % [id, str(bad)])
 		car.free()
 	if _bad == 0:
-		_ok("四套调教的参数都真的铺到了车上")
+		_ok("三套调教的参数都真的铺到了车上")
 
 
-## 6. 四套调教互不相同
+## 6. 三套调教互不相同
 func _check_presets_differ(model: CarModel) -> void:
 	var sigs := {}
 	for p: Dictionary in VehicleTuning.PRESETS:
@@ -239,7 +239,7 @@ func _check_presets_differ(model: CarModel) -> void:
 		sigs[sig] = str(p["id"])
 		car.free()
 	if _bad == 0:
-		_ok("四套调教确实是四种不同的车（指纹各不相同）")
+		_ok("三套调教确实是三种不同的车（指纹各不相同）")
 
 
 ## 7. drift 调教的数值与改造前一致
@@ -272,7 +272,7 @@ func _check_drift_unchanged(model: CarModel) -> void:
 ## 8. 玩家车与 AI 车拿到同一套调教
 ##
 ## 这是「玩家选任意调教都没问题」的前提：两边的车能力必须同量级，
-## 否则橡皮筋也拉不平（越野调教配街机调教的 AI，根本不是一个量级）。
+## 否则橡皮筋也拉不平（拟真调教配街机调教的 AI，根本不是一个量级）。
 func _check_player_and_ai_same(model: CarModel) -> void:
 	for id: String in VehicleTuning.ids():
 		var player_car := _build_car(model, id)

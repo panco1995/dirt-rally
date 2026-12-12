@@ -41,8 +41,8 @@ const DIRT_FRICTION := 2.4
 ## 柏油相对泥土的抓地倍率。
 ##
 ## 1.25 的来历：泥土 2.4 → 柏油 3.0，正好是 GEVP 自带字典里 "Road" 的值；
-## 越野调教（base_friction 1.4）→ 柏油 1.75，仍然比街机调教滑，
-## 不会因为铺了柏油就把越野车的调性抹平。
+## 拟真调教（base_friction 1.4）→ 柏油 1.75，仍然比街机调教滑，
+## 不会因为铺了柏油就把拟真车的调性抹平。
 const ASPHALT_FRICTION_RATIO := 1.25
 
 ## 实际生效的泥土基准摩擦。
@@ -256,8 +256,8 @@ func _physics_process(delta: float) -> void:
 ##   前轮真的转了多少方向盘就该转多少 —— 两边对不上最假。
 ##
 ## 按 max_steering_angle 归一化再乘视觉最大角：
-##   四套调教的 max_steering_angle 差很多（街机 0.698 rad / 漂移 1.2 / 越野 0.5），
-##   不归一化的话同一个「打死」在越野车上会转成一整圈。
+##   三套调教的 max_steering_angle 差很多（街机 0.698 rad / 漂移 1.2 / 拟真 0.698），
+##   不归一化的话同一个「打死」在不同调教下方向盘转的量差快一倍。
 ##
 ## 最后乘 STEER_VISUAL_GAIN：**方向盘比前轮转得慢**（见常量区的说明）。
 func _steering_visual_angle() -> float:

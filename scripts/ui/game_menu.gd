@@ -917,23 +917,22 @@ func _car_items() -> Array:
 	return out
 
 
-## 引擎调教那一行：预览面板底部的一排四个 toggle 按钮。
+## 引擎调教那一行：预览面板底部的一排 toggle 按钮（表里有几套调教就几个）。
 ##
-## 摆在那儿（而不是车列表底下竖着四行）的理由：
+## 摆在那儿（而不是车列表底下竖着排）的理由：
 ##   跟着车模看 —— 选完车顺手就换一套调教，不用在两列之间来回找；
-##   排成一行 —— 竖着四行会把车列表往下挤，右边的预览面板也跟着长高。
+##   排成一行 —— 竖着排会把车列表往下挤，右边的预览面板也跟着长高。
 ##
 ## 按钮宽度**跟着文字走**（宽度传 0，让它按文字算最小宽度）：
-##   日文那套最长（「モンスタートラック」16 号字 144 px），
-##   四个等宽的按钮放不下就会截字（Godot 的 Button 默认 clip_text = true）。
-##   宽度跟着文字走之后：中文行 200 px、英文 331 px、日文 440 px，
-##   面板 480 px 一律放得下。
+##   三种语言的调教名字长短差很多（日文最长），
+##   等宽的按钮放不下就会截字（Godot 的 Button 默认 clip_text = true）。
+##   宽度跟着文字走之后整行在 480 px 的面板里放得下。
 func _build_tuning_row() -> Control:
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 4)
 	box.alignment = BoxContainer.ALIGNMENT_CENTER
 
-	# 小标题：不然「街机 / 漂移 / 拟真 / 越野」四个名字不知道是干什么的
+	# 小标题：不然「街机 / 漂移 / 拟真」三个名字不知道是干什么的
 	var cap := Label.new()
 	cap.set_meta("i18n_key", "menu.tuning")
 	cap.text = I18n.t("menu.tuning")

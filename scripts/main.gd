@@ -306,7 +306,7 @@ func _apply_tuning(id: String) -> void:
 ## 把「这套调教实测出来的车辆能力」写到车上。
 ##
 ## AI 的限速模型直接吃这些数字（v = safety × √(a_lat × r)），
-## 写错了 AI 就会按错的车能力限速 —— 越野调教里狂打滑、
+## 写错了 AI 就会按错的车能力限速 —— 拟真调教里狂打滑、
 ## 街机调教里慢得像在爬。
 func _apply_capability(car: RallyCar, cap: Dictionary) -> void:
 	car.top_speed = float(cap["top_speed"])
@@ -685,7 +685,7 @@ func _parse_cmdline() -> void:
 			_selection["car"] = args[i + 1]
 			i += 1
 		elif args[i] == "--tuning" and i + 1 < args.size():
-			# 直接指定引擎调教 id（跳过菜单）：drift / arcade / simcade / monster_truck。
+			# 直接指定引擎调教 id（跳过菜单）：drift / arcade / simcade。
 			# 配合 --nomenu 用来逐套调教跑门禁。未知 id 会回落到默认调教。
 			_selection["tuning"] = args[i + 1]
 			i += 1
@@ -1305,7 +1305,7 @@ func _build_cars() -> void:
 		var drv := AIDriver.new()
 		drv.setup(car, path.build_route(_ai_take(i)))
 		# 直线极速上限按**这套调教自己的极速**给（难度档只给倍率）：
-		# 越野调教的车极速跟街机调教差很远，写死绝对值就会一头快一头慢。
+		# 漂移调教的车极速跟街机调教差很远，写死绝对值就会一头快一头慢。
 		drv.max_speed = float(cap["top_speed"]) * GameDifficulty.ai_max_speed_ratio(_difficulty) \
 			+ float(i) * float(cap["top_speed"]) * GameDifficulty.ai_spread_ratio(_difficulty)
 		drv.safety_factor = GameDifficulty.ai_safety(_difficulty)

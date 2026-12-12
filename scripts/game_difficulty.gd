@@ -42,9 +42,9 @@ enum Level { EASY, NORMAL, HARD }
 ## （见 ai_max_speed_ratio / ai_lat_accel_ratio / ai_brake_decel_ratio）。
 ##
 ## 为什么不能继续写死绝对值：玩家可以选任何一套调教，车的能力差很远
-## （街机调教极速高一截，越野调教车重 4536 kg、横向极限低得多）。
+## （漂移调教极速 47 m/s，拟真调教只有 43.8 m/s、横向极限也低一截）。
 ## AI 拿漂移调教的旧数字去限速，就会「按错的车能力开」——
-## 要么在越野调教里狂打滑，要么在街机调教里慢得像在爬。
+## 要么在拟真调教里狂打滑，要么在街机调教里慢得像在爬。
 ##
 ## 基准（漂移调教实测值）：
 ##   极速 47.0 m/s、横向 16.0 m/s²、制动 10.0 m/s²
@@ -127,7 +127,7 @@ static func ai_brake_decel(level: int) -> float:
 
 ## AI 直线极速上限相对**这套调教**自身极速的倍率。
 ##
-## 调教换了（街机 / 越野…）车的能力差很远，绝对值不能照抄，
+## 调教换了（街机 / 拟真…）车的能力差很远，绝对值不能照抄，
 ## 所以难度只给倍率，绝对值由调教自己的实测能力决定。
 static func ai_max_speed_ratio(level: int) -> float:
 	return float(tier(level)["ai_max_speed"]) / REFERENCE_TOP_SPEED
