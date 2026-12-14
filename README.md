@@ -1410,7 +1410,9 @@ scripts/
 	road_mesh.gd        路面 ribbon 网格（沿赛道独立生成）
 	road.gdshader       路面着色器：赛道空间 UV + 路肩无缝接地面
 tools/                  门禁与诊断脚本
+  tailslab/             TailsLab（submodule）：NFS 文件格式转换器，本地补丁在 tailslab_patches/
   import_nfs_track.py   NFS 赛道 → 本项目的路线文件（外部赛道的导入器）
+  update_tailslab.sh    更新 submodule + 重放本地补丁
 addons/                 第三方：GEVP（车辆物理内核）/ Sky3D / Terrain3D / BlendKit
 assets/terrain3d/       ambientCG CC0 写实 PBR 地形 / 路面贴图（Terrain3D 通道格式，见 SOURCES.md）
 assets/nfs/             外置赛道的路线数据（NFS4 Alpine 等，来源见各目录的 NOTICE.md）
@@ -1516,27 +1518,32 @@ locales/                en / zh_CN / ja 三份翻译表
 #### 怎么加一张 NFS 赛道
 
 ```bash
-# 1. 克隆 TailsLab（需要 Python 3.13+）
-git clone https://github.com/AndyGura/tailslab.git /tmp/tailslab
-cd /tmp/tailslab && python3 -m venv .venv && ./.venv/bin/pip install numpy pillow tqdm
+# 1. 更新 TailsLab（submodule + 补丁）
+#    ⚠️ **新克隆必须先跑这一步**：submodule 拉下来是干净的，
+#    本地补丁还没打上，不跑的话工具会撞回 Python 3 语法错误。
+make update_tailslab
 
-# 2. 导出赛道（TailsLab 的测试语料里就有 NFS2/3/4/5 的赛道文件）
-cd /tmp/tailslab
-./.venv/bin/python run.py convert \
+# 2. 建 venv（第一次）
+python3 -m venv tools/tailslab_venv
+tools/tailslab_venv/bin/pip install numpy pillow tqdm
+
+# 3. 导出赛道（TailsLab 的测试语料里就有 NFS2/3/4/5 的赛道文件）
+cd tools/tailslab
+../tailslab_venv/bin/python run.py convert \
     test/golden_corpus/NFS4_GT1.FRD --out /tmp/nfs_out/nfs4
-cd -
+cd ../..
 
-# 3. 转成路线文件（--start / --slices 选路段，--closed 是闭合环）
+# 4. 转成路线文件（--start / --slices 选路段，--closed 是闭合环）
 python3 tools/import_nfs_track.py \
     --export /tmp/nfs_out/nfs4/NFS4_GT1.FRD \
     --out assets/nfs/nfs4_alpine --name nfs4_alpine \
     --start 300 --slices 240
 
-# 4. 建地图定义（照抄 maps/nfs_alpine.tres，改 id / 路径 / 世界尺寸）
-# 5. 补 i18n（locales/{en,ja,zh_CN}.json 的 map.<id> / map.<id>.desc）
+# 5. 建地图定义（照抄 maps/nfs_alpine.tres，改 id / 路径 / 世界尺寸）
+# 6. 补 i18n（locales/{en,ja,zh_CN}.json 的 map.<id> / map.<id>.desc）
 ```
 
-第 3 步会打印**这张赛道的体检报告**（长度 / 包围盒 / 最小半径 / 最大纵坡 / 最近腿距），
+第 4 步会打印**这张赛道的体检报告**（长度 / 包围盒 / 最小半径 / 最大纵坡 / 最近腿距），
 其中「最近腿距」小于 10 m 会以退出码 2 报警 —— 那说明两条腿挨太近，
 路面 ribbon（半宽 4 m）会互相压，路面高度取「最近那条路」就会打架。
 
@@ -1672,7 +1679,7 @@ python3 tools/import_nfs_track.py \
 | BlendKit 素材库 | 宝马 E30 / 保时捷 911 / 奥迪 RS6 Avant | CC0 | `bk_assets/models/cars/`，见该目录的 `LICENSE.txt` |
 | [ambientCG](https://ambientcg.com/) | 7 套写实 PBR 地面 / 路面材质（沙 / 红土 / 雪 / 草 / 岩 / 泥土路 / 沥青路） | CC0 1.0 | `assets/terrain3d/`，清单与打包方式见 [`assets/terrain3d/SOURCES.md`](assets/terrain3d/SOURCES.md) |
 | [SynthForge](https://synthforge-sfx.itch.io/) | Vehicles & Engines SFX FREE Lite（34 个）+ Arcade & UI SFX FREE Lite（56 个），全部 WAV | 可商用 / 免署名 / 可修改，不能把音效包本身转卖或再分发 | `assets/sounds/`，各自目录里带 `LICENSE.txt`；游戏里用到 5 个文件（引擎两层 / 胎噪 / 撞击 / 过门） |
-| [TailsLab](https://github.com/AndyGura/tailslab) | NFS 1–9 文件格式逆向 + 转换器（赛道 / 车模 / 贴图 → glb / obj / json / collision.json） | Apache-2.0（**只覆盖它自己的代码**） | `tools/import_nfs_track.py` 的上游工具；用它把 NFS4 赛道导成 `vroad.json` 再转成本项目的路线文件 |
+| [TailsLab](https://github.com/AndyGura/tailslab) | NFS 1–9 文件格式逆向 + 转换器（赛道 / 车模 / 贴图 → glb / obj / json / collision.json） | Apache-2.0（**只覆盖它自己的代码**） | `tools/tailslab/`（**submodule**，跟着上游走），本地补丁在 `tools/tailslab_patches/`；`make update_tailslab` 更新 + 重放补丁 |
 
 ⚠️ **NFS4 Alpine 赛段（`maps/nfs_alpine.tres`）的赛道几何来自 EA 的《Need for Speed 4》**，
 经 TailsLab 提取。TailsLab 的 Apache-2.0 只覆盖它自己的代码，不覆盖 EA 的赛道设计。

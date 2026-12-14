@@ -1,0 +1,153 @@
+diff --git a/config.py b/config.py
+index 9fb0839..b20cbbd 100644
+--- a/config.py
++++ b/config.py
+@@ -151,7 +151,7 @@ class ConfigManager:
+             if self._config.has_option(section, key):
+                 value = self._config.get(section, key)
+                 return self._convert_value(value, default)
+-        except configparser.NoSectionError, configparser.NoOptionError:
++        except (configparser.NoSectionError, configparser.NoOptionError):
+             pass
+ 
+         # Check defaults
+diff --git a/library/utils/logging_setup.py b/library/utils/logging_setup.py
+index 211fe61..b28fcbc 100644
+--- a/library/utils/logging_setup.py
++++ b/library/utils/logging_setup.py
+@@ -35,7 +35,7 @@ class LoggerWriter:
+                 ):
+                     try:
+                         self.original_stream.write(message)
+-                    except AttributeError, IOError:
++                    except (AttributeError, IOError):
+                         pass
+                 return
+ 
+diff --git a/serializers/archives.py b/serializers/archives.py
+index 28e5b2f..3385ce8 100644
+--- a/serializers/archives.py
++++ b/serializers/archives.py
+@@ -219,7 +219,7 @@ class ShpiArchiveSerializer(BaseFileSerializer):
+             else:
+                 try:
+                     Image.open(file_path).close()
+-                except UnidentifiedImageError, OSError:
++                except (UnidentifiedImageError, OSError):
+                     ignored.append(file_name)
+                     continue
+                 mipmap_of = re.match(r'^(.*)_mm_\d+$', stem)
+diff --git a/serializers/bitmaps.py b/serializers/bitmaps.py
+index cedc1bf..571ff92 100644
+--- a/serializers/bitmaps.py
++++ b/serializers/bitmaps.py
+@@ -82,7 +82,7 @@ class ImageSerializer(BaseFileSerializer):
+         at the last entry not opaque (none when all are). None when an index is not 0..255"""
+         try:
+             pixels = bytes(indexes[: width * height])
+-        except ValueError, TypeError:
++        except (ValueError, TypeError):
+             return None
+         if len(pixels) < width * height:
+             return None
+diff --git a/serializers/common/chunk_export.py b/serializers/common/chunk_export.py
+index d0273e6..bfaad93 100644
+--- a/serializers/common/chunk_export.py
++++ b/serializers/common/chunk_export.py
+@@ -34,7 +34,7 @@ def export_chunks(
+     try:
+         with open(state_path) as f:
+             state = {int(k): v for k, v in json.load(f).items()}
+-    except OSError, ValueError:
++    except (OSError, ValueError):
+         state = {}
+     requested = sorted({i for i in requested if 0 <= i < len(fingerprints)})
+     requested_set = set(requested)
+diff --git a/serializers/common/three_d/gg_web_engine_exporter.py b/serializers/common/three_d/gg_web_engine_exporter.py
+index dc899a5..016b7b2 100644
+--- a/serializers/common/three_d/gg_web_engine_exporter.py
++++ b/serializers/common/three_d/gg_web_engine_exporter.py
+@@ -43,7 +43,7 @@ def _read_meta() -> dict:
+     try:
+         with open(_META_FILE) as f:
+             return json.load(f)
+-    except OSError, ValueError:
++    except (OSError, ValueError):
+         return {}
+ 
+ 
+@@ -118,7 +118,7 @@ def export_option_names(exporter_dir: str) -> Optional[Set[str]]:
+     try:
+         with open(os.path.join(exporter_dir, 'exporter.py'), 'rb') as f:
+             tree = ast.parse(f.read())
+-    except OSError, SyntaxError, ValueError:
++    except (OSError, SyntaxError, ValueError):
+         return None
+     for node in tree.body:
+         if isinstance(node, ast.FunctionDef) and node.name == 'export_glb_meta':
+diff --git a/serializers/geometries.py b/serializers/geometries.py
+index 8e32643..f335b34 100644
+--- a/serializers/geometries.py
++++ b/serializers/geometries.py
+@@ -95,7 +95,7 @@ class OripGeometrySerializer(BaseFileSerializer):
+                     width, height = self._texture_size(c['item']['data'])
+                     u_multiplier, v_multiplier = (1 / width, 1 / height)
+ 
+-                except StopIteration, ValueError, ZeroDivisionError:
++                except (StopIteration, ValueError, ZeroDivisionError):
+                     pass
+                 except TypeError:
+                     print()
+@@ -1254,7 +1254,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
+         ini = ConfigParser(strict=False, interpolation=None)
+         try:
+             ini.read(file_path)
+-        except ConfigParserError, UnicodeDecodeError:
++        except (ConfigParserError, UnicodeDecodeError):
+             return None
+         return ini
+ 
+@@ -1386,7 +1386,7 @@ class CrpGeometrySerializer(BaseFileSerializer):
+                 pages = race_pages(tpg)
+                 if pages:
+                     return pages
+-            except ValueError, ConfigParserError:
++            except (ValueError, ConfigParserError):
+                 # malformed .tpg: use the default layout
+                 traceback.print_exc()
+         pages = {}
+@@ -2937,7 +2937,7 @@ def _read_nfs6_ini(file_path: Optional[str]) -> Optional[ConfigParser]:
+     try:
+         with open(file_path, encoding='latin-1') as f:
+             ini.read_string(f.read())
+-    except OSError, ConfigParserError:
++    except (OSError, ConfigParserError):
+         traceback.print_exc()
+         return None
+     return ini
+diff --git a/serializers/maps.py b/serializers/maps.py
+index 2cc09c2..9c23130 100644
+--- a/serializers/maps.py
++++ b/serializers/maps.py
+@@ -306,7 +306,7 @@ class TriMapSerializer(BaseFileSerializer):
+                 for bitmap in resource['item']['data']['children']:
+                     names[f'{i}/{bitmap["alias"]}'.lower()] = f'{i}/{bitmap["alias"]}'
+             return names
+-        except OSError, KeyError, IndexError, TypeError:
++        except (OSError, KeyError, IndexError, TypeError):
+             return None
+ 
+     def _fence_texture_name(self, data, is_opened, texture_id, background_names) -> Optional[str]:
+diff --git a/test/resources/test_games_directory.py b/test/resources/test_games_directory.py
+index 825c7e5..eadd9d7 100644
+--- a/test/resources/test_games_directory.py
++++ b/test/resources/test_games_directory.py
+@@ -442,7 +442,7 @@ class TestGamesDirectory(unittest.TestCase):
+                 check=True,
+                 text=True,
+             ).stdout
+-        except OSError, subprocess.CalledProcessError:
++        except (OSError, subprocess.CalledProcessError):
+             print('No committed stats to compare with')
+             return {}
+         committed_rates = defaultdict(dict)

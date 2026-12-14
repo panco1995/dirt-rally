@@ -1,0 +1,5 @@
+[submodule "tools/tailslab"]
+	path = tools/tailslab
+	url = https://github.com/AndyGura/tailslab.git
+	branch = main
+	ignore = dirty
