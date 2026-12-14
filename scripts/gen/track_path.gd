@@ -140,7 +140,8 @@ const DEFAULT_ELEVATION_WAVES := [
 ]
 
 ## 分叉口两条路的路面高度混合范围（米）：第二条路的中心线在这个距离内才参与混合。
-## 比路面过渡带（WorldGen.ROAD_FEATHER = 15 m）宽一点：两条路之间那个岛要摊开高差。
+## 比路面过渡带（WorldGen.ROAD_FEATHER = 11 m，从路面边缘往外算）宽一点：
+## 两条路之间那个岛要摊开高差。
 ## 不能超过 32 m —— 另一条边的搜索只看 5×5 个哈希格（每格 16 m）。
 const ROAD_BLEND_RANGE := 20.0
 ## 分叉两端「贴着主线走」的半径（米）：离主线这么近的分叉点，高度跟着主线走。
@@ -192,6 +193,15 @@ var sample_count := 0
 var total_length := 0.0
 var radius_profile := PackedFloat32Array()  ## 主线每个采样点的局部弯道半径（米）
 var grade_profile := PackedFloat32Array()   ## 主线每个采样点的纵向坡度（dy/ds）
+## 主线每个采样点的**路面半宽**（米）。
+##
+## 空 = 全线恒定 ROAD_HALF_WIDTH（程序化合成的赛道就是这样）。
+## 非空 = 逐点变化 —— 外置赛道（NFS5）给的真实路宽就是这种：
+##   高速 4 车道 24 m 宽，市区 2 车道 12 m 宽，一路变过来。
+##
+## 路面网格的横向顶点表按它缩放，着色器拿它判柏油 / 路肩的分界，
+## 护栏也按它往外摆 —— 三者必须看同一个数，否则护栏会戳进路面里。
+var half_width_profile := PackedFloat32Array()
 ## 测试钩子：把路面权重整体强制成某个值（1 = 全柏油，0 = 全野地）。
 ## -1 = 按实际位置算（正常运行永远是 -1）。
 ##
@@ -337,10 +347,19 @@ static func _external_loaded(spec: Dictionary) -> Dictionary:
 		dense[i] = Vector3(float(p[0]), float(p[1]), float(p[2]))
 		dense_main[i] = float(i)
 
+	# 逐点路面半宽（可选）：文件里给的是**路宽**，跟点列一一对应。
+	# 没有这一项就是全线恒定 ROAD_HALF_WIDTH（老格式照旧能用）。
+	var raw_hw: Variant = data.get("half_width", [])
+	var dense_hw := PackedFloat32Array()
+	if typeof(raw_hw) == TYPE_ARRAY and (raw_hw as Array).size() == arr.size():
+		dense_hw.resize(arr.size())
+		for i in arr.size():
+			dense_hw[i] = float((raw_hw as Array)[i])
+
 	# 等距重采样：跟主线用同一套（按**平面**弧长算，y 沿线插值）。
 	# 这样 sample_count / spacing() 这些以「采样点数」为单位的参数含义不变。
-	var res := _resample3(dense, dense_main, SAMPLE_SPACING, closed, float(dense.size()))
-	return {"points": res[0], "closed": closed}
+	var res := _resample3(dense, dense_main, SAMPLE_SPACING, closed, float(dense.size()), dense_hw)
+	return {"points": res[0], "closed": closed, "half_width": res[2]}
 
 
 ## 从**外置路线文件**建赛道。
@@ -374,6 +393,10 @@ static func from_external(spec: Dictionary) -> TrackPath:
 	tp.sample_count = tp.points.size()
 	tp.total_length = _polyline_length3(tp.points, closed)
 	tp.attempts = 0
+	# 逐点路面半宽（文件里给了才有；没给就恒定 ROAD_HALF_WIDTH）
+	var hw: PackedFloat32Array = loaded["half_width"]
+	if hw.size() == tp.sample_count:
+		tp.half_width_profile = hw
 	var prof := build_profiles_for(tp.points, closed, tp.total_length)
 	tp.radius_profile = prof[0]
 	tp.grade_profile = prof[1]
@@ -2329,7 +2352,7 @@ static func _resample2(dense: PackedVector2Array, spacing_step: float, is_closed
 ## 等距重采样（3D），同时把「主线等效索引」一起插值过去。
 ## wrap_main：闭合路线首尾相接处「回到起点」时主线索引该取的值（= 主线点数）。
 static func _resample3(dense: PackedVector3Array, dense_main: PackedFloat32Array, spacing_step: float,
-		is_closed: bool, wrap_main: float) -> Array:
+		is_closed: bool, wrap_main: float, dense_extra := PackedFloat32Array()) -> Array:
 	var m := dense.size()
 	var segs := m if is_closed else maxi(m - 1, 1)
 	var cum := PackedFloat32Array()
@@ -2345,6 +2368,12 @@ static func _resample3(dense: PackedVector3Array, dense_main: PackedFloat32Array
 	var out_main := PackedFloat32Array()
 	out.resize(n)
 	out_main.resize(n)
+	# 第三个通道（路面半宽）：跟着点列一起重采样。
+	# 不给就返回空数组 —— 调用方看空数组就知道「没有逐点路宽」。
+	var has_extra := dense_extra.size() == m
+	var out_extra := PackedFloat32Array()
+	if has_extra:
+		out_extra.resize(n)
 	var j := 0
 	var denom := float(n if is_closed else maxi(n - 1, 1))
 	for i in n:
@@ -2359,7 +2388,9 @@ static func _resample3(dense: PackedVector3Array, dense_main: PackedFloat32Array
 		if is_closed and j == segs - 1:
 			m1 = wrap_main
 		out_main[i] = lerpf(m0, m1, f)
-	return [out, out_main]
+		if has_extra:
+			out_extra[i] = lerpf(dense_extra[j], dense_extra[(j + 1) % m], f)
+	return [out, out_main, out_extra]
 
 
 ## 暴力投影到一条折线上：返回 (路面高度, 距离)
@@ -2484,17 +2515,40 @@ func surface_weight_at(x: float, z: float) -> float:
 	var s_dist := last_dist
 	var s_qx := _qx
 	var s_qz := _qz
+	var s_lat := last_lateral
+	var s_arc := last_arc
+	var s_seg := last_seg
+	var s_seg_f := last_seg_f
+	var s_flat_y := last_flat_y
+	var s_proj_dist := last_proj_dist
 	nearest(x, z)
 	# 离任何一条边（主线或分叉）都够远 → 不在路面上
 	var out := 0.0
 	if last_index >= 0:
-		out = 1.0 - smoothstep(ROAD_HALF_WIDTH, ROAD_HALF_WIDTH + 0.7, last_dist)
+		# 用**精确**的横向偏移（投影到折线），不是「到最近采样点的距离」——
+		# 采样点间距 1.34 m，两者最多差 0.67 m。
+		# 着色器那边用的是 ribbon 的横向 UV（精确值），
+		# 这里要是用采样点的距离，柏油 / 野路的分界会跟画出来的那条线错开半米以上 ——
+		# 变成「看着是柏油、踩着是土路」。
+		#
+		# 路面半宽**逐点变**（外置赛道的真实路宽）：
+		# 判据必须用**当地**的半宽，否则 24 m 宽的路段只有中间 8 m 算柏油，
+		# 剩下 16 m 明明看着是柏油，轮胎却按土路算 —— 视觉和物理对不上。
+		project()
+		var hw := half_width_at_edge(last_edge, last_local)
+		out = 1.0 - smoothstep(hw, hw + 0.7, absf(last_lateral))
 	last_index = s_index
 	last_edge = s_edge
 	last_local = s_local
 	last_dist = s_dist
 	_qx = s_qx
 	_qz = s_qz
+	last_lateral = s_lat
+	last_arc = s_arc
+	last_seg = s_seg
+	last_seg_f = s_seg_f
+	last_flat_y = s_flat_y
+	last_proj_dist = s_proj_dist
 	return clampf(out, 0.0, 1.0)
 
 
@@ -2859,6 +2913,61 @@ static func right_of(dir: Vector3) -> Vector3:
 	if r.length_squared() < 1e-6:
 		return Vector3.RIGHT
 	return r.normalized()
+
+
+## 某条边上第 i 个点的**逐点剖面值**（米）。
+##
+## 主线读自己的剖面；分叉没有自己的剖面 ——
+## 按「岔出点 → 并回点」在主线的两个值之间插值。
+##
+## 用来让路面网格和护栏看同一份逐点数据（路宽变了，护栏也得跟着往外挪）。
+func edge_profile_at(profile: PackedFloat32Array, edge: int, i: int, cnt: int,
+		fallback: float) -> float:
+	if profile.is_empty():
+		return fallback
+	if edge == 0:
+		return profile[clampi(i, 0, profile.size() - 1)]
+	var e: Edge = branches[edge - 1]
+	var a := profile[clampi(e.from_idx, 0, profile.size() - 1)]
+	var b := profile[clampi(e.to_idx, 0, profile.size() - 1)]
+	var f := 0.0 if cnt <= 1 else float(i) / float(cnt - 1)
+	return lerpf(a, b, f)
+
+
+## 某条边上第 i 个点的**路面半宽**（米）。
+##
+## 主线读自己的剖面；分叉按「岔出点 → 并回点」在主线的两个值之间插值。
+func half_width_at_edge(edge: int, local: int) -> float:
+	if half_width_profile.is_empty():
+		return ROAD_HALF_WIDTH
+	var cnt := sample_count if edge == 0 else branches[edge - 1].points.size()
+	return edge_profile_at(half_width_profile, edge, local, cnt, ROAD_HALF_WIDTH)
+
+
+## 主线上某个采样点的**路面半宽**（米）。
+##
+## 逐点变化（NFS5 的真实路宽）时读剖面，否则恒定 ROAD_HALF_WIDTH。
+## 剖面比点列短（重采样后可能对不齐）时按比例取最近的那一段。
+func half_width_at(index: int) -> float:
+	if half_width_profile.is_empty():
+		return ROAD_HALF_WIDTH
+	if index < 0:
+		index = 0
+	if index >= half_width_profile.size():
+		index = half_width_profile.size() - 1
+	return half_width_profile[index]
+
+
+## 某个世界坐标处的**路面半宽**（米）：找最近的采样点，取它的半宽。
+##
+## 给「只知道自己在世界哪儿」的系统用（胎痕、小地图的门）。
+func half_width_at_pos(x: float, z: float) -> float:
+	if half_width_profile.is_empty():
+		return ROAD_HALF_WIDTH
+	nearest(x, z)
+	if last_index < 0:
+		return ROAD_HALF_WIDTH
+	return half_width_at(last_index)
 
 
 ## 主线上某个采样点**靠右车道中心**的位置（中线往右挪 RIGHT_LANE_OFFSET）。

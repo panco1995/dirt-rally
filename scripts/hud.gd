@@ -694,7 +694,11 @@ func _draw_gate_marker(p: Vector2, world_pos: Vector3) -> void:
 		draw_circle(p, 3.0, MAP_GATE)
 		return
 	var c := Vector2(world_pos.x, world_pos.z)
-	var half := WorldGen.ROAD_HALF_WIDTH + 1.4
+	# 门横跨整个路面：宽度跟着**当地**的路面半宽走
+	# （外置赛道的路宽逐点变，恒定 4 m 会让门在宽路段上短一截）。
+	var half := 4.0 + 1.4
+	if path != null:
+		half = path.half_width_at_pos(world_pos.x, world_pos.z) + 1.4
 	# 两个端点分别投影 —— 投影是旋转 + 等比缩放，垂直关系保持不变
 	var a := _mpx + map_project(c + dir * half, _mc, _myaw, _mk)
 	var b := _mpx + map_project(c - dir * half, _mc, _myaw, _mk)

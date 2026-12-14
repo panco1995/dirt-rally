@@ -3,7 +3,12 @@ extends RefCounted
 ## 世界生成：地形网格 / 高度场碰撞 / 赛道带 / 小地图贴图，全部代码生成。
 
 const ROAD_HALF_WIDTH := TrackPath.ROAD_HALF_WIDTH   ## 路面平直区半宽（唯一出处）
-const ROAD_FEATHER := 15.0        ## 平直区向外过渡到自然地形的距离
+## 路面边缘往外多宽，过渡带才过渡到自然地形（米）。
+##
+## ⚠️ 原来写死成「离中线 15 m」—— 那是按 4 m 半宽的路算的。
+## 路宽逐点变之后（NFS5 的高速 36 m 宽），过渡带必须跟着路宽往外挪，
+## 否则路面边缘直接怼在自然地形上，路肩边缘会跳一下。
+const ROAD_FEATHER := 11.0        ## 路面边缘 → 自然地形的过渡带宽度
 static func height_at(field: TerrainField, path: TrackPath, x: float, z: float) -> float:
 	return _height_at(field, path, x, z)
 
@@ -38,8 +43,11 @@ static func place_height(space: PhysicsDirectSpaceState3D, heights: PackedFloat3
 static func _height_at(field: TerrainField, path: TrackPath, x: float, z: float) -> float:
 	var base := field.base_height(x, z)
 	path.nearest(x, z)
-	var d := path.last_dist
-	if d > ROAD_FEATHER:
+	# 路面半宽**逐点变**（外置赛道的真实路宽）：压平的范围要跟着当地半宽走，
+	# 否则 24 m 宽的路段只有中间 8 m 是平的，两侧的路肩会塌进路面里。
+	# 过渡带是「路面边缘往外 ROAD_FEATHER 米」，同样跟着半宽走。
+	var hw := path.half_width_at_edge(path.last_edge, path.last_local)
+	if path.last_dist > hw + ROAD_FEATHER:
 		return base
 	# 路面高度用「折线精确投影 + 沿线插值」，不是最近采样点的离散高度。
 	# 否则有纵坡的路段上，横向偏移会让最近采样点跳索引，路面出现台阶，
@@ -47,9 +55,14 @@ static func _height_at(field: TerrainField, path: TrackPath, x: float, z: float)
 	# 分叉口那一段还要把两条路的路面高度混起来（详见 flat_height_blended）。
 	path.project()
 	var flat := path.flat_height_blended()
-	if d <= ROAD_HALF_WIDTH:
+	# 距离用**投影到折线**的精确值，不是「到最近采样点的距离」——
+	# 采样点间距 1.34 m，两者最多差 0.67 m：
+	# 用采样点的距离，路面边缘（离中线 hw）会算成 hw + 0.6，
+	# 于是路肩从路面边缘就开始往下掉 —— 宽路段的中间会塌出一道坎。
+	var d := path.last_proj_dist
+	if d <= hw:
 		return flat
-	var t := (d - ROAD_HALF_WIDTH) / (ROAD_FEATHER - ROAD_HALF_WIDTH)
+	var t := (d - hw) / maxf(ROAD_FEATHER, 0.01)
 	t = t * t * (3.0 - 2.0 * t)
 	# 注意方向：t=0 是赛道边缘（= flat），t=1 是过渡带末端（= base）。
 	# 写成 lerpf(base, flat, t) 会在路边留下 1 米多高的垂直悬崖，车会卡死在坎上。
@@ -68,17 +81,21 @@ static func build_heightfield(field: TerrainField, path: TrackPath, world_size: 
 			# 离赛道很远的点 nearest() 的 3×3 哈希邻域查不到，
 			# 必须扩圈兜底（nearest_full），否则这些点的高度算错。
 			path.nearest_full(x, z)
-			var d := path.last_dist
 			var flat := base
+			# 路面半宽逐点变：压平范围跟当地半宽走
+			var hw := path.half_width_at_edge(path.last_edge, path.last_local)
+			var d := path.last_dist
 			if path.last_local >= 0:
 				# 精确折线投影：路面高度 + 横向偏移 + 沿赛道里程
 				path.project()
 				# 分叉口那一段要把两条路的路面高度混起来，否则岔口处会有台阶
 				flat = path.flat_height_blended()
-			if d <= ROAD_HALF_WIDTH:
+				# 距离用投影的精确值（见 _height_at 的注释）
+				d = path.last_proj_dist
+			if d <= hw:
 				heights[k] = flat
-			elif d < ROAD_FEATHER:
-				var t := (d - ROAD_HALF_WIDTH) / (ROAD_FEATHER - ROAD_HALF_WIDTH)
+			elif d < hw + ROAD_FEATHER:
+				var t := (d - hw) / maxf(ROAD_FEATHER, 0.01)
 				t = t * t * (3.0 - 2.0 * t)
 				# 注意方向：t=0 是赛道边缘（= flat），t=1 是过渡带末端（= base）。
 				# 写成 lerpf(base, flat, t) 会在路边留下 1 米多高的垂直悬崖，车会卡死在坎上。

@@ -53,6 +53,8 @@ const EDGE_SINK := 0.03
 
 ## 横向顶点位置（米，带符号）：路面边缘、路肩中点、路肩外沿。
 ## 铁栅栏风格用这个（砂石路肩一直铺到 7 m，比护栏还远 1 m）。
+## ⚠️ 这是**默认半宽下**的布局；实际用的偏移按每处的路面半宽缩放
+##    （见 offsets_at），定义在下面那一处。
 const OFFSETS := [-7.0, -5.5, -4.0, 0.0, 4.0, 5.5, 7.0]
 
 ## ── 路面材质：全线统一柏油 ──
@@ -81,13 +83,13 @@ static func build(path: TrackPath, heights: PackedFloat32Array, res: int,
 	var idx := PackedInt32Array()
 
 	# 横向顶点表按有没有路缘选两套（列数一样，行内索引不用改）
-	var offsets := offsets_for(kerb_width)
+	var beyond := beyond_for(kerb_width)
 
 	# --- 主线 ---
 	var n := path.sample_count
 	if n >= 2:
-		_append_edge(path, path.total_length, 0.0, path.points, path.grade_profile,
-			true, heights, res, world_size, verts, norms, uvs, uv2, idx, offsets, kerb_width)
+		_append_edge(path, 0, path.total_length, 0.0, path.points, path.grade_profile,
+			true, heights, res, world_size, verts, norms, uvs, uv2, idx, beyond, kerb_width)
 
 	# --- 分叉 ---
 	#
@@ -98,13 +100,14 @@ static func build(path: TrackPath, heights: PackedFloat32Array, res: int,
 	#   分叉长 200 m、里程却按主线 1000 m 推进 → 贴图被拉长 5 倍。
 	#   分母（把里程换算成单位圆角度的那个总长）则全局统一用主线全长，
 	#   这样分叉和主线的贴图密度一致，岔口处才对得上。
-	for e: TrackPath.Edge in path.branches:
+	for bi in path.branches.size():
+		var e: TrackPath.Edge = path.branches[bi]
 		if e.points.size() < 2:
 			continue
 		var base_arc := path.total_length * float(e.from_idx) / float(maxi(n, 1))
 		var blen := e.length if e.length > 0.0 else _poly_length(e.points)
-		_append_edge(path, blen, base_arc, e.points, e.grade,
-			false, heights, res, world_size, verts, norms, uvs, uv2, idx, offsets, kerb_width)
+		_append_edge(path, bi + 1, blen, base_arc, e.points, e.grade,
+			false, heights, res, world_size, verts, norms, uvs, uv2, idx, beyond, kerb_width)
 
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
@@ -135,20 +138,38 @@ static func build(path: TrackPath, heights: PackedFloat32Array, res: int,
 	return {"mesh": mesh, "material": mat}
 
 
-## 横向顶点表（米，带符号）。
+## 横向顶点表（米，带符号）—— **默认半宽 HALF_WIDTH** 下的布局。
 ##
-## 两套布局**列数一样**（7 列），行内索引不用改：
-##   kerb_width = 0   铁栅栏风格：砂石路肩铺到 7 m（比护栏还远 1 m）
-##   kerb_width > 0   护墙风格：混凝土路缘铺到墙脚（4 + kerb_width）
+## 实际用的偏移按**每个采样点的路面半宽**缩放（见 offsets_at）：
+## 外置赛道（NFS5）的路宽逐点变，4 车道 24 m 宽的路和 2 车道 12 m 宽的路
+## 挨在一起，横截面必须跟着变。
 ##
-## 外沿都从 HALF_WIDTH 推出来，所以改路宽只改 TrackPath.ROAD_HALF_WIDTH 一处。
-static func offsets_for(kerb_width: float) -> PackedFloat32Array:
+## 布局本身（列数和列序）以文件头那份 OFFSETS 为准。
+
+## 从**路面边缘**往外多远（米）：外沿 / 中点 / 边缘本身。
+##
+## 两套布局列数一样（3 个），行内索引不用改：
+##   kerb_width = 0   铁栅栏风格：砂石路肩铺到边缘外 3 m
+##   kerb_width > 0   护墙风格：混凝土路缘铺到边缘外 kerb_width
+static func beyond_for(kerb_width: float) -> PackedFloat32Array:
 	if kerb_width <= 0.0:
-		return PackedFloat32Array(OFFSETS)
-	var e := HALF_WIDTH + kerb_width
-	# 路缘中间再插一个点：路面边缘 → 路缘顶面之间走一段斜坡（马路牙子）
-	var mid := HALF_WIDTH + minf(1.0, kerb_width * 0.5)
-	return PackedFloat32Array([-e, -mid, -HALF_WIDTH, 0.0, HALF_WIDTH, mid, e])
+		return PackedFloat32Array([SHOULDER, SHOULDER * 0.5, 0.0])
+	return PackedFloat32Array([kerb_width, minf(1.0, kerb_width * 0.5), 0.0])
+
+
+## 某个路面半宽下的横向偏移表（米，带符号）：7 列。
+##
+## 路面边缘落在 ±half_width（柏油的边界），
+## 外沿 = 边缘 + beyond[0]（路肩外沿 / 路缘外沿）。
+static func offsets_at(beyond: PackedFloat32Array, half_width: float) -> PackedFloat32Array:
+	return PackedFloat32Array([
+		-(half_width + beyond[0]), -(half_width + beyond[1]), -half_width, 0.0,
+		half_width, half_width + beyond[1], half_width + beyond[0]])
+
+
+## 横向偏移表（默认半宽下）—— 保留给只关心「列数 / 列序」的地方。
+static func offsets_for(kerb_width: float) -> PackedFloat32Array:
+	return offsets_at(beyond_for(kerb_width), HALF_WIDTH)
 
 
 ## 某个横向偏移处的抬升量（米）。
@@ -160,35 +181,45 @@ static func offsets_for(kerb_width: float) -> PackedFloat32Array:
 ##
 ## ⚠️ 中间那种「恒定抬升」是防 z-fighting 的关键：
 ##   路面跟地形共面时地形网格会赢，那一帧柏油边缘就闪出地面的材质。
-static func lift_at(ao: float, kerb_width: float) -> float:
-	if ao <= HALF_WIDTH:
+##
+## half_width = 这一处的路面半宽（逐点变）。
+static func lift_at(ao: float, half_width: float, kerb_width: float) -> float:
+	if ao <= half_width:
 		return LIFT
 	if kerb_width > 0.0:
 		return LIFT + KERB_RISE
 	# 路肩：从路面边缘落回地面，外沿再沉进地形一点，
 	# 交界是一条**相交线**而不是共面带 —— 抢深度的事就不会发生。
-	var fall := LIFT * (1.0 - smoothstep(HALF_WIDTH, HALF_WIDTH + SHOULDER, ao))
-	var sink := EDGE_SINK * smoothstep(HALF_WIDTH + SHOULDER * 0.6,
-		HALF_WIDTH + SHOULDER, ao)
+	var fall := LIFT * (1.0 - smoothstep(half_width, half_width + SHOULDER, ao))
+	var sink := EDGE_SINK * smoothstep(half_width + SHOULDER * 0.6,
+		half_width + SHOULDER, ao)
 	return fall - sink
+
+
+## 某条边上第 i 个点的**路面半宽**（米）。
+##
+## 主线读自己的剖面（外置赛道的真实路宽逐点变）。
+## 分叉没有自己的剖面 —— 按「岔出点 → 并回点」在主线的两个半宽之间插值。
+static func _half_width_at(path: TrackPath, edge: int, i: int, cnt: int) -> float:
+	return path.edge_profile_at(path.half_width_profile, edge, i, cnt, TrackPath.ROAD_HALF_WIDTH)
 
 
 ## 追加一条边的 ribbon。closed = 主线首尾相接。
 ##
 ## arc_len = 这条边**自己的**长度（里程推进的速率；分叉要用分叉自己的长度）
 ## arc0   = 这条边起点的全局里程（分叉 = 岔出点的主线里程）
-static func _append_edge(path: TrackPath, arc_len: float, arc0: float,
+static func _append_edge(path: TrackPath, edge: int, arc_len: float, arc0: float,
 		pts: PackedVector3Array,
 		grade: PackedFloat32Array, closed: bool,
 		heights: PackedFloat32Array, res: int, world_size: float,
 		verts: PackedVector3Array, norms: PackedVector3Array,
 		uvs: PackedVector2Array, uv2: PackedVector2Array,
-		idx: PackedInt32Array, offsets: PackedFloat32Array,
+		idx: PackedInt32Array, beyond: PackedFloat32Array,
 		kerb_width: float) -> void:
 	var cnt := pts.size()
 	if cnt < 2:
 		return
-	var row := offsets.size()
+	var row := beyond.size() * 2 + 1
 	# ⚠️ 必须是**顶点偏移**，不是行号：
 	#   verts.size() 是顶点数，除以 row 得到的是「第几条边」，
 	#   当成顶点偏移用会让分叉的三角形指到主线中间的顶点上
@@ -214,21 +245,24 @@ static func _append_edge(path: TrackPath, arc_len: float, arc0: float,
 		var ang := TAU * arc / denom
 		var cs := cos(ang)
 		var sn := sin(ang)
+		# 这一处的路面半宽（米）：主线读自己的剖面，分叉按岔出→并回插值。
+		var hw := _half_width_at(path, edge, i, cnt)
+		var offsets := offsets_at(beyond, hw)
 		for k in row:
 			var off: float = offsets[k]
 			var wp := p + right * off
 			# 高度 = 地形高度（碰撞面的高度）+ 路面抬升
 			var h := WorldGen.sample_height(heights, res, world_size, wp.x, wp.z)
 			var ao := absf(off)
-			h += lift_at(ao, kerb_width)
+			h += lift_at(ao, hw, kerb_width)
 			verts.append(Vector3(wp.x, h, wp.z))
 			norms.append(nrm)
 			# 赛道空间 UV：
 			#   UV.x         = 横向偏移（米，带符号）
 			#   (UV.y,UV2.y) = 沿赛道里程的单位圆编码
-			#   UV2.x        = 恒为 1（全线柏油，不再逐点混材质）
+			#   UV2.x        = 这一处的**路面半宽**（米）—— 着色器拿它判柏油 / 路肩
 			uvs.append(Vector2(off, cs))
-			uv2.append(Vector2(1.0, sn))
+			uv2.append(Vector2(hw, sn))
 
 	# 索引：相邻两行连三角带
 	#

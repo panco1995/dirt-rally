@@ -98,17 +98,24 @@ func base_height(x: float, z: float) -> float:
 	var s := route.sample(x, z)
 	var d := s.x
 	var h := s.y
-	var fade := smoothstep(sc.noise_fade_start, sc.noise_fade_end, d)
+	# 路面边缘在哪儿：崖壁 / 内场 / 噪声淡出都得从**边缘**往外算。
+	# 这些距离原来全是按 4 m 半宽写的常数，外置赛道的路有 12~36 m 宽 ——
+	# 不跟着挪的话，崖壁会直接开在路面底下，路肩一踩就是十几米高的坎。
+	var hw := maxf(route.sample_hw(x, z), TrackPath.ROAD_HALF_WIDTH)
+	var margin := hw + 2.0
+	var fade := smoothstep(maxf(sc.noise_fade_start, margin), sc.noise_fade_end, d)
 	h += _n_large.get_noise_2d(x, z) * amp_large * fade
 	h += _n_medium.get_noise_2d(x, z) * amp_medium * fade
 	h += _n_detail.get_noise_2d(x, z) * amp_detail
 	if s.z > 0.5:
 		# 外侧：崖壁 + 远处山脊
-		h += sc.cliff_height * smoothstep(sc.cliff_start, sc.cliff_end, d)
+		var c0 := maxf(sc.cliff_start, margin)
+		h += sc.cliff_height * smoothstep(c0, c0 + (sc.cliff_end - sc.cliff_start), d)
 		h += sc.ridge_height * (amp_ridge / 26.0) * smoothstep(sc.ridge_start, sc.ridge_end, d)
 	else:
 		# 内侧：内场缓缓下沉
-		h -= sc.infield_drop * smoothstep(sc.infield_start, sc.infield_end, d)
+		var f0 := maxf(sc.infield_start, margin)
+		h -= sc.infield_drop * smoothstep(f0, f0 + (sc.infield_end - sc.infield_start), d)
 	return h
 
 

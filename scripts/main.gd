@@ -1245,7 +1245,6 @@ func _build_cars() -> void:
 		tire_marks.name = "TireMarks"
 		add_child(tire_marks)
 	tire_marks.path = path
-	tire_marks.road_half_width = WorldGen.ROAD_HALF_WIDTH
 	# 胎痕颜色跟群系走：雪地上的痕是暗灰蓝，不是黑泥
 	tire_marks.set_tint(lib.tire_tint)
 	tire_marks.clear_marks()

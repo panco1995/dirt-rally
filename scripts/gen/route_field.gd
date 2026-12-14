@@ -22,6 +22,7 @@ var origin := Vector2.ZERO   ## 网格左下角（世界坐标）
 var cell := CELL             ## 格边长（米）
 var dist := PackedFloat32Array()    ## 到路线的距离（米）
 var elev := PackedFloat32Array()    ## 最近路线点的高程（米）
+var halfw := PackedFloat32Array()   ## 最近路线点的**路面半宽**（米）
 var outside := PackedByteArray()    ## 1 = 在环线外面，0 = 在里面
 var _seed_best := PackedFloat32Array()  ## 每个格子里最近的那个种子有多近（塞种子时用）
 
@@ -37,19 +38,27 @@ static func build(path: TrackPath, extent: float, cell: float = CELL) -> RouteFi
 	var n := rf.dim * rf.dim
 	rf.dist.resize(n)
 	rf.elev.resize(n)
+	rf.halfw.resize(n)
 	rf.outside.resize(n)
 	rf._seed_best.resize(n)
 	for i in n:
 		rf.dist[i] = 1e9
 		rf.elev[i] = 0.0
+		rf.halfw[i] = TrackPath.ROAD_HALF_WIDTH
 		rf.outside[i] = 1
 		rf._seed_best[i] = 1e9
 	# 种子：路线上的采样点（主线 + 分叉）落进格子，距离 0，高程 = 路线高度
-	for p in path.points:
-		rf._seed(p.x, p.z, p.y)
+	#
+	# 半宽一起种进去：地形要知道「路面边缘在哪」，
+	# 崖壁 / 内场 / 噪声淡出都得从**路面边缘**往外算，
+	# 不能拿固定值 —— 外置赛道（NFS5）的路是 12~36 m 宽的。
+	for i in path.points.size():
+		var p := path.points[i]
+		rf._seed(p.x, p.z, p.y, path.half_width_at(i))
 	for e: TrackPath.Edge in path.branches:
-		for p in e.points:
-			rf._seed(p.x, p.z, p.y)
+		for i in e.points.size():
+			var p := e.points[i]
+			rf._seed(p.x, p.z, p.y, path.half_width_at(i))
 	rf._distance_transform()
 	rf._fill_interior(path)
 	return rf
@@ -57,7 +66,7 @@ static func build(path: TrackPath, extent: float, cell: float = CELL) -> RouteFi
 
 ## 往格子里塞一个种子。同一个格子可能有多个采样点（采样间距 1.34 m < 格边长 4 m），
 ## 留离格子中心最近的那个。
-func _seed(x: float, z: float, y: float) -> void:
+func _seed(x: float, z: float, y: float, hw: float) -> void:
 	var i := int(floor((x - origin.x) / cell))
 	var j := int(floor((z - origin.y) / cell))
 	if i < 0 or j < 0 or i >= dim or j >= dim:
@@ -72,6 +81,7 @@ func _seed(x: float, z: float, y: float) -> void:
 		_seed_best[k] = d
 		dist[k] = 0.0
 		elev[k] = y
+		halfw[k] = hw
 
 
 ## 两遍倒角扫描：距离 + 高程一起传播。
@@ -112,6 +122,7 @@ func _try(k: int, nk: int, w: float) -> void:
 	if nd < dist[k]:
 		dist[k] = nd
 		elev[k] = elev[nk]
+		halfw[k] = halfw[nk]
 
 
 ## 环线里面 / 外面：扫描线填充（奇偶规则）。
@@ -170,3 +181,25 @@ func sample(x: float, z: float) -> Vector3:
 	var d := lerpf(lerpf(dist[k00], dist[k10], tx), lerpf(dist[k01], dist[k11], tx), tz)
 	var e := lerpf(lerpf(elev[k00], elev[k10], tx), lerpf(elev[k01], elev[k11], tx), tz)
 	return Vector3(d, e, float(outside[k00]))
+
+
+## 取一个点的**当地路面半宽**（米）。
+##
+## 地形要靠它知道「路面边缘在哪」：崖壁、内场下沉、噪声淡出
+## 都得从路面边缘往外算，不能拿固定距离 —— 外置赛道的路有 12~36 m 宽。
+func sample_hw(x: float, z: float) -> float:
+	var fx := (x - origin.x) / cell - 0.5
+	var fz := (z - origin.y) / cell - 0.5
+	var i := int(floor(fx))
+	var j := int(floor(fz))
+	var tx := fx - float(i)
+	var tz := fz - float(j)
+	i = clampi(i, 0, dim - 1)
+	j = clampi(j, 0, dim - 1)
+	var i1 := mini(i + 1, dim - 1)
+	var j1 := mini(j + 1, dim - 1)
+	var k00 := j * dim + i
+	var k10 := j * dim + i1
+	var k01 := j1 * dim + i
+	var k11 := j1 * dim + i1
+	return lerpf(lerpf(halfw[k00], halfw[k10], tx), lerpf(halfw[k01], halfw[k11], tx), tz)

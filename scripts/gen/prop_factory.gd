@@ -184,8 +184,23 @@ static func fence_spec(style: String, lib: MaterialLib, hs: PackedFloat32Array,
 		"seg_len": FENCE_SEG_LEN,
 		"sink": sink,
 		"place": func() -> Dictionary:
-			return along_path(pt, hs, rs, ws, RAIL_OFFSET, 2, true, true, 1.0, sink, true, FENCE_SEG_LEN),
+			return along_path(pt, hs, rs, ws, rail_offset_profile(pt), 2, true, true, 1.0, sink, true, FENCE_SEG_LEN),
 	}
+
+
+## 每处护栏离中线多远（米）：**路面边缘** + FENCE_MARGIN。
+##
+## 路宽逐点变（NFS5 的真实路宽：高速 24 m 宽，进城 12 m 宽），
+## 所以这个偏移也是逐点的 ——
+## 用固定的 RAIL_OFFSET 的话，宽路段的护栏会**戳进柏油里**，
+## 窄路段的护栏又会离路面老远。
+static func rail_offset_profile(path: TrackPath) -> PackedFloat32Array:
+	var n := path.sample_count
+	var out := PackedFloat32Array()
+	out.resize(n)
+	for i in n:
+		out[i] = path.half_width_at(i) + FENCE_MARGIN
+	return out
 
 
 ## 所有围栏风格 id（地图文件里能填的值）。
@@ -433,7 +448,10 @@ static func scatter(world_size: float, heights: PackedFloat32Array, res: int, pa
 ##     · 弯道**内侧**：板子互相插进对方，**溢出 0.83 m**（desert 实测最大）。
 ##   弦链把板长缩成弦长，内外两侧都严丝合缝，也没有「插进对方」这回事。
 ##
-##   offset      离中心线的横向距离（米）
+##   offset      离中心线的横向距离（米）。
+##               可以是**常数**（float），也可以是**逐点的剖面**
+##               （PackedFloat32Array，跟赛道采样点一一对应）——
+##               护栏用后者：路宽逐点变，护栏得跟着路面边缘走。
 ##   spacing     一段护栏跨过几个采样点（2 = 约 2.7 m 一段）
 ##   both_sides  两侧都摆；只摆单侧时用 side（-1 左 / +1 右）
 ##   yaw_follow  朝向是否跟着赛道切线
@@ -442,7 +460,7 @@ static func scatter(world_size: float, heights: PackedFloat32Array, res: int, pa
 ##   seg_len     护栏**模型**的长度（米）：用来把模型缩放到弦长，
 ##                也用来量坡度（follow_slope 时护栏自己两端的地面对齐了，
 ##                横杆才跟地面平行）。传 0 = 不缩放、不跟坡度。
-static func along_path(path: TrackPath, heights: PackedFloat32Array, res: int, world_size: float, offset: float, spacing: int, yaw_follow: bool = true, both_sides: bool = true, side: float = 1.0, sink: float = 0.0, follow_slope: bool = false, seg_len: float = 0.0) -> Dictionary:
+static func along_path(path: TrackPath, heights: PackedFloat32Array, res: int, world_size: float, offset, spacing: int, yaw_follow: bool = true, both_sides: bool = true, side: float = 1.0, sink: float = 0.0, follow_slope: bool = false, seg_len: float = 0.0) -> Dictionary:
 	var xforms: Array[Transform3D] = []
 	var sides: Array[float] = []
 	if both_sides:
@@ -465,13 +483,18 @@ static func along_path(path: TrackPath, heights: PackedFloat32Array, res: int, w
 
 
 ## 离中线 offset 米的偏移折线（跟这条边的采样点一一对应）
-static func _offset_line(path: TrackPath, edge: int, side: float, offset: float) -> Array:
+##
+## offset 可以是常数，也可以是逐点的剖面（PackedFloat32Array）：
+## 分叉上按「岔出点 → 并回点」在主线的两个值之间插值。
+static func _offset_line(path: TrackPath, edge: int, side: float, offset) -> Array:
 	var pts := path.edge_points(edge)
 	var out: Array = []
 	for i in pts.size():
 		var tan_v := path.tangent_at_edge(edge, i)
 		var right := tan_v.cross(Vector3.UP).normalized()
-		out.append(Vector2(pts[i].x, pts[i].z) + Vector2(right.x, right.z) * (offset * side))
+		var d: float = offset if offset is float else path.edge_profile_at(
+			offset as PackedFloat32Array, edge, i, pts.size(), RAIL_OFFSET)
+		out.append(Vector2(pts[i].x, pts[i].z) + Vector2(right.x, right.z) * (d * side))
 	return out
 
 

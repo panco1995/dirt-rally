@@ -8,8 +8,14 @@ render_mode diffuse_burley, specular_schlick_ggx;
 // 沿世界坐标投影的话，赛道一拐弯纹理就相对车身拧动。
 //
 // 横向分带（UV.x = 到赛道中心线的横向偏移，单位米）：
-//   |x| <= road_half_width      路面：赛道空间 UV 采样路面贴图（柏油）
-//   road_half_width < |x|       路肩：世界坐标 UV 采样地面贴图
+//   |x| <= hw            路面：赛道空间 UV 采样路面贴图（柏油）
+//   hw < |x|             路肩：世界坐标 UV 采样地面贴图
+//
+// hw = 这一处的路面半宽，**逐点变**（UV2.x 带过来）：
+//   外置赛道（NFS5）的路宽是真实数据 —— 高速 4 车道 24 m 宽，
+//   进城 2 车道 12 m 宽，一路变过来。分界线跟着变，
+//   白边线也跟着路面边缘走。
+//   road_half_width 只是**兜底**（老网格没有逐点数据时用）。
 //
 // ⚠️ 路肩的世界坐标 UV 必须跟 Terrain3D 的公式**一字不差**：
 //   Terrain3D: uv = world_xz * (uv_scale * 0.5) + 0.5
@@ -104,6 +110,14 @@ void fragment() {
 	float view_dist = length((VIEW_MATRIX * vec4(wpos, 1.0)).xyz);
 	float lateral = UV.x;            // 横向偏移（米，带符号）
 	float ao = abs(lateral);
+	// 这一处的**路面半宽**（米）：顶点里带来的（UV2.x）。
+	// 外置赛道（NFS5）的路宽逐点变 —— 高速 4 车道 24 m 宽，
+	// 进城 2 车道 12 m 宽，一路变过来。柏油 / 路肩的分界必须跟着变。
+	// UV2.x 以前是恒为 1 的占位（全线柏油，不再逐点混材质），现在改放半宽。
+	float hw = UV2.x;
+	if (hw < 0.01) {
+		hw = road_half_width;        // 兜底：没有逐点数据的老网格
+	}
 	// 路面材质：全线统一柏油（asphalt_mix 是素材缺失时的总开关）
 	float tarmac = clamp(asphalt_mix, 0.0, 1.0);
 
@@ -119,7 +133,7 @@ void fragment() {
 	vec2 guv = wpos.xz * (ground_scale * 0.5) + vec2(0.5);
 	vec4 ground_c = texture(ground_tex, guv);
 
-	float m = smoothstep(road_half_width, road_half_width + 0.7, ao);
+	float m = smoothstep(hw, hw + 0.7, ao);
 	vec3 base = mix(road_col, ground_c.rgb, m);
 	float rough = mix(mix(road_rough, asphalt_rough, tarmac), ground_rough, m);
 
@@ -133,9 +147,9 @@ void fragment() {
 	// 淡出要是压在边上，最后 3 cm 会露出地面色 —— 混凝土带就断了一小截。
 	float km = 0.0;
 	if (kerb_width > 0.001) {
-		km = smoothstep(road_half_width - 0.03, road_half_width + 0.03, ao)
-			* (1.0 - smoothstep(road_half_width + kerb_width,
-								 road_half_width + kerb_width + 0.25, ao));
+		km = smoothstep(hw - 0.03, hw + 0.03, ao)
+			* (1.0 - smoothstep(hw + kerb_width,
+								 hw + kerb_width + 0.25, ao));
 		base = mix(base, kerb_color, km);
 		rough = mix(rough, kerb_rough, km);
 	}
@@ -143,7 +157,7 @@ void fragment() {
 	// --- 2) 路肩碎石带：路面与地面之间压出一圈浅色带 ---
 	//
 	// 路缘盖住的地方不再画碎石带（否则混凝土上又压一道浅色，像脏了）。
-	float sh_center = road_half_width + 1.4;
+	float sh_center = hw + 1.4;
 	float sh = 1.0 - smoothstep(0.0, 1.1, abs(ao - sh_center));
 	base = mix(base, shoulder_color, sh * 0.55 * (1.0 - km));
 
@@ -156,8 +170,8 @@ void fragment() {
 	float half_w = line_width * 0.5;
 	// 中间黄线
 	float cy = 1.0 - smoothstep(half_w, half_w * 1.6, abs(lateral));
-	// 白边线：在路面边缘（road_half_width）内侧 half_w 处
-	float ex = 1.0 - smoothstep(half_w, half_w * 1.6, abs(ao - (road_half_width - half_w)));
+	// 白边线：在路面边缘（hw）内侧 half_w 处
+	float ex = 1.0 - smoothstep(half_w, half_w * 1.6, abs(ao - (hw - half_w)));
 	base = mix(base, center_line_color, cy * line_strength * lf);
 	base = mix(base, edge_line_color, ex * line_strength * lf);
 

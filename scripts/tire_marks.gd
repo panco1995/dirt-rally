@@ -33,7 +33,6 @@ var _mat: ShaderMaterial
 var _next := 0
 var _now := 0.0
 var path: TrackPath = null      ## 用来判断是不是在赛道上（可空 = 不判断）
-var road_half_width := 4.0
 
 
 func _init() -> void:
@@ -90,9 +89,12 @@ func emit(pos: Vector3, normal: Vector3, dir: Vector3, strength: float) -> void:
 	if path != null:
 		path.nearest(pos.x, pos.z)
 		var d := path.last_dist
-		if d > road_half_width + MAX_OFF_ROAD:
+		# 路面半宽逐点变（外置赛道的真实路宽）：淡出的起点跟着当地半宽走，
+		# 宽路段的边缘才不会提前淡出。
+		var hw := path.half_width_at_edge(path.last_edge, path.last_local)
+		if d > hw + MAX_OFF_ROAD:
 			return
-		strength *= clampf(1.0 - (d - road_half_width) / MAX_OFF_ROAD, 0.0, 1.0)
+		strength *= clampf(1.0 - (d - hw) / MAX_OFF_ROAD, 0.0, 1.0)
 		if strength <= 0.02:
 			return
 
