@@ -32,7 +32,7 @@ LOG_DIR := build/logs
 # 门禁清单
 # ─────────────────────────────────────────────────────────────
 
-# 快速门禁：CI 的 gate job 每次 push / PR 都跑其中 19 个，
+# 快速门禁：CI 的 gate job 每次 push / PR 都跑其中 20 个，
 # 下面这 9 个（test_surface_grip / test_previews / test_minimap /
 # test_checkpoints / test_vehicle_tuning / test_ai_rubber_band /
 # test_track_enclosure / test_wheel_fit / test_landing）CI 没跑，只有本地跑。
@@ -45,6 +45,7 @@ GATES := \
 	test_spawn \
 	test_track \
 	test_road_uv \
+	test_terrain_cover \
 	test_surface_grip \
 	test_mesh_winding \
 	test_jump_ballistic \
@@ -147,12 +148,12 @@ help:
 	@echo ""
 	@echo "门禁（失败会返回非零退出码）："
 	@echo "  make check         跑全部门禁（快速 + 完整），相当于本地跑一遍 CI"
-	@echo "  make gate          跑快速门禁（29 个；CI 的 gate job 只跑其中 19 个）"
+	@echo "  make gate          跑快速门禁（30 个；CI 的 gate job 只跑其中 20 个）"
 	@echo "  make gate-full     跑完整门禁（多地图 / 硬赛道 / 安全系数 + AI 长跑；CI 不跑 AI 长跑）"
 	@echo "  make headless      无头全量运行，检查 0 脚本错误"
 	@echo ""
 	@echo "  单个门禁（名字见 make gates-list）："
-	@echo "    make test_spawn / test_track / test_road_uv"
+	@echo "    make test_spawn / test_track / test_road_uv / test_terrain_cover"
 	@echo "    make test_mesh_winding / test_jump_ballistic / test_stability / test_race / test_prop_collision / test_prop_slope / test_audio"
 	@echo "    make test_menu / test_menu_flow"
 	@echo "    make test_pause_menu / test_pause_flow / test_teardown_window / test_terrain_camera / test_i18n / test_camera / test_previews"
@@ -225,6 +226,11 @@ test_track:
 
 test_road_uv:
 	@$(call RUN_GATE,test_road_uv,)
+
+# 地形覆盖门禁：Terrain3D 的 region 必须盖住整个世界和整条赛道。
+# 盖不住的话世界边上没有地形（渲染成 y=0 的假平地），路面会浮起来 —— 画面上就是「路不见了」。
+test_terrain_cover:
+	@$(call RUN_GATE,test_terrain_cover,)
 
 # 路面抓地力门禁：柏油段必须真的比土路更抓地（权重 / 接线 / 轮胎物理三段）。
 test_surface_grip:

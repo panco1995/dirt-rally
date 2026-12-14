@@ -73,7 +73,7 @@ jobs:
             fi
             echo "::endgroup::"
           done
-          for t in test_track test_road_uv test_mesh_winding test_jump_ballistic; do
+          for t in test_track test_road_uv test_mesh_winding test_jump_ballistic test_terrain_cover; do
             echo "::group::$t"
             ./godot --headless --path . -s "res://tools/$t.gd" 2>&1 | tee "/tmp/$t.log"
             if grep -qE "SCRIPT ERROR|Parse Error|Failed to load script" "/tmp/$t.log"; then
