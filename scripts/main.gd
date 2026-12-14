@@ -265,6 +265,20 @@ func _apply_map(id: String) -> void:
 	if _basin >= _world_size * 0.5:
 		push_error("地图 %s 参数不合理：盆地半径 %.1f m 超出世界半宽 %.1f m" % [
 			map_id, _basin, _world_size * 0.5])
+	# 地形 region 必须盖住整个世界。盖不住的话，世界边上那些格子没有高度数据 ——
+	# 渲染出来是一片 y=0 的假平地，碰撞也在 y=0；而路面是按地图自己的高度场算的，
+	# 于是路会浮在地面上十几米，画面上就是「路不见了」。
+	if Terrain3DWorld.region_size_for(_world_size) < _world_size:
+		push_error("地图 %s 参数不合理：世界边长 %.0f m 超过地形 region 能覆盖的上限（%d m）" % [
+			map_id, _world_size, Terrain3DWorld.MAX_REGION_SIZE])
+
+
+## 地形 region 的边长（米）：按世界边长选，必须盖住整个世界。
+##
+## 1000 m 以内的世界用 1024（跟以前一样，地图外还铺一圈自然地形）；
+## 超过就翻倍（Terrain3D 只接受 2 的幂）。
+func _region_extent() -> float:
+	return float(Terrain3DWorld.region_size_for(_world_size)) * Terrain3DWorld.SPACING
 
 
 ## 套用菜单里选的时间档位。
@@ -387,7 +401,9 @@ func _build_world() -> void:
 	# 路线自带纵断面（不采样地形），地形再跟着路线长出来 ——
 	# 崖壁、内场、远处山脊都是从这条路线派生的（见 RouteField / TerrainField）。
 	path = TrackPath.generate(_track_spec)
-	field = TerrainField.new(_seed, path, Terrain3DWorld.REGION_EXTENT, _scenery,
+	# 路线场要盖住整个地形 region（不是只有地图那块）：
+	# region 外面那圈自然地形也要「离路多远」才画得出崖壁和山脊。
+	field = TerrainField.new(_seed, path, _region_extent(), _scenery,
 		Biome.terrain_of(_map_theme))
 	_make_race()
 	await _stage(I18n.t("load.terrain"))
@@ -784,8 +800,9 @@ func _build_terrain() -> void:
 	t3d.set_camera(camera)
 	# Terrain3D 的 data 是 _ready 里建的：进树后至少等一帧才能 import
 	await get_tree().process_frame
-	# region_size 必须在**进树之后**设，进树前设会被静默丢弃
-	t3d.region_size = Terrain3D.SIZE_1024
+	# region_size 必须在**进树之后**设，进树前设会被静默丢弃。
+	# 大小按世界边长选：region 必须盖住整个世界，否则世界边上没地形。
+	t3d.region_size = Terrain3DWorld.region_enum(int(world["region_size"]))
 	t3d.vertex_spacing = Terrain3DWorld.SPACING
 	await get_tree().process_frame
 	Terrain3DWorld.install(t3d, world)
