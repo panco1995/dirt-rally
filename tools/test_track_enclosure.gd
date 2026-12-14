@@ -61,6 +61,13 @@ func _initialize() -> void:
 
 
 func _check(c: Dictionary) -> void:
+	# 模型地图不铺程序化护栏（路面、地形、景物都来自模型）——
+	# 这个门禁量的是「程序化护栏有没有洞」，对模型地图没有意义。
+	# （模型地图那边的护栏问题见 README「模型地图的已知限制：没有护栏」：
+	#   模型自带的地形壳子浮在路面上方 9 m，不能参与碰撞。）
+	if not str(c.get("external_model", "")).is_empty():
+		print("── %s：模型地图（不铺程序化护栏），跳过封闭检查 ──" % str(c["tag"]))
+		return
 	var lib := MaterialLib.new(int(c["seed"]), str(c.get("theme", Biome.DESERT)))
 	var w: Dictionary = Cases.build_world(c, lib)
 	var path: TrackPath = w["path"]

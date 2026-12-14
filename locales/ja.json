@@ -85,6 +85,7 @@
   "load.textures": "テクスチャ…",
   "load.path": "コース…",
   "load.terrain": "地形成形…",
+  "load.model": "コースモデル読込…",
   "load.road": "路面…",
   "load.props": "障害物と植生…",
   "load.gates": "チェックポイント…",

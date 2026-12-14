@@ -65,6 +65,9 @@ var _scenery: MapScenery = null
 var _fence_style := "railing"
 ## 传给 TrackPath.generate() 的赛道参数（MapDef.spec() 的结果）
 var _track_spec: Dictionary = {}
+## 外置几何体目录（模型地图）。空 = 普通地图：程序化地形 + 路面 ribbon + 程序化景物。
+## 非空 = 这张图有真实模型，地形 / 路面 / 景物都用模型里的那份。
+var _model_map := ""
 
 var lib: MaterialLib
 var field: TerrainField
@@ -255,6 +258,8 @@ func _apply_map(id: String) -> void:
 	# 围栏风格：写错了 PropFactory 会退回铁栅栏并报警告（这里不拦）
 	_fence_style = str(chosen.fence_style)
 	_track_spec = chosen.spec()
+	# 外置几何体目录（模型地图）：空 = 普通地图（程序化地形 + 路面 + 景物）
+	_model_map = str(chosen.external_model)
 	# 参数耦合自检：违反的话会生出一张「赛道插进山体」或「盆地被裁掉」的图，
 	# 而且不报错 —— 只能靠这里拦。
 	#   盆地（赛道 + 护栏 + 路面过渡带）必须整个落在世界方形里。
@@ -401,17 +406,23 @@ func _build_world() -> void:
 	# 路线自带纵断面（不采样地形），地形再跟着路线长出来 ——
 	# 崖壁、内场、远处山脊都是从这条路线派生的（见 RouteField / TerrainField）。
 	path = TrackPath.generate(_track_spec)
-	# 路线场要盖住整个地形 region（不是只有地图那块）：
-	# region 外面那圈自然地形也要「离路多远」才画得出崖壁和山脊。
-	field = TerrainField.new(_seed, path, _region_extent(), _scenery,
-		Biome.terrain_of(_map_theme))
 	_make_race()
-	await _stage(I18n.t("load.terrain"))
-	world = Terrain3DWorld.create(field, path, lib, _world_size)
-	await _stage(I18n.t("load.road"))
-	await _build_terrain()
-	await _stage(I18n.t("load.props"))
-	_build_props()
+	if _model_map.is_empty():
+		# 路线场要盖住整个地形 region（不是只有地图那块）：
+		# region 外面那圈自然地形也要「离路多远」才画得出崖壁和山脊。
+		field = TerrainField.new(_seed, path, _region_extent(), _scenery,
+			Biome.terrain_of(_map_theme))
+		await _stage(I18n.t("load.terrain"))
+		world = Terrain3DWorld.create(field, path, lib, _world_size)
+		await _stage(I18n.t("load.road"))
+		await _build_terrain()
+		await _stage(I18n.t("load.props"))
+		_build_props()
+	else:
+		# 模型地图：地形、路面、景物都在模型里 —— 不建 Terrain3D，也不铺路面 ribbon，
+		# 更不撒程序化景物（撒了会跟模型里的树重叠）。
+		await _stage(I18n.t("load.model"))
+		await _build_model_map(_model_map)
 	await _stage(I18n.t("load.gates"))
 	_build_gates()
 	await _stage(I18n.t("load.cars"))
@@ -828,6 +839,53 @@ func _build_terrain() -> void:
 	_build_world_walls()
 
 
+## 模型地图：把烘焙好的真实几何体摆进场景。
+##
+## 模型地图跟普通地图的差别（全在这一个函数里）：
+##   · 地形：模型自带 —— 不建 Terrain3D，也就不需要高度场；
+##   · 路面：模型自带 —— 不铺程序化 ribbon；
+##   · 景物：模型自带 —— 不撒程序化道具；
+##   · 中心线：还是地图配置给的那条 —— 检查点 / AI / 小地图 / 抓地力都靠它。
+##
+## 碰撞用模型自己的三角网格（**只有路面**）：地形（CNK*）恒在路面上方约 9 m，
+## 参与碰撞会把路面整个盖住；景物不参与碰撞 —— 小石头参与碰撞只会硌车，
+## 原版也是穿过去的。
+func _build_model_map(dir: String) -> void:
+	var res: Dictionary = ModelMap.load(dir)
+	if not bool(res.get("ok", false)):
+		push_error("模型地图加载失败：%s" % str(res.get("error", "")))
+		return
+	var node: Node3D = res["node"]
+	add_child(node)
+	# 世界字典：普通地图里它装的是高度场 / 小地图贴图 / region 尺寸，
+	# 模型地图只有小地图贴图（底色；路线是 HUD 每帧用折线画的矢量）。
+	world = {
+		"minimap": _model_minimap(),
+		"heights": PackedFloat32Array(),
+		"res": 0,
+		"region_size": Terrain3DWorld.region_size_for(_world_size),
+		"half": _world_size * 0.5,
+	}
+	print("模型地图 %s：%d 三角 / %d 材质" % [dir, int(res["triangles"]), int(res["materials"])])
+	# 碰撞体是同步建的，但物理服务器要等一帧才认 —— 放车前必须等它就位，
+	# 否则射线打不到地面，车会出生在虚空里。
+	for i in 4:
+		await get_tree().physics_frame
+	_build_world_walls()
+
+
+## 模型地图的小地图底图：纯深色。
+##
+## 普通地图的小地图底图是高度场着色的地形（见 WorldGen.build_minimap），
+## 路线由 HUD 叠在上面画。模型地图没有高度场 —— 底图只是个底，
+## 深色反而让浅灰的路线更清楚。
+func _model_minimap() -> ImageTexture:
+	var size := 256
+	var img := Image.create_empty(size, size, false, Image.FORMAT_RGB8)
+	img.fill(Color(0.07, 0.075, 0.085))
+	return ImageTexture.create_from_image(img)
+
+
 ## 世界边界墙：地形网格到 world_size 为止，再往外是空的。
 ##
 ## 盆地放大之后山脊会被地图边界裁掉一截，盆地外面可能只剩几米缓坡；
@@ -898,7 +956,66 @@ func _build_props() -> void:
 ## 网格插值比三角化后的碰撞面低两三百毫米，车按那个高度放会出生即陷地。
 func _place_y(x: float, z: float) -> float:
 	var space := get_world_3d().direct_space_state
-	return WorldGen.place_height(space, world["heights"], world["res"], _world_size, x, z)
+	var res: int = int(world.get("res", 0))
+	if res <= 0:
+		# 模型地图：没有高度场，地面就是模型的三角网格 —— 只剩射线这一条路。
+		return _model_ground_y(space, x, z)
+	var heights: PackedFloat32Array = world["heights"]
+	return WorldGen.place_height(space, heights, res, _world_size, x, z)
+
+
+## 模型地图的地面高度：**贴着路面高度打**射线，不是从天上盲打。
+##
+## 为什么不能从天上打（这是模型地图特有的坑）：
+##   模型里有回头弯 —— 上一段赛道的路面就在下一段的**正上方**约 9 m。
+##   从 +80 m 往下打的那条射线会先撞到上面那一层，量到的不是本层的地面，
+##   车会被放在高 9 m 的空中（实测：命中高度系统性比路线高 8.85 m）。
+##
+## 怎么办：路线是从**同一个模型**反推出来的，路面高度本来就是已知的 ——
+##   先用 TrackPath.project() 精确投影算出该 XZ 处的路面高度，
+##   再围绕它打一小段射线，取最接近那个高度的那个命中点。
+##   这样量到的必然是**本层**的路面。
+##
+## （实现在 ModelMap.ground_y —— 门禁也用它，两边必须量同一个世界。）
+func _model_ground_y(space: PhysicsDirectSpaceState3D, x: float, z: float) -> float:
+	var y := ModelMap.ground_y(space, path, x, z)
+	if is_nan(y):
+		# 这一段没有路面（模型边界外？）—— 退回盲打，拿到什么算什么
+		var y2 := WorldGen.ground_y_ray(space, x, z)
+		return 0.0 if is_nan(y2) else y2
+	return y
+
+
+## 把车放到地面上（出生 / 复位 / AI 排队都走这一个入口）。
+##
+## 模型地图要用**模型自己的路面几何**来定车身姿态，不能用路线的坡度剖面：
+##   路线的坡度是平滑过的，模型真实路面不是 ——
+##   实测出生点处路线说 12.5% 坡、模型真实路面 9.4%，
+##   2.28 m 的轴距上差 7 cm：前轮悬空 4 cm、后轮埋进路面 3 cm。
+##   而且模型路面在山体上是斜切台面（实测有一段横坡 21.5%），
+##   只看纵坡会把车横着架在斜坡上。
+##   所以这里从模型路面拟合一个平面：俯仰 + 横坡都有。
+##
+## 程序化地图的路面横向是平的、纵坡跟路线一致，用路线的法线就够
+## （那 14 张图的出生贴合本来就是合格的，别动它们）。
+func _place_car_on_ground(car: RallyCar, xz: Vector3, yaw: float, normal: Vector3) -> void:
+	var pos := Vector3(xz.x, 0, xz.z)
+	if int(world.get("res", 0)) <= 0:
+		# ⚠️ 复位的时候车已经在树里了 —— 射线会先打到自己的车顶，
+		# 量到的就不是路面（车会被放到车顶的高度上）。
+		var skip: Array[RID] = []
+		if car.is_inside_tree():
+			skip.append(car.get_rid())
+		var space := get_world_3d().direct_space_state
+		var plane := ModelMap.road_plane(space, path, xz.x, xz.z, yaw, car.wheel_footprint(), skip)
+		if bool(plane.get("ok", false)):
+			car.place_on_ground(pos, float(plane["height"]), yaw, plane["normal"])
+			return
+		var y := ModelMap.ground_y(space, path, xz.x, xz.z, skip)
+		if not is_nan(y):
+			car.place_on_ground(pos, y, yaw, normal)
+			return
+	car.place_on_ground(pos, _place_y(xz.x, xz.z), yaw, normal)
 
 
 func _build_gates() -> void:
@@ -1281,8 +1398,7 @@ func _build_cars() -> void:
 	# 靠右行驶：车发在**右车道**（路面中线往右一个车道），不是中线上
 	var sp := path.lane_point(start_idx)
 	var stan := path.tangent_at(start_idx)
-	player.place_on_ground(Vector3(sp.x, 0, sp.z), _place_y(sp.x, sp.z), atan2(-stan.x, -stan.z),
-		path.surface_normal(start_idx))
+	_place_car_on_ground(player, sp, atan2(-stan.x, -stan.z), path.surface_normal(start_idx))
 	_last_checkpoint = sp
 	_last_yaw = atan2(-stan.x, -stan.z)
 	add_child(player)
@@ -1336,8 +1452,7 @@ func _build_cars() -> void:
 		_apply_capability(car, cap)
 		car.max_lateral_accel *= GameDifficulty.ai_lat_accel_ratio(_difficulty)
 		car.max_brake_decel *= GameDifficulty.ai_brake_decel_ratio(_difficulty)
-		car.place_on_ground(Vector3(ap.x, 0, ap.z), _place_y(ap.x, ap.z), atan2(-atan_val.x, -atan_val.z),
-			path.surface_normal(idx))
+		_place_car_on_ground(car, ap, atan2(-atan_val.x, -atan_val.z), path.surface_normal(idx))
 		add_child(car)
 		var drv := AIDriver.new()
 		drv.setup(car, path.build_route(_ai_take(i)))
@@ -1862,8 +1977,7 @@ func _cycle_camera() -> void:
 
 
 func _reset_to_checkpoint() -> void:
-	player.place_on_ground(Vector3(_last_checkpoint.x, 0, _last_checkpoint.z), _place_y(_last_checkpoint.x, _last_checkpoint.z), _last_yaw,
-		path.surface_normal(_player_idx))
+	_place_car_on_ground(player, _last_checkpoint, _last_yaw, path.surface_normal(_player_idx))
 	if hud:
 		hud.push_message(I18n.t("hud.reset_done"), 1.2, Color(0.9, 0.95, 1.0))
 		hud.play_reset()
@@ -1985,8 +2099,7 @@ func _restart() -> void:
 	# 靠右行驶：车发在**右车道**（路面中线往右一个车道），不是中线上
 	var sp := path.lane_point(start_idx)
 	var stan := path.tangent_at(start_idx)
-	player.place_on_ground(Vector3(sp.x, 0, sp.z), _place_y(sp.x, sp.z), atan2(-stan.x, -stan.z),
-		path.surface_normal(start_idx))
+	_place_car_on_ground(player, sp, atan2(-stan.x, -stan.z), path.surface_normal(start_idx))
 	_last_checkpoint = sp
 	_last_yaw = atan2(-stan.x, -stan.z)
 	player.park()
@@ -1995,8 +2108,7 @@ func _restart() -> void:
 		# 靠右行驶：AI 也排在右车道（跟玩家同一条线）
 		var ap := path.lane_point(idx)
 		var atan_val := path.tangent_at(idx)
-		ai_cars[i].place_on_ground(Vector3(ap.x, 0, ap.z), _place_y(ap.x, ap.z), atan2(-atan_val.x, -atan_val.z),
-			path.surface_normal(idx))
+		_place_car_on_ground(ai_cars[i], ap, atan2(-atan_val.x, -atan_val.z), path.surface_normal(idx))
 	# AI 的 target_index 是**路线**上的下标（走分叉的路线比主线短，下标对不上主线），
 	# 所以放完车再按车的实际位置重新定位，不能直接抄主线索引。
 	for i in ai_drivers.size():

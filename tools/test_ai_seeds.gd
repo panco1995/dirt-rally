@@ -62,8 +62,10 @@ func _start_case() -> void:
 	var idx := _path.start_index
 	var p := _path.points[idx]
 	var tan := _path.tangent_at(idx)
-	var gy := WorldGen.place_height(root.get_world_3d().direct_space_state, world["heights"], world["res"], world["world_size"], p.x, p.z)
-	_car.place_on_ground(Vector3(p.x, 0, p.z), gy, atan2(-tan.x, -tan.z), _path.surface_normal(idx))
+	# 跟引擎同一个入口（模型地图要从模型路面几何取高度和姿态：
+	# 从天上盲打会打到回头弯上面那层路面，车会被放在 9 m 的空中）
+	Cases.place_car_on_ground(root.get_world_3d().direct_space_state, _car, world, _path,
+		Vector3(p.x, 0, p.z), atan2(-tan.x, -tan.z), _path.surface_normal(idx))
 	root.add_child(_car)
 
 	# 自检：物理空间里必须只有当前这一张地形。

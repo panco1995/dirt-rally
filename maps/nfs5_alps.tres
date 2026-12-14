@@ -24,4 +24,5 @@ jumps = 0
 forks = 0
 fence_style = &"railing"
 external_route = "res://assets/nfs/nfs5_alps/route.json"
+external_model = "res://assets/nfs/nfs5_alps/model"
 scenery = SubResource("Resource_alps")

@@ -48,6 +48,7 @@ GATES := \
 	test_terrain_cover \
 	test_surface_grip \
 	test_mesh_winding \
+	test_model_map \
 	test_jump_ballistic \
 	test_stability \
 	test_race \
@@ -240,6 +241,12 @@ test_surface_grip:
 # 绕序写反不是「看着怪」，是背面剔除把近侧半面整片剔掉 —— 跳板的坡面会消失。
 test_mesh_winding:
 	@$(call RUN_GATE,test_mesh_winding,)
+
+# 模型地图门禁：真实几何体地图（external_model）的路面必须跟中心线严丝合缝。
+# 对不齐的后果是硬伤：车出生在路面下方（路不见了），或者路面高度跟
+# 抓地力判定用的中心线高度不一致（车在柏油上却按土路算摩擦）。
+test_model_map:
+	@$(call RUN_GATE,test_model_map,--fixed-fps 60)
 
 # 跳板弹道门禁：落点必须和解析解一致（数值解算错不会报错，只会默默放错跳板）。
 test_jump_ballistic:

@@ -43,6 +43,9 @@ static func _expand(m: MapDef, tag: String, is_menu: bool) -> Dictionary:
 		"laps": m.laps,
 		"theme": str(m.theme),
 		"scenery": m.scenery_res(),
+		# 外置几何体目录（模型地图）：非空 = 这张图有真实模型，
+		# 门禁要建的是模型的世界，不是程序化高度场。
+		"external_model": str(m.external_model),
 		# 围栏风格：门禁要按地图文件实际配的那一种摆护栏，
 		# 不能自己挑一种默认的 —— 那测的就不是玩家玩的图了。
 		"fence_style": str(m.fence_style),
@@ -154,8 +157,19 @@ static func build_path(c: Dictionary) -> TrackPath:
 ##   门禁测的是物理（车怎么跑、会不会陷进地里、AI 会不会撞），
 ##   跟用哪个渲染引擎没关系。手搓高度场是 float32，Terrain3D 内部是 16 bit 定点
 ##   （量化步长不到 1 mm），两者行为一致但门禁不引入渲染依赖 —— 无头跑得更快。
+##
+## ⚠️ 模型地图（external_model）走的是**另一条路**：
+##   模型地图的玩家开的是模型自带的路面，没有高度场、没有程序化地形。
+##   门禁必须建**玩家实际在开的世界** ——
+##   否则测的是一张没人会玩的图（程序化高度场），
+##   模型路径上的缺陷一个都测不到。
+##   所以这里返回模型的碰撞体（ConcavePolygonShape3D），
+##   heights 留空、res = 0（调用方据此判断「没有高度场」）。
 static func build_world(c: Dictionary, lib: MaterialLib) -> Dictionary:
 	var path := TrackPath.generate(c["spec"])
+	var model_dir := str(c.get("external_model", ""))
+	if not model_dir.is_empty():
+		return _build_model_world(c, path, model_dir)
 	# 地形参数要跟玩家实际玩的那张一样：景色参数来自地图文件，
 	# 起伏幅度来自群系。之前这里把群系的「terrain」字典当成景色参数传进去了 ——
 	# 地形比地图文件里的那份矮一截，AI 门禁跑的根本不是玩家看到的地形。
@@ -176,10 +190,73 @@ static func build_world(c: Dictionary, lib: MaterialLib) -> Dictionary:
 	return {"field": field, "path": path, "world": world}
 
 
+## 模型地图的世界：碰撞体就是模型自己的三角网格。
+##
+## 碰撞体从 ModelMap 加载好的节点里取（它已经建好了 StaticBody3D + ConcavePolygonShape3D）。
+## 这里把那个 body 摘出来交给调用方 —— 调用方的用法是
+## 「建一个 StaticBody3D，把 world["shape"] 挂上去」，形状对得上就行。
+static func _build_model_world(c: Dictionary, path: TrackPath, model_dir: String) -> Dictionary:
+	var res: Dictionary = ModelMap.load(model_dir)
+	if not bool(res.get("ok", false)):
+		push_error("模型加载失败：%s" % str(res.get("error", "")))
+		return {"field": null, "path": path, "world": {}}
+	var node: Node3D = res["node"]
+	var shape: Shape3D = null
+	for child in node.get_children():
+		if child is StaticBody3D:
+			for cs in child.get_children():
+				if cs is CollisionShape3D:
+					shape = (cs as CollisionShape3D).shape
+					break
+			break
+	if shape == null:
+		push_error("模型里没有碰撞体：%s" % model_dir)
+		return {"field": null, "path": path, "world": {}}
+	# 节点的碰撞体由调用方重新挂（门禁自己要控制物理空间里只有一份地形）
+	for child in node.get_children():
+		if child is StaticBody3D:
+			node.remove_child(child)
+			break
+	var world := {
+		"shape": shape,
+		"heights": PackedFloat32Array(),
+		"res": 0,
+		"world_size": float(c["world_size"]),
+		"half": float(c["world_size"]) * 0.5,
+	}
+	return {"field": null, "path": path, "world": world}
+
+
+## 把车放到地面上：跟引擎 main.gd 的 _place_car_on_ground **同一套逻辑**。
+##
+## 为什么门禁不能自己写一套：
+##   模型地图没有高度场，放置高度和车身姿态都得从模型自己的路面几何来 ——
+##   路线的坡度剖面是平滑过的，跟模型真实路面差 3%（2.28 m 轴距上 7 cm）。
+##   两边各写一份的话，迟早会量到不同的东西（门禁量的不是玩家在开的世界）。
+static func place_car_on_ground(space: PhysicsDirectSpaceState3D, car: RallyCar,
+		world: Dictionary, path: TrackPath, xz: Vector3, yaw: float, normal: Vector3) -> void:
+	var pos := Vector3(xz.x, 0, xz.z)
+	var res: int = int(world.get("res", 0))
+	if res <= 0:
+		# 模型地图：从模型路面拟合一个平面（俯仰 + 横坡都有）
+		var skip: Array[RID] = []
+		if car.is_inside_tree():
+			skip.append(car.get_rid())
+		var plane := ModelMap.road_plane(space, path, xz.x, xz.z, yaw, car.wheel_footprint(), skip)
+		if bool(plane.get("ok", false)):
+			car.place_on_ground(pos, float(plane["height"]), yaw, plane["normal"])
+			return
+		var y := ModelMap.ground_y(space, path, xz.x, xz.z, skip)
+		if not is_nan(y):
+			car.place_on_ground(pos, y, yaw, normal)
+			return
+	car.place_on_ground(pos, WorldGen.place_height(space, world["heights"], res,
+		float(world["world_size"]), xz.x, xz.z), yaw, normal)
+
+
 ## 用例要走哪些分叉：take_all = true 时全走
 static func take_of(c: Dictionary, path: TrackPath) -> Dictionary:
 	var take := {}
-	if bool(c.get("take_all", false)):
-		for b in path.branches.size():
+	if bool(c.get("take_all", false)):		for b in path.branches.size():
 			take[b] = true
 	return take

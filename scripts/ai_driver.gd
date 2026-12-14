@@ -485,6 +485,14 @@ func _opponents() -> Array:
 
 ## 卡死/翻车自动救援：否则车辆侧翻后永远停在那里，整场比赛都结束不了
 func _check_stuck(delta: float) -> void:
+	# 掉出世界（模型地图：开出路面就没有地面了，地形壳子不参与碰撞）：
+	# 这种车是「速度很快但一直在往下掉」—— 下面的卡死判定（低速 4 秒）抓不到它，
+	# 车会永远掉下去。掉到路线高度以下 25 m 就直接捞回来。
+	if _fell_out_of_world():
+		_stuck_timer = 0.0
+		recoveries += 1
+		_recover()
+		return
 	if car.speed < 1.2:
 		_stuck_timer += delta
 	else:
@@ -494,6 +502,23 @@ func _check_stuck(delta: float) -> void:
 	_stuck_timer = 0.0
 	recoveries += 1
 	_recover()
+
+
+## 车是不是掉到路面以下去了（掉出世界）。
+##
+## 两段判据：先用当前目标点的高程做粗筛（便宜），
+## 命中了再用「最近路线点」精确复核。
+## 为什么不能直接拿目标点当判据：目标点可能在车前方 100 m 外，
+## 陡坡上（模型地图最大纵坡 22%）那点高差能到 25 m —— 会误报。
+func _fell_out_of_world() -> bool:
+	if car == null or route == null or route.sample_count == 0:
+		return false
+	var p := car.global_position
+	var idx := target_index % route.sample_count
+	if p.y >= route.points[idx].y - 30.0:
+		return false
+	var near := route.nearest(p.x, p.z)
+	return p.y < route.points[near].y - 25.0
 
 
 ## 把车放回赛道当前节点上，正对前进方向
@@ -506,11 +531,25 @@ func _recover() -> void:
 	# 向下打射线取真实地面高度，避免悬空落车把悬架压死
 	var gy := p.y
 	var space := car.get_world_3d().direct_space_state
+	var skip: Array[RID] = [car.get_rid()]
+	# ⚠️ 模型地图不能从天上盲打：回头弯上面那层路面就在正上方约 9 m，
+	#    盲打会先撞到上面那层 → 车被放到 9 m 的空中再掉下来。
+	#    路线就是从这个模型反推出来的，路面高度是已知的：
+	#    先按路线高程算出该处的路面高度，再围绕它打一小段。
+	#    （程序化地图也走这条路：路线高程 = 路面高程，窗口 ±3 m 一样打得中。）
 	var q := PhysicsRayQueryParameters3D.create(
-		Vector3(p.x, p.y + 30.0, p.z), Vector3(p.x, p.y - 30.0, p.z))
-	q.exclude = [car.get_rid()]
+		Vector3(p.x, p.y + 3.0, p.z), Vector3(p.x, p.y - 6.0, p.z))
+	q.exclude = skip
 	var hit := space.intersect_ray(q)
-	if not hit.is_empty():
+	if hit.is_empty():
+		# 这一段没有路面 —— 退回大窗口盲打，拿到什么算什么
+		var q2 := PhysicsRayQueryParameters3D.create(
+			Vector3(p.x, p.y + 30.0, p.z), Vector3(p.x, p.y - 30.0, p.z))
+		q2.exclude = skip
+		var hit2 := space.intersect_ray(q2)
+		if not hit2.is_empty():
+			gy = float(hit2["position"].y)
+	else:
 		gy = float(hit["position"].y)
 	car.place_on_ground(Vector3(p.x, 0, p.z), gy, yaw, route.surface_normal(idx))
 

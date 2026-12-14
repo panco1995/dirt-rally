@@ -1,0 +1,1 @@
+{"source":"obj_z_up","note":"Godot = (-obj.x - cx, obj.z - y0, obj.y - cz)；obj.y 是前进轴，obj.z 是高","cx":194.978,"cz":-1454.494,"y0":108.251}

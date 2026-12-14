@@ -64,6 +64,14 @@ extends Resource
 ## 现有的一张：maps/nfs_alpine.tres（NFS4 的 Alpine 山道），
 ## 数据在 assets/nfs/nfs4_alpine/，来源见那个目录的 NOTICE.md。
 @export var external_route := ""
+## **外置几何体**目录（res:// 下）。非空 = 这张图有**真实模型**：
+## 地形、路面、景物都用模型里的那份，程序化地形和路面 ribbon 让位。
+##
+## 目录里要有 model.bin 和 textures/（由 tools/bake_nfs5_model.mjs 烘焙）。
+## 模型地图**照样要 external_route** —— 检查点 / AI / 小地图 / 相机都靠中心线。
+##
+## 现有的一张：maps/nfs5_alps.tres（NFS5 的阿尔卑斯山路）。
+@export var external_model := ""
 @export var scenery: MapScenery = null  ## 景色参数；没配就用 MapScenery 的默认值
 
 
@@ -90,10 +98,14 @@ func spec() -> Dictionary:
 ##
 ## 外置赛道的文件不在（数据没跟着走）时返回 false ——
 ## 菜单里不该出现一张开不了的图，点进去才发现是空的就晚了。
+##
+## 模型地图也一样：model.bin 不在就是开不了。
 func is_available() -> bool:
-	if external_route.is_empty():
-		return true
-	return FileAccess.file_exists(external_route)
+	if not external_route.is_empty() and not FileAccess.file_exists(external_route):
+		return false
+	if not external_model.is_empty() and not ModelMap.has_model(external_model):
+		return false
+	return true
 
 
 ## 景色参数（TerrainField 的入参）。

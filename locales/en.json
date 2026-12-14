@@ -85,6 +85,7 @@
   "load.textures": "Textures…",
   "load.path": "Track path…",
   "load.terrain": "Sculpting terrain…",
+  "load.model": "Loading track model…",
   "load.road": "Road surface…",
   "load.props": "Props…",
   "load.gates": "Checkpoints…",

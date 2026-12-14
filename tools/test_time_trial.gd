@@ -81,10 +81,9 @@ func _begin_case(c: Dictionary) -> void:
 	var idx := _path.start_index
 	var p := _path.points[idx]
 	var tan := _path.tangent_at(idx)
-	var gy := WorldGen.place_height(root.get_world_3d().direct_space_state,
-		_world["heights"], _world["res"], _world["world_size"], p.x, p.z)
-	_car.place_on_ground(Vector3(p.x, 0, p.z), gy, atan2(-tan.x, -tan.z),
-		_path.surface_normal(idx))
+	# 跟引擎同一个入口（模型地图要从模型路面几何取高度和姿态）
+	Cases.place_car_on_ground(root.get_world_3d().direct_space_state, _car, _world, _path,
+		Vector3(p.x, 0, p.z), atan2(-tan.x, -tan.z), _path.surface_normal(idx))
 	root.add_child(_car)
 
 	# --- RaceManager 配成时间赛 ---

@@ -444,6 +444,16 @@ const gHw = segHw.map((w) => Math.round(w * 100) / 100);
   const y0 = Math.min(...ys);
   for (const p of gPts) { p[0] -= cx; p[2] -= cz; p[1] -= y0; }
   console.log(`居中：x ${cx.toFixed(1)} / z ${cz.toFixed(1)}，高程基准下移 ${y0.toFixed(1)} m`);
+  // 变换边车文件：烘焙模型时要用同一套变换，模型才能和路线严格对齐。
+  // （烘焙器只拿得到 route.json —— 那已经是居中后的坐标，反推不出这里的三个偏移量。）
+  mkdirSync(OUT, { recursive: true });
+  writeFileSync(resolve(OUT, 'source_transform.json'), JSON.stringify({
+    source: 'obj_z_up',
+    note: 'Godot = (-obj.x - cx, obj.z - y0, obj.y - cz)；obj.y 是前进轴，obj.z 是高',
+    cx: Math.round(cx * 1000) / 1000,
+    cz: Math.round(cz * 1000) / 1000,
+    y0: Math.round(y0 * 1000) / 1000,
+  }));
 }
 
 // ── 统计（口径跟引擎一致，跟 make diag_track_plan 的输出可直接对照）────────

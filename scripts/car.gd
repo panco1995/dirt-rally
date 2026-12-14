@@ -463,6 +463,23 @@ func is_body_visible() -> bool:
 	return true
 
 
+## 4 个轮子在**车体局部坐标**下的落点（x=右，z=后）。
+##
+## 用来拟合地面：把车身放到模型真实路面上时，
+## 要按轮子实际落在哪儿去采样路面的高度，
+## 不能写死 ±0.8 / ±1.2 m —— 换车模轮距轴距都变了。
+##
+## ⚠️ 不能用 wheel_array：那是 GEVP 在 _ready() 里填的，
+##    车还没进树的时候是空的（出生放置正好发生在进树之前）。
+func wheel_footprint() -> Array[Vector2]:
+	var out: Array[Vector2] = []
+	for c in get_children():
+		if c is Wheel:
+			var w := c as Wheel
+			out.append(Vector2(w.position.x, w.position.z))
+	return out
+
+
 ## 放到指定地面高度上（出生/复位时用，避免悬着落下把行程压死）
 ##
 ## ground_normal 是该点的地面法线，用来把车身的俯仰/侧倾对齐路面坡度。

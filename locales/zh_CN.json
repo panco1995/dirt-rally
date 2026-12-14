@@ -85,6 +85,7 @@
   "load.textures": "材质与贴图…",
   "load.path": "赛道线路…",
   "load.terrain": "雕刻地形…",
+  "load.model": "载入赛道模型…",
   "load.road": "铺设路面…",
   "load.props": "障碍与植被…",
   "load.gates": "搭建检查点…",

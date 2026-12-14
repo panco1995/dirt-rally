@@ -66,6 +66,19 @@ const MAX_TIRE_DEV := 0.05     ## 胎底平均陷入偏差上限 5 cm
 const MIN_SUSP_CLEAR := 0.10   ## 悬挂射线起点离地面的下限 10 cm
 const MAX_CORNER_EMBED := 0.01 ## 底盘角嵌入上限 1 cm
 const MAX_PLACE_DEV := 0.002   ## 放置高度与真实碰撞面的偏差上限 2 mm（沿赛道全线）
+## 模型地图的放置偏差上限 8 cm。
+##
+## 程序化地图的路面是压平的、1 m 高度场网格插值跟三角化后的碰撞面只差毫米级，
+## 2 mm 是个真能卡住缺陷的阈值。
+## 模型地图的地面是**模型的三角网格**，这个量量的是
+## 「车底下的路面平面」跟「路面本身」的差 —— 差的来源是**模型自己的坡度折点**：
+## 实测路线第 700 点处，上坡 9.4% 在 0.25 m 内折成 2%（前后轴正好骑在折点上），
+## 过 4 个轮子的平面跟车中心的路面就差 5.4 cm。
+## 全线 202 个断面里只有这一个是 cm 级的，其余都在 2 cm 以内。
+##
+## 这点误差不致命：悬挂是射线式的，一两帧内就被压实了；
+## 出生点本身在平缓段（胎底平齐 0.2 mm）。
+const MAX_PLACE_DEV_MODEL := 0.08
 ## 路面台阶：同一条断面上横向每 0.5 m 的高差上限 9 cm。
 ##
 ## 路面横截面必须是平面 —— 有纵坡时若高度取「最近采样点」而不是折线投影，
@@ -74,6 +87,10 @@ const MAX_PLACE_DEV := 0.002   ## 放置高度与真实碰撞面的偏差上限 
 ##   1) 地形是 1 m 网格，14% 纵坡上三角化本身就有 ±3 cm 的横向抖动；
 ##   2) 分叉口 / 发卡弯顶点处两条路的路面高度按距离混合，岛上有 6% 以内的缓横坡。
 ## 真正的台阶是 19 cm 量级，和这两个差一个数量级。
+##
+## ⚠️ 模型地图量的是另一个东西：那里的路面横着斜（斜切台面，实测横坡 21.5%），
+##    相邻采样点的高差量的是**横坡**不是台阶 ——
+##    改量「横断面离最佳拟合直线的残差」（见 _planarity_residual）。
 const MAX_ROAD_STEP := 0.09
 ## 横断面采样偏移（米）。只取 ±2 m：WorldGen 用「到最近采样点的距离」判断路面区，
 ## 边界比 4 m 略大，±3 m 处的 1 m 网格插值会吃到路肩过渡带，量出来的就不是路面了。
@@ -139,6 +156,8 @@ func _initialize() -> void:
 		MAX_TIRE_SKEW * 1000.0, MAX_TIRE_DEV * 1000.0, MIN_SUSP_CLEAR * 1000.0,
 		MAX_CORNER_EMBED * 1000.0, MAX_PLACE_DEV * 1000.0, MAX_ROAD_STEP * 1000.0,
 		MIN_CHASSIS_CLEAR * 1000.0, MIN_SPEED])
+	print("  （模型地图另算：放置偏差 <= %.0f mm，路面台阶量的是横断面离平面的残差）" % [
+		MAX_PLACE_DEV_MODEL * 1000.0])
 	print("  场景 B 判据: 驻车位移 <= %.0f mm   解除驻车后最高速 >= %.0f m/s   停稳后位移 <= %.0f mm" % [
 		MAX_SLIDE * 1000.0, MIN_SPEED_B, MAX_SLIDE * 1000.0])
 	print("")
@@ -201,7 +220,7 @@ func _measure_spawn() -> void:
 	var susp := 99.0
 	for wl in _wheel_locals():
 		var attach: Vector3 = _spawn_tf * wl["pos"]
-		var g := WorldGen.ground_y_ray(space, attach.x, attach.z, skip)
+		var g := _ground_y_at(space, attach.x, attach.z, skip)
 		if is_nan(g):
 			continue
 		susp = minf(susp, attach.y - g)
@@ -223,7 +242,7 @@ func _measure_spawn() -> void:
 	# 底盘盒 4 个底角（尺寸从车上的碰撞盒读）
 	for lc in _chassis_corners():
 		var c: Vector3 = _spawn_tf * lc
-		var g := WorldGen.ground_y_ray(space, c.x, c.z, skip)
+		var g := _ground_y_at(space, c.x, c.z, skip)
 		if is_nan(g):
 			continue
 		_embed = maxf(_embed, g - c.y)
@@ -243,23 +262,104 @@ func _measure_place_dev(space: PhysicsDirectSpaceState3D, skip: Array[RID]) -> v
 		var p := _path.points[i]
 		var tan := _path.tangent_at(i)
 		var side := Vector3(-tan.z, 0.0, tan.x).normalized()
+		# 车身朝向（跟引擎放车一致：取路线下标自己的切线）
+		var yaw := atan2(-tan.x, -tan.z)
 		# 路面台阶：同一条断面上横向每 0.5 m 的高差（判据见 MAX_ROAD_STEP）。
 		var hs := PackedFloat32Array()
 		for off: float in CROSS_OFFS:
 			var x := p.x + side.x * off
 			var z := p.z + side.z * off
-			var g := WorldGen.ground_y_ray(space, x, z, skip)
+			var g := _ground_y_at(space, x, z, skip)
 			if is_nan(g):
 				hs.clear()
 				break
 			hs.append(g)
 			var truth := g
-			var game_y := WorldGen.place_height(space, _heights, _res, _world_size, x, z, skip)
+			var game_y := _place_height(space, x, z, yaw, skip)
 			_place_dev = maxf(_place_dev, absf(game_y - truth))
-			var grid_y := WorldGen.sample_height(_heights, _res, _world_size, x, z)
-			_grid_dev = maxf(_grid_dev, absf(grid_y - truth))
-		for k in range(1, hs.size()):
-			_cross_dev = maxf(_cross_dev, absf(hs[k] - hs[k - 1]))
+			if _res > 0:
+				var grid_y := WorldGen.sample_height(_heights, _res, _world_size, x, z)
+				_grid_dev = maxf(_grid_dev, absf(grid_y - truth))
+		if _res > 0:
+			# 程序化地图：路面横向是压平的 —— 相邻采样点的高差就是台阶
+			for k in range(1, hs.size()):
+				_cross_dev = maxf(_cross_dev, absf(hs[k] - hs[k - 1]))
+		else:
+			# 模型地图：路面在山体上常是**斜切台面**（实测有一段横坡 21.5%，
+			# 法线偏离竖直 13.1°，整段是一个平面）。
+			# 那样的路面，相邻采样点高差量到的是**横坡**，不是台阶 ——
+			# 要量的是「横断面离平面差多少」：平面是正常路面，台阶才是缺陷。
+			_cross_dev = maxf(_cross_dev, _planarity_residual(hs))
+
+
+## 横断面离「最佳拟合直线」的最大偏差（米）。
+##
+## 模型地图的路面会横着斜（斜切台面），直线拟合把那点横坡吃掉，
+## 剩下的才是真正的台阶 / 起伏。
+func _planarity_residual(hs: PackedFloat32Array) -> float:
+	var n := hs.size()
+	if n < 3:
+		return 0.0
+	# 最小二乘直线：h = a*off + b
+	var sx := 0.0
+	var sy := 0.0
+	var sxx := 0.0
+	var sxy := 0.0
+	for k in n:
+		var off: float = CROSS_OFFS[k]
+		sx += off
+		sy += hs[k]
+		sxx += off * off
+		sxy += off * hs[k]
+	var den := float(n) * sxx - sx * sx
+	if absf(den) < 1e-9:
+		return 0.0
+	var a := (float(n) * sxy - sx * sy) / den
+	var b := (sy - a * sx) / float(n)
+	var worst := 0.0
+	for k in n:
+		worst = maxf(worst, absf(hs[k] - (a * CROSS_OFFS[k] + b)))
+	return worst
+
+
+## 射线取「真实碰撞面」的高度（测量的客观参照）。
+##
+## 模型地图（res == 0）不能从天上盲打 ——
+## 模型里有回头弯，上一段赛道的路面就在下一段的正上方约 9 m，
+## 盲打会量到**上面那一层**，横断面和底盘间隙的数据全都不对。
+## 所以绕着「本层的路面高度」（路线精确投影出来的）打一小段。
+func _ground_y_at(space: PhysicsDirectSpaceState3D, x: float, z: float,
+		skip: Array[RID]) -> float:
+	if _res > 0:
+		return WorldGen.ground_y_ray(space, x, z, skip)
+	# 跟引擎同一个取高函数（ModelMap.ground_y）—— 门禁必须量同一个世界
+	var y := ModelMap.ground_y(space, _path, x, z, skip)
+	if is_nan(y):
+		return WorldGen.ground_y_ray(space, x, z, skip)
+	return y
+
+
+## 「游戏真正用的放置高度」—— 跟 _place_y 同一套逻辑。
+func _place_height(space: PhysicsDirectSpaceState3D, x: float, z: float, yaw: float,
+		skip: Array[RID]) -> float:
+	if _res > 0:
+		return WorldGen.place_height(space, _heights, _res, _world_size, x, z, skip)
+	# 模型地图：引擎现在按「路面平面」放车（ModelMap.road_plane），
+	# 这里算同一个值，别拿射线高度冒充。
+	return _model_plane_height(space, x, z, yaw, skip)
+
+
+## 模型地图的「路面平面高度」：用轮子落点采样真实路面拟合出来的平面，
+## 在 (x, z) 处的高度。跟 main.gd 的 _place_car_on_ground 同一套。
+##
+## yaw 要用**路线采样点自己的切线**（不是「最近点」的切线）：
+## 引擎放车时也是拿路线下标的切线算朝向，两边必须一样。
+func _model_plane_height(space: PhysicsDirectSpaceState3D, x: float, z: float, yaw: float,
+		skip: Array[RID]) -> float:
+	var plane := ModelMap.road_plane(space, _path, x, z, yaw, _car.wheel_footprint(), skip)
+	if bool(plane.get("ok", false)):
+		return float(plane["height"])
+	return _ground_y_at(space, x, z, skip)
 
 
 ## 当前车姿下底盘盒离真实地面的最小间隙
@@ -273,7 +373,7 @@ func _measure_live() -> float:
 	var clear := 99.0
 	for lc in _chassis_corners():
 		var c: Vector3 = _car.global_transform * lc
-		var g := WorldGen.ground_y_ray(space, c.x, c.z, skip)
+		var g := _ground_y_at(space, c.x, c.z, skip)
 		if is_nan(g):
 			continue
 		clear = minf(clear, c.y - g)
@@ -326,9 +426,18 @@ func _start_case() -> void:
 	_embed = 0.0
 	_place_dev = 0.0
 	_grid_dev = 0.0
+	# ⚠️ 路面台阶也要清：不清的话它会带着上一张图的值跑到底，
+	#    后面每张图报出来的都是上一张的数（这个坑踩过：
+	#    8 张换种子的图全都报了同一张图的值）。
+	_cross_dev = 0.0
 	_sinks.clear()
 	_live_clear = 99.0
 	_max_speed_a = 0.0
+
+
+## 当前用例的世界字典（跟 Cases.build_world 返回的 world 同结构）
+func _world_dict() -> Dictionary:
+	return {"heights": _heights, "res": _res, "world_size": _world_size}
 
 
 ## 在出生点放一台车。
@@ -341,9 +450,17 @@ func _place_car(driving: bool) -> void:
 	var p := _path.points[idx]
 	var tan := _path.tangent_at(idx)
 	_tan = Vector3(tan.x, 0.0, tan.z).normalized()
-	var gy := WorldGen.place_height(root.get_world_3d().direct_space_state,
-		_heights, _res, _world_size, p.x, p.z)
-	_car.place_on_ground(Vector3(p.x, 0, p.z), gy, atan2(-tan.x, -tan.z), _path.surface_normal(idx))
+	var yaw := atan2(-tan.x, -tan.z)
+	# 跟引擎同一个入口（gate_cases.place_car_on_ground ↔ main.gd 的
+	# _place_car_on_ground）：两边必须一模一样，否则门禁量的
+	# 就不是玩家实际在开的世界。
+	#
+	# 模型地图为什么不能直接用路线的坡度剖面：路线的坡度是平滑过的，
+	# 模型真实路面不是。实测出生点处路线说 12.5% 坡、模型路面 9.4%，
+	# 2.28 m 的轴距上差 7 cm —— 前轮悬空 4 cm、后轮埋进路面 3 cm
+	#（这就是之前「胎底平齐 70.8 mm」的成因）。
+	Cases.place_car_on_ground(root.get_world_3d().direct_space_state, _car, _world_dict(),
+		_path, Vector3(p.x, 0, p.z), yaw, _path.surface_normal(idx))
 	root.add_child(_car)
 	_start = _car.global_position
 
@@ -359,6 +476,25 @@ func _place_car(driving: bool) -> void:
 	_end_start = Vector3.ZERO
 	_end_slide = 0.0
 	_end_locked = false
+
+
+## 放车用的地面高度。
+##
+## 模型地图（res == 0）没有高度场，地面是模型的三角网格 ——
+## 而且**不能从天上盲打**：模型里有回头弯，上一段赛道的路面就在下一段的
+## 正上方约 9 m，从 +80 m 往下打会先撞到上面那一层（实测命中高度系统性高 8.85 m）。
+## 路线是从同一个模型反推出来的，路面高度本来就是已知的 ——
+## 用 TrackPath.project() 精确投影算出该 XZ 处的路面高度，
+## 再围绕它打一小段射线，量到的必然是本层的路面。
+func _ground_y(x: float, z: float) -> float:
+	var space := root.get_world_3d().direct_space_state
+	if _res <= 0:
+		var y := ModelMap.ground_y(space, _path, x, z)
+		if not is_nan(y):
+			return y
+		var y2 := WorldGen.ground_y_ray(space, x, z)
+		return 0.0 if is_nan(y2) else y2
+	return WorldGen.place_height(space, _heights, _res, _world_size, x, z)
 
 
 func _free_car() -> void:
@@ -406,11 +542,12 @@ func _run_spawn_fit() -> bool:
 	if _frame < A_END_FRAME:
 		return false
 
+	var place_dev_limit := MAX_PLACE_DEV if _res > 0 else MAX_PLACE_DEV_MODEL
 	var ok := _skew <= MAX_TIRE_SKEW \
 		and absf(_dev) <= MAX_TIRE_DEV \
 		and _susp_clear >= MIN_SUSP_CLEAR \
 		and _embed <= MAX_CORNER_EMBED \
-		and _place_dev <= MAX_PLACE_DEV \
+		and _place_dev <= place_dev_limit \
 		and _cross_dev <= MAX_ROAD_STEP \
 		and _live_clear >= MIN_CHASSIS_CLEAR \
 		and _max_speed_a >= MIN_SPEED \
