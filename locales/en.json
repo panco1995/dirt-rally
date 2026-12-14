@@ -48,6 +48,8 @@
   "map.nfs_alpine.desc": "860 m square · 1432 m point-to-point · real NFS4 Alpine stage · 1 run",
   "map.nfs5_autobahn": "Autobahn (real track)",
   "map.nfs5_autobahn.desc": "1100 m square · 1212 m point-to-point · real NFS5 Autobahn stage · 1 run",
+  "map.nfs5_alps": "Alps Climb (real track)",
+  "map.nfs5_alps.desc": "1700 m square · 1897 m point-to-point · real NFS5 Alps mountain stage · 1 run",
   "map.preview_len": "Track length %d m",
   "action.throttle": "Throttle",
   "action.brake": "Brake",

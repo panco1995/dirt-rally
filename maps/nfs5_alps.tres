@@ -1,0 +1,27 @@
+[gd_resource type="Resource" script_class="MapDef" format=3]
+
+[ext_resource type="Script" path="res://scripts/gen/map_scenery.gd" id="1_alps"]
+[ext_resource type="Script" path="res://scripts/gen/map_def.gd" id="2_alps"]
+
+[sub_resource type="Resource" id="Resource_alps"]
+script = ExtResource("1_alps")
+
+[resource]
+script = ExtResource("2_alps")
+order = 70
+id = &"nfs5_alps"
+name_key = "map.nfs5_alps"
+desc_key = "map.nfs5_alps.desc"
+theme = &"snow"
+random_seed = 771037
+world_size = 1700.0
+basin = 800.0
+length = 1896.58
+layout = "sprint"
+style = "circuit"
+laps = 1
+jumps = 0
+forks = 0
+fence_style = &"railing"
+external_route = "res://assets/nfs/nfs5_alps/route.json"
+scenery = SubResource("Resource_alps")

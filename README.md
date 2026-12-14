@@ -1411,11 +1411,14 @@ scripts/
 	road.gdshader       路面着色器：赛道空间 UV + 路肩无缝接地面
 tools/                  门禁与诊断脚本
   tailslab/             TailsLab（submodule）：NFS 文件格式转换器，本地补丁在 tailslab_patches/
-  import_nfs_track.py   NFS 赛道 → 本项目的路线文件（外部赛道的导入器）
+  import_nfs_track.py   NFS 赛道 → 本项目的路线文件（外部赛道的导入器，从 .crp/.vroad 取）
+  import_nfs5_track.py  NFS5 道路样条 → 路线文件（含逐点半宽 / 赛车线 / 交叉口）
+  import_nfs5_geometry.mjs  没有 .crp 时：从几何体（geometry.obj）反推中心线 + 路宽
+  check_route.mjs       路线文件体检（不需要 Godot）：格式 / 统计量 / 居中 / 腿距
   update_tailslab.sh    更新 submodule + 重放本地补丁
 addons/                 第三方：GEVP（车辆物理内核）/ Sky3D / Terrain3D / BlendKit
 assets/terrain3d/       ambientCG CC0 写实 PBR 地形 / 路面贴图（Terrain3D 通道格式，见 SOURCES.md）
-assets/nfs/             外置赛道的路线数据（NFS4 Alpine 等，来源见各目录的 NOTICE.md）
+assets/nfs/             外置赛道的路线数据（NFS4 Alpine / NFS5 Autobahn / NFS5 Alps，来源见各目录的 NOTICE.md）
 bk_assets/models/cars/  BlendKit 下载的开源车模（CC0）：E30 / 911 / RS6
 locales/                en / zh_CN / ja 三份翻译表
 ```
@@ -1482,7 +1485,7 @@ locales/                en / zh_CN / ja 三份翻译表
 分布跟真实赛道不一样。拿一条真实赛道进来，整条链路（路面 ribbon、AI 速度剖面、
 检查点、路面抓地力、小地图）都能用**真实几何**验证一遍。
 
-**当前这两张图**：
+**当前这三张图**：
 
 - `maps/nfs_alpine.tres` —— NFS4 的 Alpine 山道，
   1432 m 开放赛段，最小弯道半径 31.6 m，最大纵坡 10.4%。
@@ -1493,9 +1496,15 @@ locales/                en / zh_CN / ja 三份翻译表
   路面宽度逐段变化：36 m（6 车道高速）→ 24 m → 12 m（双向两车道）。
   数据由 `tools/import_nfs5_track.py` 从 NFS5 游戏文件的道路样条里提取
   （见下面「NFS5：更完整的道路模型」一节）。
+- `maps/nfs5_alps.tres` —— NFS5 的**阿尔卑斯山路**，1900 m 开放赛段，
+  最小弯道半径 39.9 m（18 m 切线窗口口径），最大纵坡 22.0%，
+  路面半宽逐点变化：6.7 m → 3.6 m（窄山路），爬升 184 m。
+  数据**不是**从道路样条来的 —— 手上只有 TailsLab 导出的几何体，
+  路线是从网格反推的（见下面「只有几何体、没有 .crp 的时候」一节）。
 
-两张都只提取了**中心线**，没有 EA 的贴图 / 模型 / 网格；
-来源写在各自的 `NOTICE.md` 里。
+前两张只提取了**中心线**，没有 EA 的贴图 / 模型 / 网格；
+第三张的原始几何体在 `assets/nfs/NFS5/alps/`（不进版本库，见 .gitignore），
+仓库里同样只有中心线。来源写在各自的 `NOTICE.md` 里。
 
 #### 路线文件格式
 
@@ -1632,6 +1641,8 @@ NFS5 的「一段路」和下一段之间有时只差 **0.5 ~ 5.7 m**（横向�
 foothills / forest / industrial / monaco1..5 / skidpad`）都能提，
 但它们比 NFS4 大一个量级（3.7 ~ 11.7 km），
 demo 级别的图要靠 `--start / --slices` 切一段出来。
+手上只有几何体、没有 `.crp` 的话，走
+`tools/import_nfs5_geometry.mjs`（见下面「只有几何体、没有 .crp 的时候」）。
 
 **引擎还差的两样**（数据有了，代码没接）：
 
@@ -1639,6 +1650,48 @@ demo 级别的图要靠 `--start / --slices` 切一段出来。
    接上之后 AI 可以跟 NFS 原厂的线走，而不是跟「中线 + 靠右偏移」；
 2. **支路 / 交叉口**：`meta.json` 里有 23 条支路和 35 个交叉口（带权重），
    接上就是真分岔 —— 现在 `from_external` 一律返回空 `branches`。
+
+#### 只有几何体、没有 .crp 的时候
+
+`import_nfs5_track.py` 要的是游戏本体里的 `.crp`（道路样条）。
+有时候手上只有 TailsLab `convert` 导出的**几何体**
+（`geometry.obj` + `material.mtl` + `textures/`），没有 `.crp` ——
+那就用 `tools/import_nfs5_geometry.mjs`，**从网格本身反推中心线**：
+
+```bash
+node tools/import_nfs5_geometry.mjs \
+    --obj assets/nfs/NFS5/alps/geometry.obj \
+    --out assets/nfs/nfs5_alps --name nfs5_alps \
+    --auto --length 1900 --min-sep 0
+```
+
+做法是「距离变换 + 中轴行走」：
+
+| 步骤 | 做什么 |
+|---|---|
+| 栅格化 | 路面三角（物件名 `RD*`）扫成 1 m/格的占用图，顺带记下每格路面高程 |
+| 距离变换 | 每格到最近**非路面**格子的欧氏距离（精确 EDT，Felzenszwalb） |
+| 中轴行走 | 每步在前方 ±75° 扇区里挑距离最大的邻格 —— 那里就是路最宽处（中线），该格的距离值就是**半路宽** |
+| 高程 | 查高程栅格取；同一格叠着两层路时（回头弯）按上一站的高程选层 |
+| 纵断面 | 滑动平均 + 限坡 22%（网格高程是 1 m 一格取的，陡坡处有单点尖峰） |
+| 居中 | 包围盒中心挪到世界原点（世界是以原点为中心的正方形） |
+
+**为什么不用「把边界闭环拆成左右两条边链」**：
+alps 是条来回折的山路，边界闭环在折返处会互相吞 ——
+拆出来一边 7.5 km、一边 14 km，配不出中线。中轴行走跟拓扑无关，
+回头弯、发卡、支路、宽窄变化都不用特殊处理。
+
+**切段**：`--auto` 会扫描所有候选窗口，按「腿距够大、弯不算太急、纵坡有起伏」挑一段。
+alps 全长约 10.7 km，是条 1900 m 的开放赛段（世界边长上限约 2048 m，整条塞不下）。
+
+**体检**：路线文件里的统计量跟引擎同一套口径
+（重采样到 1.34 m，半径用 18 m 切线窗口，窗口内取最小），
+所以可以直接跟 `make diag_track_plan` 的输出对照。
+`node tools/check_route.mjs <route.json>` 可以在没有 Godot 的机器上先查一遍。
+
+**⚠️ 几何体本身不进版本库**（`.gitignore` 里的 `assets/nfs/NFS5/*`，
+EA 的资产 + 那个目录有 `.gdignore`，Godot 整目录跳过）。
+仓库里只有提取出来的中心线；想换赛段就得自己把游戏 / 导出结果放回那个目录。
 
 **已经接上的：逐点路宽**。NFS5 每个切片都带左右半路宽
 （这张图上：6 车道高速 36 m → 4 车道 24 m → 双向两车道 12 m，一路变过来），

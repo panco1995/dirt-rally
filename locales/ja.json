@@ -48,6 +48,8 @@
   "map.nfs_alpine.desc": "860 m 四方 · 片道 1432 m · 実 NFS4 アルパイン区間 · 1 走",
   "map.nfs5_autobahn": "アウトバーン（実データ）",
   "map.nfs5_autobahn.desc": "1100 m 四方 · 片道 1212 m · 実 NFS5 アウトバーン区間 · 1 走",
+  "map.nfs5_alps": "アルプス登坂（実データ）",
+  "map.nfs5_alps.desc": "1700 m 四方 · 片道 1897 m · 実 NFS5 アルプス山道区間 · 1 走",
   "map.preview_len": "コース長 %d m",
   "action.throttle": "アクセル",
   "action.brake": "ブレーキ",
