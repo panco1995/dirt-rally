@@ -312,6 +312,122 @@ def min_separation(pts):
     return worst if worst < float('inf') else 0.0
 
 
+def local_road_height(poly, x, z):
+    """把 (x, z) 投影到折线（局部），返回 (距离, 该点的路面高度)。
+
+    高度沿折线线性插值 —— 跟游戏里的投影是同一套做法。
+    """
+    best = None
+    n = len(poly)
+    for i in range(n - 1):
+        a, b = poly[i], poly[i + 1]
+        ax, az = a[0], a[2]
+        dx, dz = b[0] - ax, b[2] - az
+        ll = dx * dx + dz * dz
+        if ll < 1e-12:
+            continue
+        t = ((x - ax) * dx + (z - az) * dz) / ll
+        t = max(0.0, min(1.0, t))
+        px, pz = ax + dx * t, az + dz * t
+        d = math.hypot(x - px, z - pz)
+        if best is None or d < best[0]:
+            best = (d, a[1] + (b[1] - a[1]) * t)
+    return best
+
+
+def seam_overlaps(entries, slices, half_widths):
+    """接缝自叠检测。
+
+    NFS5 的道路样条是**分段存储**的：比赛路线会从一段跳到另一段
+    （分岔 / 上下匝道 / 对向车道分开的地方），接缝处两段样条常常
+    **几乎平行而且横向只差几米**。
+
+    本项目的路面是对称的一条 ribbon（半宽 = 左右半宽的平均），
+    所以两段路各自的路面带会叠在一起 —— 叠在一起的地方，
+    地形压平只能取到其中一条的高度，路面边缘就比中线低。
+
+    这里算的是「会低多少」：取路面边缘的探针点，看它落在哪条腿的
+    路面带里；如果落在另一条腿里，两条腿在**同一位置**的路面高差
+    就是这一侧的塌陷量（预测值，和游戏里门禁量到的一致）。
+    """
+    seams = []
+    k = 0
+    n = len(entries)
+    while k < n:
+        if entries[k]['slice'] >= 0:
+            k += 1
+            continue
+        start = k
+        while k < n and entries[k]['slice'] < 0:
+            k += 1
+        # 这一组补出来的点 = 一个接缝
+        pa_i = entries[start - 1]['slice']
+        pb_i = entries[k]['slice'] if k < n else -1
+        if pa_i < 0 or pb_i < 0:
+            continue
+        pa = slices[pa_i]['position']
+        pb = slices[pb_i]['position']
+        ta = slices[pa_i]['forward']
+        tb = slices[pb_i]['forward']
+        # 方向差（度）
+        dot = ta['x'] * tb['x'] + ta['z'] * tb['z']
+        ang = math.degrees(math.acos(max(-1.0, min(1.0, dot))))
+        # 横向间距：pb 相对 pa 所在直线的法向分量
+        nx, nz = -ta['z'], ta['x']
+        sep = abs((pb['x'] - pa['x']) * nx + (pb['z'] - pa['z']) * nz)
+        gap = math.dist((pa['x'], pa['z']), (pb['x'], pb['z']))
+        # 有符号：另一条腿在行进方向的**哪一侧**（正 = 切片自己的 right 那侧）
+        ra = slices[pa_i]['right']
+        signed = (pb['x'] - pa['x']) * ra['x'] + (pb['z'] - pa['z']) * ra['z']
+        # 接缝处涉及的路宽：两侧真实切片里最宽的那条
+        w = max(half_widths[start - 1], half_widths[k]) * 2.0
+        w_a = half_widths[start - 1]
+        w_b = half_widths[k]
+        # ── 预测「路面边缘会塌多少」 ──
+        #
+        # 做法跟游戏里的门禁一致：取路面边缘的探针点 q（离中线 w_a-0.5 m，
+        # 朝着另一条腿那一侧），把它投影到**局部折线**（含接缝的过渡点）上，
+        # 插值出该点的路面高度；再跟中线的路面高度比。
+        #
+        # 投影距离超过路宽时，地形是「路面高度 ↔ 自然地形」的过渡带，
+        # 塌陷量会被稀释 —— 那种情况按 0 算。
+        w_a = half_widths[start - 1]
+        w_b = half_widths[k]
+        # 法向：从 pa 指向 pb 的一侧
+        nx, nz = -ta['z'], ta['x']
+        side = 1.0 if ((pb['x'] - pa['x']) * nx + (pb['z'] - pa['z']) * nz) >= 0 else -1.0
+        qx = pa['x'] + side * (w_a - 0.5) * nx
+        qz = pa['z'] + side * (w_a - 0.5) * nz
+        # 局部折线：接缝前后的若干个点（过渡点也算进去）
+        lo = max(0, start - 8)
+        hi = min(n, k + 8)
+        local = [e['pos'] for e in entries[lo:hi]]
+        dq = local_road_height(local, qx, qz)
+        dp = local_road_height(local, pa['x'], pa['z'])
+        dip = 0.0
+        if dq and dp and dq[0] <= w_a:
+            dip = abs(dq[1] - dp[1])
+        # 两条腿的高差（用于说明）
+        drop = abs(pb['y'] - pa['y'])
+        overlap = bool(ang < 30.0 and sep < w)
+        seams.append({
+            'at_entry': start,
+            'slice_a': pa_i,
+            'slice_b': pb_i,
+            'heading_gap_deg': round(ang, 2),
+            'separation_m': round(sep, 2),
+            'signed_sep_m': round(signed, 2),
+            'gap_m': round(gap, 2),
+            'road_width_m': round(w, 2),
+            'height_diff_m': round(drop, 2),
+            'predicted_dip_m': round(dip, 3),
+            'overlap': overlap,
+            # 预测塌陷 > 0.25 m = 路面中间真的会塌出门禁的红线
+            'breaks': bool(dip > 0.25),
+        })
+    return seams
+
+
 # ── 主流程 ─────────────────────────────────────────────────────────────────
 def hermite(p0, p1, t0, t1, n):
     """三次 Hermite 插值：p0 → p1，切向 t0 / t1（单位向量 × 距离）。"""
@@ -455,6 +571,55 @@ def main():
         roads.append(r)
     net['roads'] = roads
 
+    # ── 逐点路面半宽（米）──
+    #
+    # NFS5 的路面左右**不对称**（left_half_width / right_half_width 各一份），
+    # 本项目的路面模型是对称的，所以取两边的平均。
+    # 这个值会一路传到：路面 ribbon 的横截面 / 着色器的柏油分界 /
+    # 护栏的位置 / 地形压平的范围 / 抓地力的边界 —— 五处必须看同一个数。
+    half_widths = []
+    for e in entries:
+        i = e['slice']
+        if i >= 0:
+            s = slices[i]
+            half_widths.append((s['left_half_width'] + s['right_half_width']) * 0.5)
+        else:
+            # 补出来的过渡点：路宽在接缝处也要**渐变**。
+            # 照抄上一段的宽度的话，路面边缘会在一个采样点里横跳 6 m
+            # （高速 24 m → 市道 12 m），护栏跟着跳，路面看上去像裂开一样。
+            half_widths.append(None)
+    # 过渡点的宽度：在前一段的宽度和后一段的宽度之间线性插值
+    for k in range(len(half_widths)):
+        if half_widths[k] is not None:
+            continue
+        # 往前找最近的有宽度的点，往后找最近的有宽度的点
+        a = None
+        j = k - 1
+        while j >= 0:
+            if half_widths[j] is not None:
+                a = j
+                break
+            j -= 1
+        b = None
+        j = k + 1
+        while j < len(half_widths):
+            if half_widths[j] is not None:
+                b = j
+                break
+            j += 1
+        if a is None or b is None:
+            half_widths[k] = half_widths[a if a is not None else b]
+            continue
+        t = float(k - a) / float(b - a)
+        half_widths[k] = half_widths[a] + (half_widths[b] - half_widths[a]) * t
+
+    # ── 接缝自叠检测 ──
+    #
+    # 两段样条并排且横向间距小于路宽 → 路面带叠在一起 → 路面中间会塌。
+    # 这种窗口要么避开接缝，要么把路缩窄；这里明确报出来，不让它悄悄坏掉。
+    seams = seam_overlaps(entries, slices, half_widths)
+    bad_seams = [s for s in seams if s['breaks']]
+
     # ── 逐切片元数据 ──
     per_point = []
     for k, i in enumerate(route_idx):
@@ -504,6 +669,7 @@ def main():
         'min_radius': round(min_radius(pts), 3),
         'max_grade': round(max_grade(pts), 5),
         'min_separation': round(min_separation(pts), 3),
+        'half_width': [round(v, 4) for v in half_widths],
         'points': [[round(v, 4) for v in p] for p in pts],
     }
     with open(os.path.join(args.out, 'route.json'), 'w') as f:
@@ -516,6 +682,7 @@ def main():
         'sections': net['sections'],
         'junction_count': len(net['junctions']),
         'junction_weights': junctions,
+        'seams': seams,
         'triggers': trig,
         'per_point': per_point,
         'roads': net['roads'],
@@ -542,6 +709,18 @@ def main():
               % (min(ws), max(ws), sum(ws) / len(ws)))
     print('  赛车线：正向 %d 点，反向 %d 点' % (len(meta['racing_line_forward']),
                                               len(meta['racing_line_backward'])))
+    if seams:
+        print('  接缝 %d 处：' % len(seams))
+        for s in seams:
+            flag = '  ← 路面带叠上' if s['overlap'] else ''
+            flag += '  ← 路面中间会塌！' if s['breaks'] else ''
+            print('    切片 %d→%d  方向差 %.1f°  横向间距 %.1f m（带号 %+.1f）  路宽 %.1f m  预测塌陷 %.2f m%s' % (
+                s['slice_a'], s['slice_b'], s['heading_gap_deg'],
+                s['separation_m'], s['signed_sep_m'], s['road_width_m'],
+                s['predicted_dip_m'], flag))
+    if bad_seams:
+        print('  ⚠ 有 %d 处接缝预测路面边缘会塌下去（> 0.25 m）。'
+              '把窗口缩到接缝之前，或选一段没有这种接缝的样条。' % len(bad_seams))
 
 
 def write_notice(out_dir, track, route):
