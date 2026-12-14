@@ -1482,12 +1482,19 @@ locales/                en / zh_CN / ja 三份翻译表
 分布跟真实赛道不一样。拿一条真实赛道进来，整条链路（路面 ribbon、AI 速度剖面、
 检查点、路面抓地力、小地图）都能用**真实几何**验证一遍。
 
-**当前这张图**：`maps/nfs_alpine.tres` —— NFS4 的 Alpine 山道，
-1432 m 开放赛段，最小弯道半径 31.6 m，最大纵坡 10.4%。
-数据由 `tools/import_nfs_track.py` 从 [TailsLab](https://github.com/AndyGura/tailslab)
-导出的 NFS4 赛道里提取（`vroad.json` 的路面参考点 = 道路中心线）。
-只提取了**中心线**，没有 EA 的贴图 / 模型 / 网格；
-来源写在 `assets/nfs/nfs4_alpine/NOTICE.md`。
+**当前这两张图**：
+
+- `maps/nfs_alpine.tres` —— NFS4 的 Alpine 山道，
+  1432 m 开放赛段，最小弯道半径 31.6 m，最大纵坡 10.4%。
+  数据由 `tools/import_nfs_track.py` 从 [TailsLab](https://github.com/AndyGura/tailslab)
+  导出的 NFS4 赛道里提取（`vroad.json` 的路面参考点 = 道路中心线）。
+- `maps/nfs5_autobahn.tres` —— NFS5（Porsche Unleashed）的高速公路赛段，
+  1212 m 开放赛段，最小弯道半径 11.3 m，最大纵坡 9.3%。
+  数据由 `tools/import_nfs5_track.py` 从 NFS5 游戏文件的道路样条里提取
+  （见下面「NFS5：更完整的道路模型」一节）。
+
+两张都只提取了**中心线**，没有 EA 的贴图 / 模型 / 网格；
+来源写在各自的 `NOTICE.md` 里。
 
 #### 路线文件格式
 
@@ -1550,6 +1557,68 @@ python3 tools/import_nfs_track.py \
 **第 4 步的统计口径跟 Godot 完全一致**（重采样到 1.34 m 之后，
 按 18 m 切线窗口取窗口内最小半径），所以打印出来的数字可以直接跟
 `make diag_track_plan` 的输出对照。
+
+#### NFS5：更完整的道路模型
+
+NFS4 的 `vroad.json` 只有中心线 + 几个宽度字段。NFS5（Porsche Unleashed）
+的赛道文件 `GameData/Track/<track>.crp` 里是一整套**完整道路模型**，
+`tools/import_nfs5_track.py` 能把它拆出来：
+
+| 文件 | 内容 | 提取工具 |
+|---|---|---|
+| `<track>.crp` 的 `"DmiS"` | 道路样条：每 6 m 一个切片，带路面中心点 / up / forward / right、**左右车道数**、**左右车道宽**、**左右半路宽**、横坡 | `read_crp()` |
+| `<track>.crp` 的 `"TmiS"` | 道路分段：主路 + 支路 / 近道 | 同上 |
+| 两者一起 | 重建**比赛路线**、**交叉口**、分岔权重（TailsLab 的 `nfs5_road_network.py`，跟游戏同算法） | `read_road_network()` |
+| `<track>.jnc` | 每个交叉口各分支的权重（1.0 / 0.15 / 0.85 …） | `read_junctions()` |
+| `racer/work/<track>{0,1}.lsp` | AI 的**真实赛车线**，与切片索引一一对应（正向 / 反向） | `read_lsp()` |
+| `<track>_fstart.scn` | 起点 / 终点触发器的精确坐标 | `read_triggers()` |
+| `<track>.edg` | 碰撞用护墙边（alps 7694 条） | TailsLab `convert` |
+| `Sky/<Track>.{fsh,txt,bin}` | 天空（能烘成 2048×1024 球面全景图） | TailsLab `convert` |
+| `GameData/Simulation/CarData/*.sim` | 车辆物理（质量 / 轴距 / 齿比 / 轮胎 / 极速 / 红线） | TailsLab `convert` |
+| `GameData/Simulation/AICarData/*.ais` | AI 弯速表（前瞻切片 × 40 档速度） | TailsLab `convert` |
+
+用法：
+
+```bash
+make update_tailslab                      # 先把 TailsLab 拉好、打上补丁
+tools/tailslab_venv/bin/python tools/import_nfs5_track.py \
+    --game assets/nfs/NFS5 --track autobahn \
+    --start 1440 --slices 200 \
+    --out assets/nfs/nfs5_autobahn
+```
+
+产物两个文件：
+
+- `route.json` —— 现在的 `external_route` 直接能吃（格式跟 NFS4 那张一样）；
+- `meta.json` —— **引擎还没消费**的富数据：逐切片的路面宽度 / 车道数 / 车道宽 /
+  横坡 / 双向赛车线、支路折线、交叉口权重、起终点。
+
+**坐标系**：同样是镜像 x（`Godot = (-nfs.x, nfs.y, nfs.z)`）。
+脚本每次都自检一遍（NFS5 的车辆坐标系 `right = up × forward`，
+Godot 是 `right = forward × up`，手性相反必须镜像一次），
+判据用点积中位数 —— 镜像搞反的话那个数是 -1。
+
+**⚠️ 一个必须知道的坑**：NFS5 的道路样条是**分段存储**的 ——
+文件里每段是独立的一段切片，段与段靠「交叉口」连接。
+直接首尾相接，接缝处会有 5~16 m 的位置跳变和最多 17.8° 的方向突变，
+那是**存法**的产物，不是路面真的拐弯（AI 赛车线在同一处是平滑的）。
+脚本在接缝处补一段三次 Hermite 过渡把路接顺。
+
+**16 条赛道**（`alps / autobahn / canyon / castle / coastal / farmland /
+foothills / forest / industrial / monaco1..5 / skidpad`）都能提，
+但它们比 NFS4 大一个量级（3.7 ~ 11.7 km），
+demo 级别的图要靠 `--start / --slices` 切一段出来。
+
+**引擎还差的三样**（数据有了，代码没接）：
+
+1. **逐点路宽**：现在是恒定的 8 m（`TrackPath.ROAD_HALF_WIDTH`），
+   NFS5 的路宽是 6~36 m 逐切片变化的。接上要改路面 ribbon 的横向顶点布局
+   （`road_mesh.gd` 的 `OFFSETS` 现在是写死的）和 shader 的 `road_half_width`
+   （现在是全局 uniform，得改成按里程查表）；
+2. **AI 赛车线**：`meta.json` 里正反两条都有，
+   接上之后 AI 可以跟 NFS 原厂的线走，而不是跟「中线 + 靠右偏移」；
+3. **支路 / 交叉口**：`meta.json` 里有 23 条支路和 35 个交叉口（带权重），
+   接上就是真分岔 —— 现在 `from_external` 一律返回空 `branches`。
 
 #### 不限于 NFS：同一个接口还能接什么
 
