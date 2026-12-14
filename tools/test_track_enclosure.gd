@@ -33,9 +33,9 @@ const Cases := preload("res://tools/gate_cases.gd")
 
 ## 射线最远看多远（米）。超过这个数还没挡住 = 洞。
 const MAX_REACH := 30.0
-## 墙就在护栏线上时的范围：护栏离中线 6.0 m（RAIL_OFFSET）。
-const WALL_MIN := 4.0
-const WALL_MAX := 6.8
+## 护栏线的容差（米）：护栏可以比「路面边缘 + FENCE_MARGIN」略远一点
+## （弦比弧长，段与段的位置有零头）。
+const WALL_MAX_SLACK := 0.8
 ## 墙不在护栏线上时（岔口），拿算出来的「并集边界距离」比：
 ## 墙可以比边界更近（那是另一段赛道挡在前面，正常），
 ## 但不能比边界更远 —— 边界上没墙 = 有洞。
@@ -108,6 +108,11 @@ func _check_style(c: Dictionary, lib: MaterialLib, path: TrackPath,
 			var p := pts[i]
 			var tan_v := path.tangent_at_edge(e, i)
 			var right := tan_v.cross(Vector3.UP).normalized()
+			# 护栏应该在**当地路面边缘**往外 FENCE_MARGIN 米。
+			# 路宽逐点变（外置赛道的真实路宽），所以护栏线也是逐点的 ——
+			# 拿固定值去比，宽路段的墙会被判成「太靠里」。
+			var hw := path.half_width_at_edge(e, i)
+			var rail_d := hw + PropFactory.FENCE_MARGIN
 			for side_f: float in [-1.0, 1.0]:
 				var dir2 := Vector2(right.x, right.z) * side_f
 				var origin := Vector2(p.x, p.z)
@@ -121,13 +126,13 @@ func _check_style(c: Dictionary, lib: MaterialLib, path: TrackPath,
 					break
 				near = minf(near, hit)
 				far = maxf(far, hit)
-				if hit < WALL_MIN:
+				if hit < hw:
 					_bad += 1
 					bad_at = i
-					print("  ✗ 边%d 采样点 %d 侧%+d：墙太靠里（第一道护栏在 %.2f m，护栏线应该在 %.1f m）" % [
-						e, i, int(side_f), hit, PropFactory.RAIL_OFFSET])
+					print("  ✗ 边%d 采样点 %d 侧%+d：墙太靠里（第一道护栏在 %.2f m，路面边缘在 %.1f m）" % [
+						e, i, int(side_f), hit, hw])
 					break
-				if hit > WALL_MAX:
+				if hit > rail_d + WALL_MAX_SLACK:
 					# 不在护栏线上：多半是岔口（并集的边界被另一条路推远了）。
 					# 那就拿算出来的并集边界距离对一下：墙比边界还远 = 中间有洞。
 					var exp := _boundary_dist(path, e, origin, dir2)
@@ -166,7 +171,9 @@ func _check_coverage(path: TrackPath, segs: Array) -> void:
 		for i in n:
 			var tan_v := path.tangent_at_edge(e, i)
 			var right := tan_v.cross(Vector3.UP).normalized()
-			offs.append(Vector2(pts[i].x, pts[i].z) + Vector2(right.x, right.z) * PropFactory.RAIL_OFFSET)
+			# 偏移折线跟着**当地**的路面半宽走（护栏线 = 边缘 + FENCE_MARGIN）
+			offs.append(Vector2(pts[i].x, pts[i].z) + Vector2(right.x, right.z)
+				* (path.half_width_at_edge(e, i) + PropFactory.FENCE_MARGIN))
 		for i in range(0, n - 1):
 			poly_len += offs[i].distance_to(offs[i + 1])
 		for side_f: float in [-1.0, 1.0]:
@@ -176,7 +183,8 @@ func _check_coverage(path: TrackPath, segs: Array) -> void:
 					# 左侧 = 右边偏移折线关于中线的镜像：直接重算一遍
 					var tan_v := path.tangent_at_edge(e, i)
 					var right := tan_v.cross(Vector3.UP).normalized()
-					q = Vector2(pts[i].x, pts[i].z) - Vector2(right.x, right.z) * PropFactory.RAIL_OFFSET
+					q = Vector2(pts[i].x, pts[i].z) - Vector2(right.x, right.z) \
+						* (path.half_width_at_edge(e, i) + PropFactory.FENCE_MARGIN)
 				# 落在别的走廊里的点由另一条边的护栏接手，不算缺口
 				if path.dist_to_other(q.x, q.y, e) < PropFactory.FORK_CLEAR:
 					continue
@@ -231,17 +239,21 @@ func _check_no_poke(path: TrackPath, segs: Array) -> void:
 		var mid: Vector2 = (s["a"] + s["b"]) * 0.5
 		for p: Vector2 in [s["a"], mid, s["b"]]:
 			var dd := _dist_to_poly_grid(poly, p)
+			# 护栏不能横进**可跑区**：路面半宽逐点变，
+			# 所以判据要用**当地**的半宽（外置赛道 24 m 宽的路段，
+			# 拿 4 m 的定值去判，那条护栏早就该被拦下来了）。
+			var hw := path.half_width_at_pos(p.x, p.y)
 			if dd < worst:
 				worst = dd
 				worst_at = p
-			if dd < TrackPath.ROAD_HALF_WIDTH:
+			if dd < hw:
 				bad += 1
 				_bad += 1
-				print("  ✗ 护栏端点 (%.1f, %.1f) 离赛道中线只有 %.2f m，横进路面了（平直区半宽 %.1f m）" % [
-					p.x, p.y, dd, TrackPath.ROAD_HALF_WIDTH])
+				print("  ✗ 护栏端点 (%.1f, %.1f) 离赛道中线只有 %.2f m，横进路面了（当地半宽 %.1f m）" % [
+					p.x, p.y, dd, hw])
 	if bad == 0:
-		print("  护栏没横进路面：最近 %.2f m（平直区半宽 %.1f m）@ (%.1f, %.1f)" % [
-			worst, TrackPath.ROAD_HALF_WIDTH, worst_at.x, worst_at.y])
+		print("  护栏没横进路面：最近 %.2f m（当地半宽按点查）@ (%.1f, %.1f)" % [
+			worst, worst_at.x, worst_at.y])
 
 
 ## 护栏段 → {a, b 两端, d 方向, half 半长}

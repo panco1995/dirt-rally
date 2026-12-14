@@ -97,9 +97,14 @@ func _check_weight(path: TrackPath, tag: String) -> Dictionary:
 	var right := _lane_probe(path, 0, TrackPath.RIGHT_LANE_OFFSET)
 	# 左半幅：也是路面内（整条路都是柏油）
 	var left := _lane_probe(path, 0, -TrackPath.RIGHT_LANE_OFFSET)
-	# 路肩（6 m）与野地（20 m）：路面外
-	var shoulder := _lane_probe(path, 0, OFF_ROAD_OFFSET)
-	var wild := _lane_probe(path, 0, 20.0)
+	# 路肩（当地路面边缘外 2 m）与野地（边缘外 20 m）：路面外
+	#
+	# 路面半宽**逐点变**（外置赛道的真实路宽：12 ~ 24 m 宽），
+	# 所以「路肩」要按**当地**的半宽算 ——
+	# 拿固定的 6 m 去探，24 m 宽的路段上那点还在柏油里。
+	var hw0 := path.half_width_at(0)
+	var shoulder := _lane_probe(path, 0, hw0 + 2.0)
+	var wild := _lane_probe(path, 0, hw0 + 20.0)
 	# 分叉（岔出去的那条路）也是柏油：路面全线统一。
 	# 没有分叉的图**不查这条** —— forks = 0 是合法的地图配置
 	#（外置赛道路线一律没有分叉，见 TrackPath.from_external）。

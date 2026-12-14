@@ -46,6 +46,7 @@ func _initialize() -> void:
 	_check_road_normals(arrays, path, fails)
 	_check_winding(arrays, fails)
 	_check_asphalt(arrays, path, lib, fails)
+	_check_variable_width(fails)
 
 	print("")
 	if fails.is_empty():
@@ -138,9 +139,18 @@ func _check_all_vertices(arrays: Array, path: TrackPath, fails: Array[String]) -
 	print("  里程单位圆失真 %d   最大横向偏移 %.1f m" % [bad_circle, max_lat])
 	if bad_circle > 0:
 		fails.append("有 %d 个顶点的里程编码退化，贴图会被拉成大块条纹" % bad_circle)
-	# 横向偏移就是 OFFSETS 里写死的那几个值，不该超出路面带宽度
-	if max_lat > RoadMesh.HALF_WIDTH + RoadMesh.SHOULDER + 0.01:
-		fails.append("横向偏移最大 %.2f m，超出路面带宽度" % max_lat)
+	# 横向偏移不该超出路面带宽度（路面半宽 + 路肩带）
+	var max_hw := _max_half_width(path)
+	if max_lat > max_hw + RoadMesh.SHOULDER + 0.01:
+		fails.append("横向偏移最大 %.2f m，超出路面带宽度（%.2f m）" % [max_lat, max_hw + RoadMesh.SHOULDER])
+
+
+## 赛道上的最大路面半宽（米）：逐点路宽的最大值，没有剖面就是默认值。
+func _max_half_width(path: TrackPath) -> float:
+	var m := RoadMesh.HALF_WIDTH
+	for v in path.half_width_profile:
+		m = maxf(m, v)
+	return m
 
 
 ## 1c) 路面 ribbon 永远不能跟地形共面
@@ -157,17 +167,18 @@ func _check_lift(fails: Array[String]) -> void:
 	print("--- 抬升（防 z-fighting）---")
 	for style: String in PropFactory.FENCE_STYLE_IDS:
 		var kw := PropFactory.fence_kerb_width(style)
-		var offsets := RoadMesh.offsets_for(kw)
+		var beyond := RoadMesh.beyond_for(kw)
+		var offsets := RoadMesh.offsets_at(beyond, RoadMesh.HALF_WIDTH)
 		if offsets.size() != RoadMesh.OFFSETS.size():
 			fails.append("%s 风格的横向顶点数（%d）跟默认的（%d）不一致" % [
 				style, offsets.size(), RoadMesh.OFFSETS.size()])
 		var min_lift := 999.0
 		for off: float in offsets:
-			min_lift = minf(min_lift, RoadMesh.lift_at(absf(off), kw))
+			min_lift = minf(min_lift, RoadMesh.lift_at(absf(off), RoadMesh.HALF_WIDTH, kw))
 		print("  %-8s 路缘宽 %.2f m  最小抬升 %+.3f m" % [style, kw, min_lift])
-		if RoadMesh.lift_at(0.0, kw) <= 0.0:
+		if RoadMesh.lift_at(0.0, RoadMesh.HALF_WIDTH, kw) <= 0.0:
 			fails.append("%s 风格：路面中心没有抬升，跟地形共面" % style)
-		if RoadMesh.lift_at(RoadMesh.HALF_WIDTH, kw) <= 0.0:
+		if RoadMesh.lift_at(RoadMesh.HALF_WIDTH, RoadMesh.HALF_WIDTH, kw) <= 0.0:
 			fails.append("%s 风格：路面边缘没有抬升，地形材质会渗到柏油上" % style)
 		if kw > 0.0:
 			# 有路缘：整条 ribbon 都要压在地形之上
@@ -193,14 +204,26 @@ func _check_track_uv(arrays: Array, path: TrackPath, fails: Array[String]) -> vo
 	var uv2: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV2]
 	var row := RoadMesh.OFFSETS.size()
 
-	# 3a) 横向偏移必须精确等于写死的 OFFSETS（ribbon 是按偏移量生成的）
+	# 3a) 横向偏移必须精确等于**该行的路面半宽**推出来的偏移表
+	#     （路宽逐点变，所以每一行的偏移表都不一样）
 	var max_lat_err := 0.0
+	var beyond := RoadMesh.beyond_for(0.0)
 	for r in 0:
+		var hw := path.half_width_at(r)
+		var expect := RoadMesh.offsets_at(beyond, hw)
 		for k in row:
-			max_lat_err = maxf(max_lat_err, absf(uvs[r * row + k].x - RoadMesh.OFFSETS[k]))
+			max_lat_err = maxf(max_lat_err, absf(uvs[r * row + k].x - expect[k]))
 	print("  横向偏移误差最大值 = %.4f m" % max_lat_err)
 	if max_lat_err > MAX_LATERAL_ERR:
 		fails.append("横向偏移误差 %.4f m 过大" % max_lat_err)
+
+	# 3a2) UV2.x 必须带上**该行的路面半宽**（着色器靠它判柏油 / 路肩）
+	var max_hw_err := 0.0
+	for r in 0:
+		max_hw_err = maxf(max_hw_err, absf(uv2[r * row].x - path.half_width_at(r)))
+	print("  UV2.x 的半宽误差最大值 = %.4f m" % max_hw_err)
+	if max_hw_err > MAX_LATERAL_ERR:
+		fails.append("顶点里带的路面半宽误差 %.4f m 过大（着色器会按错的宽度画柏油）" % max_hw_err)
 
 	# 3b) 沿赛道的里程必须单调前进，且和真实弧长对得上
 	#     （这一步直接对应「材质随位置变化」：里程就是贴图的纵向坐标，
@@ -249,9 +272,10 @@ func _check_road_normals(arrays: Array, path: TrackPath, fails: Array[String]) -
 		var p := path.points[idx]
 		var tan := path.tangent_at(idx)
 		var nrm := Vector3(-tan.z, 0.0, tan.x)
+		var hw := path.half_width_at(idx)
 		for off: float in [0.0, 1.5, 3.0, -1.5, -3.0]:
-			# ribbon 的列号就是 OFFSETS 里离 off 最近的那个
-			var k := _column_of(off)
+			# ribbon 的列号就是**该处半宽**下离 off 最近的那个
+			var k := _column_of(off, hw)
 			var n := norms[idx * row + k]
 			max_tilt = maxf(max_tilt, absf(n.normalized().dot(nrm)))
 	print("  路面法线横向倾角最大值 = %.4f（sin，约 %.2f°）" % [
@@ -317,38 +341,183 @@ func _check_asphalt(arrays: Array, path: TrackPath, lib: MaterialLib, fails: Arr
 	var uv2: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV2]
 	var row := RoadMesh.OFFSETS.size()
 	var n := path.sample_count
-	var bad_weight := 0
+	var bad_hw := 0
 	# 分叉：从主线的顶点数往后
 	var base := n * row
 	var b_bad := 0
 	var b_cnt := 0
-	for e: TrackPath.Edge in path.branches:
+	for bi in path.branches.size():
+		var e: TrackPath.Edge = path.branches[bi]
 		var m2 := e.points.size() * row
 		for k in m2:
-			if absf(uv2[base + k].x - 1.0) > 0.001:
+			var r := k / row
+			if absf(uv2[base + k].x - path.half_width_at_edge(bi + 1, r)) > 0.001:
 				b_bad += 1
 			b_cnt += 1
 		base += m2
 	for i in n:
 		for k in row:
-			if absf(uv2[i * row + k].x - 1.0) > 0.001:
-				bad_weight += 1
-	print("  主线权重≠1 的顶点 %d 个   分叉权重≠1 的顶点 %d 个（共 %d）" % [
-		bad_weight, b_bad, b_cnt])
-	if bad_weight > 0:
-		fails.append("有 %d 个主线路面顶点的材质权重不是 1 —— 路面又变回逐点混合了" % bad_weight)
+			if absf(uv2[i * row + k].x - path.half_width_at(i)) > 0.001:
+				bad_hw += 1
+	print("  主线半宽对不上的顶点 %d 个   分叉半宽对不上的顶点 %d 个（共 %d）" % [
+		bad_hw, b_bad, b_cnt])
+	if bad_hw > 0:
+		fails.append("有 %d 个主线路面顶点带的路面半宽不对 —— 着色器会按错的宽度画柏油" % bad_hw)
 	if b_bad > 0:
-		fails.append("有 %d 个分叉路面顶点的材质权重不是 1（支线也该是柏油）" % b_bad)
+		fails.append("有 %d 个分叉路面顶点带的路面半宽不对（支线也得跟着变宽）" % b_bad)
 	if lib.asphalt_tex == null:
 		fails.append("柏油贴图没加载到，路面会退回全土路")
 
 
+## 7) **逐点路宽**（外置赛道 / NFS5）
+##
+## 程序化合成的赛道全线 8 m 宽；NFS5 的真实路宽是逐点变的
+## （高速 4 车道 24 m 宽，进城 2 车道 12 m 宽）。
+## 路宽一变，下面四件事必须跟着变，否则**看着是柏油、踩着不是**：
+##   1) 路面 ribbon 的横截面 —— 边缘落在 ±当地半宽
+##   2) 地形压平的范围   —— 宽路段的中间不能塌下去
+##   3) 抓地力的边界     —— 柏油 / 野路的分界
+##   4) 护栏的位置       —— 护栏在路面边缘外，不能戳进柏油里
+func _check_variable_width(fails: Array[String]) -> void:
+	print("--- 逐点路宽（NFS5 外置赛道）---")
+	var md := MapLibrary.by_id("nfs5_autobahn")
+	if md == null:
+		print("  （没有 nfs5_autobahn 这张图，跳过）")
+		return
+	var path := TrackPath.generate(md.spec())
+	if path.half_width_profile.is_empty():
+		fails.append("nfs5_autobahn 没有逐点路宽 —— 外置赛道的真实路宽没接进来")
+		return
+	var lo := 1e9
+	var hi := -1e9
+	for v in path.half_width_profile:
+		lo = minf(lo, v)
+		hi = maxf(hi, v)
+	print("  路宽剖面 %d 个采样点，半宽 %.1f ~ %.1f m（总宽 %.1f ~ %.1f m）" % [
+		path.half_width_profile.size(), lo, hi, lo * 2.0, hi * 2.0])
+	if hi - lo < 0.5:
+		fails.append("路宽剖面几乎没有变化（%.2f ~ %.2f m）—— 逐点路宽没真的接进来" % [lo, hi])
+
+	# 1) 路面 ribbon 的横截面跟着半宽走
+	var lib := MaterialLib.new(SEED)
+	# ⚠️ 世界尺寸必须取地图定义里的真实值（md.world_size）：
+	#   拿固定值的话，外置赛道的赛道会整段落在世界外面，
+	#   地形全是兜底值 —— 测出来的「路面塌了」是假的。
+	var ws := float(md.world_size)
+	var field := TerrainField.new(int(md.random_seed), path, ws)
+	var hf := WorldGen.build_heightfield(field, path, ws)
+	var road := RoadMesh.build(path, hf["heights"], hf["res"], ws, lib)
+	var arrays: Array = (road["mesh"] as ArrayMesh).surface_get_arrays(0)
+	var uvs: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
+	var row := RoadMesh.OFFSETS.size()
+	var beyond := RoadMesh.beyond_for(0.0)
+	var off_err := 0.0
+	for i in path.sample_count:
+		var expect := RoadMesh.offsets_at(beyond, path.half_width_at(i))
+		for k in row:
+			off_err = maxf(off_err, absf(uvs[i * row + k].x - expect[k]))
+	print("  ribbon 横截面跟半宽的偏差最大值 = %.4f m" % off_err)
+	if off_err > MAX_LATERAL_ERR:
+		fails.append("路面横截面没有跟着逐点半宽走（偏差 %.4f m）" % off_err)
+
+	# 2) 地形在路面范围内必须是平的（宽路段的中间不能塌）
+	#
+	# 左右两侧都要探：地形压平是**对称**的，路面边缘那一侧
+	# 有可能正好压在另一条腿（接缝 / 分岔）的路面带上，
+	# 那时这一侧的路肩就比中线低。只探右侧会漏掉一半。
+	var heights: PackedFloat32Array = hf["heights"]
+	var res := int(hf["res"])
+	var dip := 0.0
+	var dip_side := 0
+	var dip_i := -1
+	for i in path.sample_count:
+		var hw := path.half_width_at(i)
+		if hw < 5.0:
+			continue      # 窄的地方本来就没什么可塌的
+		var p := path.points[i]
+		var tan := path.tangent_at(i)
+		var right := TrackPath.right_of(tan)
+		var h_mid := WorldGen.sample_height(heights, res, ws, p.x, p.z)
+		for s in [-1.0, 1.0]:
+			var q: Vector3 = p + right * ((hw - 0.5) * s)
+			var h_edge := WorldGen.sample_height(heights, res, ws, q.x, q.z)
+			var d := absf(h_edge - h_mid)
+			if d > dip:
+				dip = d
+				dip_side = int(s)
+				dip_i = i
+	print("  路面边缘与中心的高度差最大值 = %.4f m（%s侧，i=%d）" % [
+		dip, "左" if dip_side < 0 else "右", dip_i])
+	if dip > 0.35:
+		fails.append("路面中间塌了 %.3f m —— 地形压平的范围没跟着路宽走" % dip)
+
+	# 3) 抓地力的边界跟着当地半宽走
+	#
+	# 「路面内」取边缘内侧 0.4 m，「路面外」取边缘外 1.2 m ——
+	# 淡出带是 0.7 m 宽（着色器里 smoothstep(hw, hw+0.7)），
+	# 探到 hw+0.6 权重还有 0.05，不算「路面外」。
+	#
+	# 发夹弯上探针会**有歧义**：横向探出去的那点离弯的另一条腿更近，
+	# 投影落到另一条腿上，距离对不上 —— 那种点跳过（另算「路面自交」）。
+	var grip_bad := 0
+	var overlap := 0
+	for i in path.sample_count:
+		if i % 37 != 0:
+			continue
+		var hw := path.half_width_at(i)
+		var p := path.points[i]
+		var tan := path.tangent_at(i)
+		var right := TrackPath.right_of(tan)
+		var on := p + right * (hw - 0.4)
+		var off := p + right * (hw + 1.2)
+		path.nearest(on.x, on.z)
+		path.project()
+		if absf(absf(path.last_lateral) - (hw - 0.4)) > 0.5:
+			overlap += 1
+			continue
+		if path.surface_weight_at(on.x, on.z) < 0.99:
+			grip_bad += 1
+		if path.surface_weight_at(off.x, off.z) > 0.01:
+			grip_bad += 1
+	print("  抓地力边界对不上的采样点 %d 个（另有 %d 个探针落在发夹弯的另一条腿上，跳过）" % [
+		grip_bad, overlap])
+	if grip_bad > 0:
+		fails.append("有 %d 个采样点的柏油 / 野路分界没跟着路宽走" % grip_bad)
+
+	# 4) 护栏在路面边缘外，不能戳进柏油里
+	var rail_bad := 0
+	for i in path.sample_count:
+		if i % 37 != 0:
+			continue
+		var hw := path.half_width_at(i)
+		var p := path.points[i]
+		var tan := path.tangent_at(i)
+		var right := TrackPath.right_of(tan)
+		# 护栏线 = 边缘 + FENCE_MARGIN（PropFactory.rail_offset_profile 同一口径）
+		var rail := hw + PropFactory.FENCE_MARGIN
+		if rail <= hw:
+			rail_bad += 1
+			continue
+		# 护栏线上必须还是**野路**（护栏自己占的路肩）
+		var q := p + right * (rail - 0.2)
+		if path.surface_weight_at(q.x, q.z) > 0.5:
+			rail_bad += 1
+	print("  护栏位置不对的采样点 %d 个" % rail_bad)
+	if rail_bad > 0:
+		fails.append("有 %d 个采样点的护栏位置不对（会戳进路面 / 离路面太远）" % rail_bad)
+
+
 ## 横向偏移对应的列号
-func _column_of(off: float) -> int:
+##
+## 偏移表按**该处的路面半宽**算（路宽逐点变），所以列号也得按半宽查。
+func _column_of(off: float, hw: float = -1.0) -> int:
+	if hw < 0.0:
+		hw = RoadMesh.HALF_WIDTH
+	var table := RoadMesh.offsets_at(RoadMesh.beyond_for(0.0), hw)
 	var best := 0
 	var best_d := 1e9
-	for k in RoadMesh.OFFSETS.size():
-		var d := absf(RoadMesh.OFFSETS[k] - off)
+	for k in table.size():
+		var d := absf(table[k] - off)
 		if d < best_d:
 			best_d = d
 			best = k
