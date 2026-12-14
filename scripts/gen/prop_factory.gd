@@ -267,6 +267,16 @@ const SHAPE_RAMP := {"kind": SHAPE_CONVEX, "size": Vector3(TrackPath.JUMP_WIDTH,
 ## 既没有缝，也没有哪一段会戳进别人的路面。
 const FORK_CLEAR := RAIL_OFFSET
 
+## 一段护栏的弦偏离折线的上限（米）。
+##
+## 护栏是直板：一段 = 折线上两个点之间的弦。弦比折线短，
+## 急弯处弦会切进弯里 —— 弯上的采样点就落在弦外，没人管，墙上留一个洞
+## （test_track_enclosure 的判据 3 抓的就是这个）。
+##
+## 上限取 0.08 m：门禁的容差是 0.25 m，留 3 倍余量；
+## 也不必更严 —— 更严只是多切几段，护栏看起来没区别。
+const CHORD_TOL := 0.08
+
 ## 岔口转角处两条边的护栏**故意多留一点重叠**（米）。
 ##
 ## 两条边的切点各自是插值出来的，理论上落在同一个交点上，
@@ -519,6 +529,25 @@ static func _split_runs(path: TrackPath, edge: int, offs: Array, has_forks: bool
 	return runs
 
 
+## 弦的最大偏离（米）：折线上 run[j]..run[j2] 之间的点，到弦 run[j]—run[j2] 的最大距离。
+##
+## 用来判断「这一段能不能用一根直板铺掉」——
+## 急弯处弦会切进弯里，弯上的采样点就没人管了（墙上留洞）。
+static func _chord_deviation(run: Array, j: int, j2: int) -> float:
+	var a: Vector2 = run[j]
+	var b: Vector2 = run[j2]
+	var dv := b - a
+	var l := dv.length()
+	if l < 1e-6:
+		return 0.0
+	var worst := 0.0
+	for k in range(j + 1, j2):
+		var p: Vector2 = run[k]
+		var t := clampf((p - a).dot(dv) / (l * l), 0.0, 1.0)
+		worst = maxf(worst, (a + dv * t).distance_to(p))
+	return worst
+
+
 ## 把一段偏移折线用弦铺满：一段 = 折线上两个顶点之间的弦，
 ## 相邻段共用端点（最后一段按剩余长度收短）。
 static func _place_run(run: Array, spacing: int, yaw_follow: bool, sink: float,
@@ -530,6 +559,11 @@ static func _place_run(run: Array, spacing: int, yaw_follow: bool, sink: float,
 	var j := 0
 	while j < m - 1:
 		var j2 := mini(j + maxi(spacing, 1), m - 1)
+		# 弦比折线短：急弯处「两个采样点之间的那个点」会落在弦**外面**，
+		# 墙上就留一个洞（test_track_enclosure 判的就是这个）。
+		# 偏差超过 CHORD_TOL 就把这一段缩短成 1 个采样点，让折线自己贴着走。
+		while j2 > j + 1 and _chord_deviation(run, j, j2) > CHORD_TOL:
+			j2 -= 1
 		var a: Vector2 = run[j]
 		var b: Vector2 = run[j2]
 		var dv := b - a
