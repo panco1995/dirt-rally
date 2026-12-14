@@ -496,7 +496,7 @@ func _check_map_preview() -> void:
 		if max_d > 0.001:
 			_fail("%s 的分叉预览跟正式赛道对不上：最大偏差 %.4f m" % [m.id, max_d])
 			return
-	_ok("三张图的预览路线（主线 + 分叉）跟正式赛道逐点一致（偏差 0 m）")
+	_ok("%d 张图的预览路线（主线 + 分叉）跟正式赛道逐点一致（偏差 0 m）" % MapLibrary.all().size())
 
 	# 点图 = 选中它（打勾），不开赛
 	var buttons: Array = _menu._buttons[GameMenu.Page.MAP]

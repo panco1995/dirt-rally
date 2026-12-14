@@ -21,6 +21,7 @@ var laps_done := 0
 var active := false        ## 倒计时结束后才允许起步
 var _stuck_timer := 0.0    ## 低速持续时间，用于触发自动救援
 var _parked := false       ## 车是否已被本驱动驻车（倒计时期间）
+var finished := false      ## 开放赛段：已开到终点并刹停（闭合环永远用不到）
 var recoveries := 0        ## 自动救援次数（诊断用）
 var _speed_profile := PackedFloat32Array()   ## 每个赛道采样点的目标速度 (m/s)
 ## 物理上限剖面：同一套公式，但安全系数放宽、直线不限速。
@@ -272,6 +273,24 @@ func _physics_process(delta: float) -> void:
 		elif idx >= target_index - 45:
 			# 开放路线（单圈）：开到终点就停在最后一个采样点，不绕回
 			target_index = idx
+
+	# 开放赛段（单圈）开到了终点：**刹停驻车**，别把「到了终点」当成「卡死」。
+	#
+	# 现象（实测 nfs_alpine 这张真实赛段图）：AI 开到赛段最后一个采样点，
+	# 前视目标点跟自己的位置重合 → to_aim 退化 → 直接 return（不再给油），
+	# 车滑行到停下 → _check_stuck 判「速度 < 1.2 m/s 持续 4 s」→ 触发救援，
+	# 救援又把它放回上一个采样点 → 再滑行停住 → 反复。
+	# 门禁那边看到的就是「过线 0 次 / 卡死 1 次」。
+	#
+	# 闭合环没有这个问题（到终点后继续绕圈，目标点永远在前面）。
+	if not route.closed and target_index >= route.sample_count - 2:
+		finished = true
+		_stuck_timer = 0.0
+		car.throttle_input = 0.0
+		car.brake_input = 1.0
+		car.steering_input = 0.0
+		car.handbrake_input = 0.0
+		return
 
 	var n2 := route.sample_count
 	var aim_index := (target_index + look_ahead) % n2 if route.closed else mini(target_index + look_ahead, n2 - 1)

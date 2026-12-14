@@ -1,0 +1,27 @@
+[gd_resource type="Resource" script_class="MapDef" format=3]
+
+[ext_resource type="Script" path="res://scripts/gen/map_scenery.gd" id="1_alpne"]
+[ext_resource type="Script" path="res://scripts/gen/map_def.gd" id="2_alpne"]
+
+[sub_resource type="Resource" id="Resource_alpne"]
+script = ExtResource("1_alpne")
+
+[resource]
+script = ExtResource("2_alpne")
+order = 50
+id = &"nfs_alpine"
+name_key = "map.nfs_alpine"
+desc_key = "map.nfs_alpine.desc"
+theme = &"meadow"
+random_seed = 771035
+world_size = 860.0
+basin = 400.0
+length = 1432.0
+layout = "sprint"
+style = "circuit"
+laps = 1
+jumps = 0
+forks = 0
+fence_style = &"railing"
+external_route = "res://assets/nfs/nfs4_alpine/route.json"
+scenery = SubResource("Resource_alpne")

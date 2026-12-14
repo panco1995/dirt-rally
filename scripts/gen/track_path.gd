@@ -258,6 +258,7 @@ static func spec_of(m: Dictionary) -> Dictionary:
 		"forks": int(m.get("forks", 2)),
 		"max_grade": float(m.get("max_grade", DEFAULT_MAX_GRADE)),
 		"elevation_waves": m.get("elevation_waves", []),
+		"external_route": str(m.get("external_route", "")),
 	}
 
 
@@ -270,6 +271,10 @@ static func spec_of(m: Dictionary) -> Dictionary:
 ## 返回 {"points", "length", "closed", "branches": Array[PackedVector3Array],
 ##       "branch_from": PackedInt32Array, "branch_to": PackedInt32Array, "attempts"}
 static func outline_for(spec: Dictionary) -> Dictionary:
+	# 外置路线：走向就是文件里那条，预览跟正式生成必须逐点一致
+	# （test_previews 会逐点比这两条，见 _external_outline）
+	if not str(spec.get("external_route", "")).is_empty():
+		return _external_outline(spec)
 	var plan := _plan(spec)
 	var out := PackedVector3Array()
 	var m2: PackedVector2Array = plan["main"]
@@ -294,11 +299,127 @@ static func outline_for(spec: Dictionary) -> Dictionary:
 	}
 
 
+## 读外置路线文件并做等距重采样。
+##
+## 单独拆出来是因为**菜单预览（outline_for）和正式生成（generate）必须用同一份**：
+## 预览画的是路线形状，正式跑的是同一条路 —— 两者不一致的话，
+## 玩家在菜单里看到的弯道就不是他等下要开的那条。
+##
+## 返回 {"points": PackedVector3Array（重采样后，带真实高程）, "closed": bool}；
+## 读不了返回空字典。
+static func _external_loaded(spec: Dictionary) -> Dictionary:
+	var file_path := str(spec.get("external_route", ""))
+	if file_path.is_empty():
+		push_error("外置赛道：spec 里没有 external_route")
+		return {}
+	if not FileAccess.file_exists(file_path):
+		push_error("外置赛道文件不存在：%s" % file_path)
+		return {}
+	var text := FileAccess.get_file_as_string(file_path)
+	var parsed = JSON.parse_string(text)
+	if typeof(parsed) != TYPE_DICTIONARY:
+		push_error("外置赛道文件不是 JSON 对象：%s" % file_path)
+		return {}
+	var data: Dictionary = parsed
+	var raw_data: Variant = data.get("points", [])
+	if typeof(raw_data) != TYPE_ARRAY or (raw_data as Array).size() < 16:
+		push_error("外置赛道文件的 points 不够（至少 16 个点）：%s" % file_path)
+		return {}
+
+	var closed := bool(data.get("closed", false))
+	var arr: Array = raw_data
+	var dense := PackedVector3Array()
+	var dense_main := PackedFloat32Array()
+	dense.resize(arr.size())
+	dense_main.resize(arr.size())
+	for i in arr.size():
+		var p: Array = arr[i]
+		dense[i] = Vector3(float(p[0]), float(p[1]), float(p[2]))
+		dense_main[i] = float(i)
+
+	# 等距重采样：跟主线用同一套（按**平面**弧长算，y 沿线插值）。
+	# 这样 sample_count / spacing() 这些以「采样点数」为单位的参数含义不变。
+	var res := _resample3(dense, dense_main, SAMPLE_SPACING, closed, float(dense.size()))
+	return {"points": res[0], "closed": closed}
+
+
+## 从**外置路线文件**建赛道。
+##
+## 外置路线 = 一条已经定好的折线，文件是 JSON：
+##     {"closed": false, "points": [[x, y, z], ...]}    ## Godot 坐标，米
+##
+## 跟 generate() 的根本区别：**不合成走向，也不造纵断面**。
+## 平面走向和高程都是文件里给的 —— 外置路线本来就是「某条真实赛道的中心线」，
+## 自己再削一遍坡、换个走向，改出来的就不是那条赛道了。
+##
+## 仍然照做的：等距重采样（SAMPLE_SPACING）、半径 / 纵坡剖面、
+## 发车格 / 起跑线、最近点网格（_rebuild_grid）。
+##
+## 不做分叉和跳板：外置路线是外部数据，在上面加一刀就变成「半真半假」了。
+## 真要加就在文件里加。
+##
+## 坐标系：文件里的点必须是 **Godot 坐标**（x 右、y 上、-z 前进），
+## 而且顺序要跟行驶方向一致 —— 靠右行驶（right_of）、AI 寻线都依赖这个方向。
+static func from_external(spec: Dictionary) -> TrackPath:
+	var tp := TrackPath.new()
+	var loaded := _external_loaded(spec)
+	if loaded.is_empty():
+		return tp
+	var pts: PackedVector3Array = loaded["points"]
+	var closed: bool = loaded["closed"]
+
+	tp.points = pts
+	tp.closed = closed
+	tp.layout = Layout.LOOP if closed else Layout.SPRINT
+	tp.sample_count = tp.points.size()
+	tp.total_length = _polyline_length3(tp.points, closed)
+	tp.attempts = 0
+	var prof := build_profiles_for(tp.points, closed, tp.total_length)
+	tp.radius_profile = prof[0]
+	tp.grade_profile = prof[1]
+
+	# 发车格 / 起跑线：跟 generate() 同一套约定
+	# （闭合环：起跑线在 0 号点、发车格在末尾；单圈：留出终点前的缓冲）
+	tp.line_index = 0 if closed else mini(34, tp.sample_count - 1)
+	tp.start_index = (tp.sample_count - 8) % tp.sample_count if closed else mini(12, tp.sample_count - 1)
+
+	tp._rebuild_grid()
+	return tp
+
+
+## 外置路线的**平面走向**（给菜单预览用）。
+##
+## 跟 from_external 用的是同一份重采样结果，只把高程压成 0 ——
+## 预览是俯视图，看的是走向不是高程。
+static func _external_outline(spec: Dictionary) -> Dictionary:
+	var loaded := _external_loaded(spec)
+	if loaded.is_empty():
+		return {"points": PackedVector3Array(), "length": 0.0, "closed": false,
+			"branches": [], "branch_from": PackedInt32Array(), "branch_to": PackedInt32Array(),
+			"attempts": 0}
+	var pts: PackedVector3Array = loaded["points"]
+	var closed: bool = loaded["closed"]
+	var flat := PackedVector3Array()
+	flat.resize(pts.size())
+	for i in pts.size():
+		flat[i] = Vector3(pts[i].x, 0.0, pts[i].z)
+	return {
+		"points": flat, "length": _polyline_length3(pts, closed), "closed": closed,
+		"branches": [], "branch_from": PackedInt32Array(), "branch_to": PackedInt32Array(),
+		"attempts": 0,
+	}
+
+
 ## 生成赛道。spec 见 spec_of()。
 ##
 ## ⚠️ 不再吃地形：纵断面是自己生成的（见 _elevation_profile）。
 ## 地形跟着路线长（见 RouteField / TerrainField），不是反过来。
+##
+## spec 里有 external_route 时走外置路线那条路（见 from_external）：
+## 走向和高程都是文件里给的，不合成、不削坡。
 static func generate(spec: Dictionary) -> TrackPath:
+	if not str(spec.get("external_route", "")).is_empty():
+		return from_external(spec)
 	var tp := TrackPath.new()
 	var plan := _plan(spec)
 	var is_closed: bool = plan["closed"]

@@ -100,11 +100,17 @@ func _check_weight(path: TrackPath, tag: String) -> Dictionary:
 	# 路肩（6 m）与野地（20 m）：路面外
 	var shoulder := _lane_probe(path, 0, OFF_ROAD_OFFSET)
 	var wild := _lane_probe(path, 0, 20.0)
-	# 分叉（岔出去的那条路）也是柏油：路面全线统一
+	# 分叉（岔出去的那条路）也是柏油：路面全线统一。
+	# 没有分叉的图**不查这条** —— forks = 0 是合法的地图配置
+	#（外置赛道路线一律没有分叉，见 TrackPath.from_external）。
+	# 没有分叉却按「分叉权重是 0」判失败，等于把「这张图没有分叉」
+	# 误报成「分叉的路面不是柏油」。
 	var branch := 0.0
+	var has_branch := false
 	for e: TrackPath.Edge in path.branches:
 		if e.points.size() < 2:
 			continue
+		has_branch = true
 		var mid := e.points[e.points.size() / 2]
 		branch = maxf(branch, path.surface_weight_at(mid.x, mid.z))
 
@@ -117,8 +123,9 @@ func _check_weight(path: TrackPath, tag: String) -> Dictionary:
 	var clobbered := path.last_index != idx0 or absf(path.last_dist - dist0) > 1e-6
 
 	print("--- 权重（%s）---" % tag)
-	print("  路面中心 %.3f   右车道 %.3f   左半幅 %.3f   路肩(6m) %.3f   野地(20m) %.3f   分叉最高 %.3f" % [
-		center, right, left, shoulder, wild, branch])
+	print("  路面中心 %.3f   右车道 %.3f   左半幅 %.3f   路肩(6m) %.3f   野地(20m) %.3f   分叉最高 %s" % [
+		center, right, left, shoulder, wild,
+		("%.3f" % branch) if has_branch else "（这张图没有分叉）"])
 	if center < ON_ROAD_WEIGHT:
 		_fails.append("[%s] 路面中心的权重只有 %.3f" % [tag, center])
 	if right < ON_ROAD_WEIGHT:
@@ -129,7 +136,7 @@ func _check_weight(path: TrackPath, tag: String) -> Dictionary:
 		_fails.append("[%s] 路肩上查出来 %.3f 的路面权重" % [tag, shoulder])
 	if wild > OFF_ROAD_WEIGHT:
 		_fails.append("[%s] 野地里查出来 %.3f 的路面权重" % [tag, wild])
-	if branch < ON_ROAD_WEIGHT:
+	if has_branch and branch < ON_ROAD_WEIGHT:
 		_fails.append("[%s] 分叉上查出来 %.3f 的路面权重（支线也是柏油）" % [tag, branch])
 	if clobbered:
 		_fails.append("[%s] surface_weight_at 把共享的最近点查询结果冲掉了" % tag)

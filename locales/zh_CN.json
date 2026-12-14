@@ -44,6 +44,8 @@
   "map.snow.desc": "610 m 见方 · 环形 1242 m · 10 个检查点 · 3 圈",
   "map.forest": "草原",
   "map.forest.desc": "560 m 见方 · 环形 1155 m · 10 个检查点 · 3 圈",
+  "map.nfs_alpine": "阿尔卑斯（实装）",
+  "map.nfs_alpine.desc": "860 m 见方 · 开放赛段 1432 m · 真实 NFS4 阿尔卑斯山道 · 1 段",
   "map.preview_len": "赛道长度 %d m",
   "action.throttle": "油门",
   "action.brake": "刹车",

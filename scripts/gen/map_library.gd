@@ -68,6 +68,10 @@ static func _read_dir() -> Array[MapDef]:
 			name = name.trim_suffix(".remap")
 		var res := ResourceLoader.load(DIR + "/" + name)
 		if res is MapDef:
+			# 外置赛道的文件没跟着走时，这张图开不了 ——
+			# 别让它出现在菜单里，点了才发现是空的。
+			if not res.is_available():
+				continue
 			out.append(res)
 		elif name.ends_with(SUFFIX):
 			push_warning("地图文件不是 MapDef，已跳过：%s" % name)

@@ -44,6 +44,8 @@
   "map.snow.desc": "610 m 四方 · 全長 1242 m · チェックポイント 10 · 3 周",
   "map.forest": "草原",
   "map.forest.desc": "560 m 四方 · 全長 1155 m · チェックポイント 10 · 3 周",
+  "map.nfs_alpine": "アルパイン（実データ）",
+  "map.nfs_alpine.desc": "860 m 四方 · 片道 1432 m · 実 NFS4 アルパイン区間 · 1 走",
   "map.preview_len": "コース長 %d m",
   "action.throttle": "アクセル",
   "action.brake": "ブレーキ",

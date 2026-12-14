@@ -56,6 +56,14 @@ extends Resource
 ## 纵断面的波：每项 {"count": 波数, "amp": 振幅(米)}。
 ## 空数组 = 用 TrackPath.DEFAULT_ELEVATION_WAVES。
 @export var elevation_waves: Array = []
+## **外置赛道**文件（res:// 下的 JSON）。非空 = 这张图的赛道不是合成的，
+## 而是文件里给的一条真实中心线（见 TrackPath.from_external）。
+##
+## 留空 = 走程序化生成那条路（老规矩）。
+##
+## 现有的一张：maps/nfs_alpine.tres（NFS4 的 Alpine 山道），
+## 数据在 assets/nfs/nfs4_alpine/，来源见那个目录的 NOTICE.md。
+@export var external_route := ""
 @export var scenery: MapScenery = null  ## 景色参数；没配就用 MapScenery 的默认值
 
 
@@ -74,7 +82,18 @@ func spec() -> Dictionary:
 		"forks": forks,
 		"max_grade": max_grade if max_grade > 0.0 else TrackPath.DEFAULT_MAX_GRADE,
 		"elevation_waves": elevation_waves,
+		"external_route": external_route,
 	})
+
+
+## 这张图现在能不能用。
+##
+## 外置赛道的文件不在（数据没跟着走）时返回 false ——
+## 菜单里不该出现一张开不了的图，点进去才发现是空的就晚了。
+func is_available() -> bool:
+	if external_route.is_empty():
+		return true
+	return FileAccess.file_exists(external_route)
 
 
 ## 景色参数（TerrainField 的入参）。

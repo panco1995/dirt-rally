@@ -1410,8 +1410,10 @@ scripts/
 	road_mesh.gd        路面 ribbon 网格（沿赛道独立生成）
 	road.gdshader       路面着色器：赛道空间 UV + 路肩无缝接地面
 tools/                  门禁与诊断脚本
+  import_nfs_track.py   NFS 赛道 → 本项目的路线文件（外部赛道的导入器）
 addons/                 第三方：GEVP（车辆物理内核）/ Sky3D / Terrain3D / BlendKit
 assets/terrain3d/       ambientCG CC0 写实 PBR 地形 / 路面贴图（Terrain3D 通道格式，见 SOURCES.md）
+assets/nfs/             外置赛道的路线数据（NFS4 Alpine 等，来源见各目录的 NOTICE.md）
 bk_assets/models/cars/  BlendKit 下载的开源车模（CC0）：E30 / 911 / RS6
 locales/                en / zh_CN / ja 三份翻译表
 ```
@@ -1435,6 +1437,7 @@ locales/                en / zh_CN / ja 三份翻译表
 | 地面 / 路面贴图 | ambientCG CC0 写实 PBR（`assets/terrain3d/`） | 同左 | ✅ 已换真，`texture_gen.gd` 的地形贴图部分已退休 |
 | 路面 | 独立 ribbon 网格 + 赛道空间 UV 着色器 | 同左 | ✅ 已完成，绕序门禁守着 |
 | 植被 / 障碍道具 | `prop_factory.gd` 程序化 mesh（岩石 / 仙人掌 / 松树 / 灌木 / 铁栅栏 / 跳板） | 开源模型 + Terrain3D Instancer | ⏳ 未开始 |
+| 赛道几何 | 全部程序化合成（`track_path.gd` 的蛇形 / 环线） | 外置路线文件（真实赛段）+ 真实 DEM + OSM 道路 | 🟡 进行中：外置路线那条路已通（NFS4 Alpine 一张），真实 DEM + OSM 还没接 |
 | 小地图底图 | `world_gen.build_minimap()` 按高度场着色 | 读 Terrain3D 的高度图 / 颜色图 | ⏳ 未开始 |
 | 音效 | SynthForge 两个免费音效包（`assets/sounds/`）：引擎两层循环 / 胎噪 / 撞击 / 检查点门 | 同左 | ✅ 已换真，运行时合成已删干净；原来的砂砾滚动音那一层去掉了 |
 | 界面 | 全代码生成（仓库里没有任何 `.tscn` UI） | 保持代码生成 | ✅ 刻意保留 |
@@ -1456,6 +1459,134 @@ locales/                en / zh_CN / ja 三份翻译表
 - **天空换真**：`ProceduralSkyMaterial` → Sky3D 大气散射着色器，四张图截图验证通过
 - **Terrain3D 验证**：插件已装，`tools/verify_terrain3d.gd` 数据 / 碰撞 / API / GPU 渲染路径全部跑通
 - **road-generator 评估后删除**：它是「公路 / 街道」专用，与越野拉力项目不匹配
+
+### 外置赛道：真实赛道的中心线（新增的第二条赛道来源）
+
+除了「程序化合成」，赛道现在还有第二种来源：**外置路线文件**。
+地图配置里写 `external_route = "res://…/route.json"`，这条赛道就不再合成 ——
+平面走向和高程都从文件里来。
+
+| | 程序化（`TrackPath.generate`） | 外置（`TrackPath.from_external`） |
+|---|---|---|
+| 走向 | `_plan()` 合成的蛇形 / 环线 | 文件给的折线 |
+| 纵断面 | `_elevation_profile` 造的波，再削坡 | 文件给的就是**最终高程**，不削不改 |
+| 分叉 / 跳板 | 有 | **没有**（外部数据上动手脚就变成半真半假了） |
+| 等距重采样 / 半径坡度剖面 / 发车格 | 有 | 有（同一套代码） |
+
+`TrackPath.generate()` 会自动分流：spec 里有 `external_route` 就走外置那条路，
+所以菜单、门禁、诊断脚本一行都不用改。
+
+**为什么要有这条**：程序化合成的赛道弯道半径、纵坡、路宽都是「随机出来的」，
+分布跟真实赛道不一样。拿一条真实赛道进来，整条链路（路面 ribbon、AI 速度剖面、
+检查点、路面抓地力、小地图）都能用**真实几何**验证一遍。
+
+**当前这张图**：`maps/nfs_alpine.tres` —— NFS4 的 Alpine 山道，
+1432 m 开放赛段，最小弯道半径 31.6 m，最大纵坡 10.4%。
+数据由 `tools/import_nfs_track.py` 从 [TailsLab](https://github.com/AndyGura/tailslab)
+导出的 NFS4 赛道里提取（`vroad.json` 的路面参考点 = 道路中心线）。
+只提取了**中心线**，没有 EA 的贴图 / 模型 / 网格；
+来源写在 `assets/nfs/nfs4_alpine/NOTICE.md`。
+
+#### 路线文件格式
+
+一个 JSON，就是这些：
+
+```json
+{
+  "name": "nfs4_alpine",
+  "source": "NFS4 GT1 (Alpine) via TailsLab",
+  "closed": false,
+  "length": 1431.84,
+  "bbox": [-232.65, -364.88, 232.65, 364.88],
+  "min_radius": 31.33,
+  "max_grade": 0.1045,
+  "min_separation": 89.24,
+  "points": [[-12.3, 0.4, 88.1], [ ... ]]
+}
+```
+
+**只有 `points` 是必需的**（其余是给人看的统计信息）。
+`points` 是**Godot 坐标**（x 右、y 上、-z 前进）、单位米，
+**顺序必须跟行驶方向一致** —— 靠右行驶（`right_of`）、AI 寻线、路面 UV 都依赖这个方向。
+`closed` 决定是闭合环（跑 laps 圈）还是开放赛段（过完最后检查点即完赛）。
+
+读的时候按 `SAMPLE_SPACING`（1.34 m）重采样，纵断面**原样用文件里的**。
+所以文件里的高程不需要平滑，但**间距要够密**（NFS 原始切片是 6 m，正好）。
+
+#### 怎么加一张 NFS 赛道
+
+```bash
+# 1. 克隆 TailsLab（需要 Python 3.13+）
+git clone https://github.com/AndyGura/tailslab.git /tmp/tailslab
+cd /tmp/tailslab && python3 -m venv .venv && ./.venv/bin/pip install numpy pillow tqdm
+
+# 2. 导出赛道（TailsLab 的测试语料里就有 NFS2/3/4/5 的赛道文件）
+cd /tmp/tailslab
+./.venv/bin/python run.py convert \
+    test/golden_corpus/NFS4_GT1.FRD --out /tmp/nfs_out/nfs4
+cd -
+
+# 3. 转成路线文件（--start / --slices 选路段，--closed 是闭合环）
+python3 tools/import_nfs_track.py \
+    --export /tmp/nfs_out/nfs4/NFS4_GT1.FRD \
+    --out assets/nfs/nfs4_alpine --name nfs4_alpine \
+    --start 300 --slices 240
+
+# 4. 建地图定义（照抄 maps/nfs_alpine.tres，改 id / 路径 / 世界尺寸）
+# 5. 补 i18n（locales/{en,ja,zh_CN}.json 的 map.<id> / map.<id>.desc）
+```
+
+第 3 步会打印**这张赛道的体检报告**（长度 / 包围盒 / 最小半径 / 最大纵坡 / 最近腿距），
+其中「最近腿距」小于 10 m 会以退出码 2 报警 —— 那说明两条腿挨太近，
+路面 ribbon（半宽 4 m）会互相压，路面高度取「最近那条路」就会打架。
+
+**第 4 步的统计口径跟 Godot 完全一致**（重采样到 1.34 m 之后，
+按 18 m 切线窗口取窗口内最小半径），所以打印出来的数字可以直接跟
+`make diag_track_plan` 的输出对照。
+
+#### 不限于 NFS：同一个接口还能接什么
+
+`external_route` 只要求「一条 Godot 坐标的折线」，所以下面这些都能直接接：
+
+| 来源 | 怎么拿到折线 | 许可 |
+|---|---|---|
+| **真实道路**（OSM） | `osmnx` 拉某条山路的 way → 抽中心线 → 写 JSON | ODbL，需署名 |
+| **真实地形上的路** | 先拿 DEM（Copernicus / SRTM），再把路网套上去 | 开放许可 |
+| **手工描线** | 任何工具导出点列 → 写 JSON | 自己定 |
+| **程序化生成的新赛道** | 复用 `track_path.gd` 的合成器，把结果导出成 JSON | 本项目自有 |
+| **其它游戏的赛道** | TailsLab 支持 NFS 1–9；别的游戏各有各的格式 | 各自不同 |
+
+也就是说：**TailsLab 只是这条管道的一个数据源，不是这条管道本身**。
+换数据源不用改任何游戏代码 —— 写好 JSON、地图配置里指过去就行。
+
+#### 还没接上的一半：真实地形
+
+现在地形仍然是从路线**派生**的（`terrain_field.gd`：崖壁 / 内场 / 远处山脊
+跟着路线长出来）。真实 DEM 要反过来：**地形先定，路线从地形上选**。
+
+那一步要动的是：
+
+1. `terrain_field.gd` 的 `base_height()` —— 加一路 DEM 采样（现有的三层噪声当细节层保留）；
+2. `track_path.gd` —— 合成那条路（`_plan`）换成一个「从 OSM 折线进来」的入口；
+   现在 `from_external` 已经是这个入口了，DEM 模式下只要**别再压平地形**，
+   改成「在 DEM 上贴一条路带」；
+3. `Terrain3DWorld` —— 高度数据来源换掉（`FORMAT_RF` 那一套不变，只是数据从 DEM 来）。
+
+一个现成的入口：[unrealheightmap](https://manticorp.github.io/unrealheightmap)
+（浏览器里跑，免费）能对任意矩形导出 32-bit EXR 高程（真米）、OSM 道路 spline、
+树木岩石散布点、材质权重图 —— 一次给全三样，正好对上这里的三个需求。
+
+#### 往后还能怎么扩
+
+- **地形从路线派生 → 地形从 DEM 来**：上面那三步，收益最大的一步；
+- **外置路线的分叉 / 跳板**：现在是「外置路线一律没有」，因为在别人的数据上动手脚
+  就变成半真半假。要支持的话，路线文件里加一个可选的 `branches` 字段，
+  由 `TrackPath.from_external` 读 —— 但那时它就不是「原版赛道」了，得在地图配置里标清楚；
+- **第三方做图**：路线文件是个开放的 JSON 格式，格式说明就在上面这一节。
+  给外部作者一个「照这个格式交一份赛道」的入口，比让所有人都改 GDScript 现实；
+- **路宽 / 横坡**：NFS 的 `vroad.json` 里还有 `left_wall` / `right_lane_width` /
+  `normal`（路面法线），现在只用了中心线。把它们接上就能做**逐点的路宽和横坡**，
+  路面 ribbon 的宽度也不用再是恒定的 8 m。
 
 ### Terrain3D 已实测确认的事实
 
@@ -1541,6 +1672,12 @@ locales/                en / zh_CN / ja 三份翻译表
 | BlendKit 素材库 | 宝马 E30 / 保时捷 911 / 奥迪 RS6 Avant | CC0 | `bk_assets/models/cars/`，见该目录的 `LICENSE.txt` |
 | [ambientCG](https://ambientcg.com/) | 7 套写实 PBR 地面 / 路面材质（沙 / 红土 / 雪 / 草 / 岩 / 泥土路 / 沥青路） | CC0 1.0 | `assets/terrain3d/`，清单与打包方式见 [`assets/terrain3d/SOURCES.md`](assets/terrain3d/SOURCES.md) |
 | [SynthForge](https://synthforge-sfx.itch.io/) | Vehicles & Engines SFX FREE Lite（34 个）+ Arcade & UI SFX FREE Lite（56 个），全部 WAV | 可商用 / 免署名 / 可修改，不能把音效包本身转卖或再分发 | `assets/sounds/`，各自目录里带 `LICENSE.txt`；游戏里用到 5 个文件（引擎两层 / 胎噪 / 撞击 / 过门） |
+| [TailsLab](https://github.com/AndyGura/tailslab) | NFS 1–9 文件格式逆向 + 转换器（赛道 / 车模 / 贴图 → glb / obj / json / collision.json） | Apache-2.0（**只覆盖它自己的代码**） | `tools/import_nfs_track.py` 的上游工具；用它把 NFS4 赛道导成 `vroad.json` 再转成本项目的路线文件 |
+
+⚠️ **NFS4 Alpine 赛段（`maps/nfs_alpine.tres`）的赛道几何来自 EA 的《Need for Speed 4》**，
+经 TailsLab 提取。TailsLab 的 Apache-2.0 只覆盖它自己的代码，不覆盖 EA 的赛道设计。
+本项目只提取了**道路中心线**，没有用 EA 的贴图 / 模型 / 网格；
+来源写在 `assets/nfs/nfs4_alpine/NOTICE.md`。
 
 素材授权都查过：车模与地形贴图都是 CC0（公有领域），三个代码库是 MIT，
 两个音效包是 SynthForge 的免费版授权（见各自目录的 `LICENSE.txt`）。
