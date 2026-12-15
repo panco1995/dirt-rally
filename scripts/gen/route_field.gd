@@ -51,7 +51,7 @@ static func build(path: TrackPath, extent: float, cell: float = CELL) -> RouteFi
 	#
 	# 半宽一起种进去：地形要知道「路面边缘在哪」，
 	# 崖壁 / 内场 / 噪声淡出都得从**路面边缘**往外算，
-	# 不能拿固定值 —— 外置赛道（NFS5）的路是 12~36 m 宽的。
+	# 不能拿固定值 —— 外置赛道的路宽是逐点变的（alps 是总宽 7.2~13.4 m）。
 	for i in path.points.size():
 		var p := path.points[i]
 		rf._seed(p.x, p.z, p.y, path.half_width_at(i))

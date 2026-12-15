@@ -148,7 +148,7 @@ help:
 	@echo ""
 	@echo "门禁（失败会返回非零退出码）："
 	@echo "  make check         跑全部门禁（快速 + 完整），相当于本地跑一遍 CI"
-	@echo "  make gate          跑快速门禁（30 个；CI 的 gate job 只跑其中 20 个）"
+	@echo "  make gate          跑快速门禁（31 个；CI 的 gate job 只跑其中 20 个）"
 	@echo "  make gate-full     跑完整门禁（多地图 / 硬赛道 / 安全系数 + AI 长跑；CI 不跑 AI 长跑）"
 	@echo "  make headless      无头全量运行，检查 0 脚本错误"
 	@echo ""

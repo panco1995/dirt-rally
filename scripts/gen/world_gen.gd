@@ -6,7 +6,7 @@ const ROAD_HALF_WIDTH := TrackPath.ROAD_HALF_WIDTH   ## 路面平直区半宽（
 ## 路面边缘往外多宽，过渡带才过渡到自然地形（米）。
 ##
 ## ⚠️ 原来写死成「离中线 15 m」—— 那是按 4 m 半宽的路算的。
-## 路宽逐点变之后（NFS5 的高速 36 m 宽），过渡带必须跟着路宽往外挪，
+## 路宽逐点变之后（外置赛道），过渡带必须跟着路宽往外挪，
 ## 否则路面边缘直接怼在自然地形上，路肩边缘会跳一下。
 const ROAD_FEATHER := 11.0        ## 路面边缘 → 自然地形的过渡带宽度
 static func height_at(field: TerrainField, path: TrackPath, x: float, z: float) -> float:

@@ -6,8 +6,8 @@
 |---|---|
 | 源游戏 | NFS5 — Porsche Unleashed，赛道 `alps` |
 | 原始素材 | EA Canada / EA Games |
-| 几何来源 | TailsLab `convert` 导出的赛道网格（`geometry.obj` + `material.mtl` + `textures/`） |
-| 本目录内容 | 赛道中心线（`route.json`）+ 逐点半宽 + 烘焙好的模型（`model/`） |
+| 几何来源 | TailsLab `convert` 从游戏本体的 `GameData/Track/alps.*` 导出的赛道网格（`geometry.obj` + `material.mtl` + `textures/`）；中间产物不入库 |
+| 本目录内容 | 赛道中心线（`route.json`）+ 逐点半宽 + 转换好的模型（`model/`） |
 
 ## 中心线是怎么来的
 

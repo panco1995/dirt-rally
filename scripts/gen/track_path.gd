@@ -196,8 +196,8 @@ var grade_profile := PackedFloat32Array()   ## 主线每个采样点的纵向坡
 ## 主线每个采样点的**路面半宽**（米）。
 ##
 ## 空 = 全线恒定 ROAD_HALF_WIDTH（程序化合成的赛道就是这样）。
-## 非空 = 逐点变化 —— 外置赛道（NFS5）给的真实路宽就是这种：
-##   高速 4 车道 24 m 宽，市区 2 车道 12 m 宽，一路变过来。
+## 非空 = 逐点变化 —— 外置赛道给的真实路宽就是这种：
+##   alps 那段山路总宽 7.2 ~ 13.4 m，一路变过来。
 ##
 ## 路面网格的横向顶点表按它缩放，着色器拿它判柏油 / 路肩的分界，
 ## 护栏也按它往外摆 —— 三者必须看同一个数，否则护栏会戳进路面里。
@@ -348,7 +348,7 @@ static func _external_loaded(spec: Dictionary) -> Dictionary:
 		dense_main[i] = float(i)
 
 	# 逐点路面半宽（可选）：文件里给的是**路宽**，跟点列一一对应。
-	# 没有这一项就是全线恒定 ROAD_HALF_WIDTH（老格式照旧能用）。
+	# 没有这一项就是全线恒定 ROAD_HALF_WIDTH（不带这一项的路线文件照样能用）。
 	var raw_hw: Variant = data.get("half_width", [])
 	var dense_hw := PackedFloat32Array()
 	if typeof(raw_hw) == TYPE_ARRAY and (raw_hw as Array).size() == arr.size():

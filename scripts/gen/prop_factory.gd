@@ -190,7 +190,7 @@ static func fence_spec(style: String, lib: MaterialLib, hs: PackedFloat32Array,
 
 ## 每处护栏离中线多远（米）：**路面边缘** + FENCE_MARGIN。
 ##
-## 路宽逐点变（NFS5 的真实路宽：高速 24 m 宽，进城 12 m 宽），
+## 路宽逐点变（外置赛道的真实路宽：alps 那段山路总宽 7.2 ~ 13.4 m），
 ## 所以这个偏移也是逐点的 ——
 ## 用固定的 RAIL_OFFSET 的话，宽路段的护栏会**戳进柏油里**，
 ## 窄路段的护栏又会离路面老远。

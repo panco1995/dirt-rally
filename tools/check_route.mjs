@@ -200,14 +200,8 @@ for (const file of files) {
       for (let i = 0; i < 6; i++) {
         if (!close(data.bbox[i], bb[i], 0.5)) fail(file, `bbox[${i}] 记的是 ${data.bbox[i]}，实算 ${bb[i].toFixed(2)}`);
       }
-    } else if (data.bbox.length === 4) {
-      // 老格式：[minx, minz, maxx, maxz]
-      const want = [bb[0], bb[2], bb[3], bb[5]];
-      for (let i = 0; i < 4; i++) {
-        if (!close(data.bbox[i], want[i], 0.5)) fail(file, `bbox[${i}] 记的是 ${data.bbox[i]}，实算 ${want[i].toFixed(2)}`);
-      }
     } else {
-      fail(file, `bbox 的元素个数是 ${data.bbox.length}（支持 4 或 6）`);
+      fail(file, `bbox 的元素个数是 ${data.bbox.length}（应为 6：xmin ymin zmin xmax ymax zmax）`);
     }
   }
   if (typeof data.min_radius === 'number'
@@ -241,7 +235,7 @@ for (const file of files) {
   if (Math.abs(cx) > 1 || Math.abs(cz) > 1) fail(file, `路线没居中（中心 x=${cx.toFixed(1)} z=${cz.toFixed(1)}）—— 世界以原点为中心，不居中的话路面会掉到地形外面`);
   else console.log(`  居中        ✓（半宽 ${half.toFixed(0)} m）`);
 
-  // 腿距：低于 10 m 时路面 ribbon 会互相压（README「怎么加一张 NFS 赛道」）
+  // 腿距：低于 10 m 时路面 ribbon 会互相压（README「加一张 NFS 赛道」）
   if (sepIdx < 10) console.warn(`  ⚠ 最近腿距 ${sepIdx.toFixed(2)} m < 10 m：路面 ribbon 会互相压，地形压平会打架`);
   // 坡度：外置路线不再削坡，引擎直接用文件里的高程
   if (gRes > 0.3) console.warn(`  ⚠ 最大纵坡 ${(gRes * 100).toFixed(1)}%：外置路线不削坡，这个坡度会很硬`);

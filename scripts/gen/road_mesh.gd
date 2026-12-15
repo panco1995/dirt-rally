@@ -141,8 +141,8 @@ static func build(path: TrackPath, heights: PackedFloat32Array, res: int,
 ## 横向顶点表（米，带符号）—— **默认半宽 HALF_WIDTH** 下的布局。
 ##
 ## 实际用的偏移按**每个采样点的路面半宽**缩放（见 offsets_at）：
-## 外置赛道（NFS5）的路宽逐点变，4 车道 24 m 宽的路和 2 车道 12 m 宽的路
-## 挨在一起，横截面必须跟着变。
+## 外置赛道的路宽逐点变（alps 那段山路总宽 7.2 ~ 13.4 m），
+## 横截面必须跟着变。
 ##
 ## 布局本身（列数和列序）以文件头那份 OFFSETS 为准。
 
