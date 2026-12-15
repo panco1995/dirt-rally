@@ -140,5 +140,5 @@ say "下一步：重新导出赛道（示例）："
 say "  python3 -m venv tools/tailslab_venv && tools/tailslab_venv/bin/pip install numpy pillow tqdm"
 say "  (cd tools/tailslab && ../tailslab_venv/bin/python run.py convert test/golden_corpus/NFS4_GT1.FRD --out /tmp/nfs_out/nfs4)"
 say "  python3 tools/import_nfs_track.py --export /tmp/nfs_out/nfs4/NFS4_GT1.FRD \\"
-say "      --out assets/nfs/nfs4_alpine --name nfs4_alpine --start 300 --slices 240"
+say "      --out assets/nfs/<新图 id> --name <新图 id> --start 300 --slices 240"
 exit 0

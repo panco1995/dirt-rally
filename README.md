@@ -1419,7 +1419,7 @@ tools/                  门禁与诊断脚本
   update_tailslab.sh    更新 submodule + 重放本地补丁
 addons/                 第三方：GEVP（车辆物理内核）/ Sky3D / Terrain3D / BlendKit
 assets/terrain3d/       ambientCG CC0 写实 PBR 地形 / 路面贴图（Terrain3D 通道格式，见 SOURCES.md）
-assets/nfs/             外置赛道的路线数据（NFS4 Alpine / NFS5 Autobahn / NFS5 Alps，来源见各目录的 NOTICE.md）
+assets/nfs/             外置赛道的路线数据（NFS5 Autobahn / NFS5 Alps，来源见各目录的 NOTICE.md）
 bk_assets/models/cars/  BlendKit 下载的开源车模（CC0）：E30 / 911 / RS6
 locales/                en / zh_CN / ja 三份翻译表
 ```
@@ -1443,7 +1443,7 @@ locales/                en / zh_CN / ja 三份翻译表
 | 地面 / 路面贴图 | ambientCG CC0 写实 PBR（`assets/terrain3d/`） | 同左 | ✅ 已换真，`texture_gen.gd` 的地形贴图部分已退休 |
 | 路面 | 独立 ribbon 网格 + 赛道空间 UV 着色器 | 同左 | ✅ 已完成，绕序门禁守着 |
 | 植被 / 障碍道具 | `prop_factory.gd` 程序化 mesh（岩石 / 仙人掌 / 松树 / 灌木 / 铁栅栏 / 跳板） | 开源模型 + Terrain3D Instancer | ⏳ 未开始 |
-| 赛道几何 | 全部程序化合成（`track_path.gd` 的蛇形 / 环线） | 外置路线文件（真实赛段）+ 真实 DEM + OSM 道路 | 🟡 进行中：外置路线那条路已通（NFS4 Alpine 一张），真实 DEM + OSM 还没接 |
+| 赛道几何 | 全部程序化合成（`track_path.gd` 的蛇形 / 环线） | 外置路线文件（真实赛段）+ 真实 DEM + OSM 道路 | 🟡 进行中：外置路线那条路已通（NFS5 Autobahn / Alps 两张），真实 DEM + OSM 还没接 |
 | 小地图底图 | `world_gen.build_minimap()` 按高度场着色 | 读 Terrain3D 的高度图 / 颜色图 | ⏳ 未开始 |
 | 音效 | SynthForge 两个免费音效包（`assets/sounds/`）：引擎两层循环 / 胎噪 / 撞击 / 检查点门 | 同左 | ✅ 已换真，运行时合成已删干净；原来的砂砾滚动音那一层去掉了 |
 | 界面 | 全代码生成（仓库里没有任何 `.tscn` UI） | 保持代码生成 | ✅ 刻意保留 |
@@ -1486,12 +1486,8 @@ locales/                en / zh_CN / ja 三份翻译表
 分布跟真实赛道不一样。拿一条真实赛道进来，整条链路（路面 ribbon、AI 速度剖面、
 检查点、路面抓地力、小地图）都能用**真实几何**验证一遍。
 
-**当前这三张图**：
+**当前这两张图**：
 
-- `maps/nfs_alpine.tres` —— NFS4 的 Alpine 山道，
-  1432 m 开放赛段，最小弯道半径 31.6 m，最大纵坡 10.4%。
-  数据由 `tools/import_nfs_track.py` 从 [TailsLab](https://github.com/AndyGura/tailslab)
-  导出的 NFS4 赛道里提取（`vroad.json` 的路面参考点 = 道路中心线）。
 - `maps/nfs5_autobahn.tres` —— NFS5（Porsche Unleashed）的高速公路赛段，
   2353 m 开放赛段，最小弯道半径 140.3 m，最大纵坡 13.4%，
   路面宽度逐段变化：36 m（6 车道高速）→ 24 m → 12 m（双向两车道）。
@@ -1503,9 +1499,9 @@ locales/                en / zh_CN / ja 三份翻译表
   数据**不是**从道路样条来的 —— 手上只有 TailsLab 导出的几何体，
   路线是从网格反推的（见下面「只有几何体、没有 .crp 的时候」一节）。
 
-前两张只提取了**中心线**，没有 EA 的贴图 / 模型 / 网格；
-第三张的原始几何体在 `assets/nfs/NFS5/alps/`（不进版本库，见 .gitignore），
-仓库里同样只有中心线。来源写在各自的 `NOTICE.md` 里。
+Autobahn 那张只提取了**中心线与路宽**，没有 EA 的贴图 / 模型 / 网格；
+Alps 那张的原始几何体在 `assets/nfs/NFS5/alps/`（不进版本库，见 .gitignore），
+仓库里是烘焙后的几何体 + 贴图 + 中心线。来源写在各自的 `NOTICE.md` 里。
 
 #### 路线文件格式
 
@@ -1513,14 +1509,14 @@ locales/                en / zh_CN / ja 三份翻译表
 
 ```json
 {
-  "name": "nfs4_alpine",
-  "source": "NFS4 GT1 (Alpine) via TailsLab",
+  "name": "nfs5_autobahn",
+  "source": "NFS5 (autobahn) via TailsLab",
   "closed": false,
-  "length": 1431.84,
-  "bbox": [-232.65, -364.88, 232.65, 364.88],
-  "min_radius": 31.33,
-  "max_grade": 0.1045,
-  "min_separation": 89.24,
+  "length": 2353.063,
+  "bbox": [-751.555, -30.775, -381.261, 751.555, 18.193, 381.261],
+  "min_radius": 140.262,
+  "max_grade": 0.1335,
+  "min_separation": 14.771,
   "points": [[-12.3, 0.4, 88.1], [ ... ]]
 }
 ```
@@ -1548,16 +1544,16 @@ tools/tailslab_venv/bin/pip install numpy pillow tqdm
 # 3. 导出赛道（TailsLab 的测试语料里就有 NFS2/3/4/5 的赛道文件）
 cd tools/tailslab
 ../tailslab_venv/bin/python run.py convert \
-    test/golden_corpus/NFS4_GT1.FRD --out /tmp/nfs_out/nfs4
+	test/golden_corpus/NFS4_GT1.FRD --out /tmp/nfs_out/nfs4
 cd ../..
 
 # 4. 转成路线文件（--start / --slices 选路段，--closed 是闭合环）
 python3 tools/import_nfs_track.py \
-    --export /tmp/nfs_out/nfs4/NFS4_GT1.FRD \
-    --out assets/nfs/nfs4_alpine --name nfs4_alpine \
-    --start 300 --slices 240
+	--export /tmp/nfs_out/nfs4/NFS4_GT1.FRD \
+	--out assets/nfs/<新图 id> --name <新图 id> \
+	--start 300 --slices 240
 
-# 5. 建地图定义（照抄 maps/nfs_alpine.tres，改 id / 路径 / 世界尺寸）
+# 5. 建地图定义（照抄 maps/nfs5_autobahn.tres，改 id / 路径 / 世界尺寸）
 # 6. 补 i18n（locales/{en,ja,zh_CN}.json 的 map.<id> / map.<id>.desc）
 ```
 
@@ -1593,14 +1589,14 @@ NFS4 的 `vroad.json` 只有中心线 + 几个宽度字段。NFS5（Porsche Unle
 ```bash
 make update_tailslab                      # 先把 TailsLab 拉好、打上补丁
 tools/tailslab_venv/bin/python tools/import_nfs5_track.py \
-    --game assets/nfs/NFS5 --track autobahn \
-    --start 524 --slices 390 \
-    --out assets/nfs/nfs5_autobahn
+	--game assets/nfs/NFS5 --track autobahn \
+	--start 524 --slices 390 \
+	--out assets/nfs/nfs5_autobahn
 ```
 
 产物两个文件：
 
-- `route.json` —— 现在的 `external_route` 直接能吃（格式跟 NFS4 那张一样）；
+- `route.json` —— 现在的 `external_route` 直接能吃（格式跟上面那张 NFS5 路线文件一样）；
 - `meta.json` —— **引擎还没消费**的富数据：逐切片的路面宽度 / 车道数 / 车道宽 /
   横坡 / 双向赛车线、支路折线、交叉口权重、起终点。
 
@@ -1628,9 +1624,9 @@ NFS5 的「一段路」和下一段之间有时只差 **0.5 ~ 5.7 m**（横向�
 
 ```
   接缝 3 处：
-    切片 2101→746  方向差 2.5°  横向间距 0.4 m  路宽 36.0 m  预测塌陷 0.00 m
-    切片 798→2787  方向差 4.9°  横向间距 0.5 m  路宽 24.0 m  预测塌陷 0.01 m
-    切片 2956→939  方向差 5.2°  横向间距 0.5 m  路宽 24.0 m  预测塌陷 0.00 m
+	切片 2101→746  方向差 2.5°  横向间距 0.4 m  路宽 36.0 m  预测塌陷 0.00 m
+	切片 798→2787  方向差 4.9°  横向间距 0.5 m  路宽 24.0 m  预测塌陷 0.01 m
+	切片 2956→939  方向差 5.2°  横向间距 0.5 m  路宽 24.0 m  预测塌陷 0.00 m
 ```
 
 **选窗口的原则**：接缝处横向间距 > 路宽（或者说两段是「并排的两条路」而不是
@@ -1640,7 +1636,7 @@ NFS5 的「一段路」和下一段之间有时只差 **0.5 ~ 5.7 m**（横向�
 
 **16 条赛道**（`alps / autobahn / canyon / castle / coastal / farmland /
 foothills / forest / industrial / monaco1..5 / skidpad`）都能提，
-但它们比 NFS4 大一个量级（3.7 ~ 11.7 km），
+但它们比仓库里已有的两张 NFS5 赛段还长一截（3.7 ~ 11.7 km），
 demo 级别的图要靠 `--start / --slices` 切一段出来。
 手上只有几何体、没有 `.crp` 的话，走
 `tools/import_nfs5_geometry.mjs`（见下面「只有几何体、没有 .crp 的时候」）。
@@ -1661,9 +1657,9 @@ demo 级别的图要靠 `--start / --slices` 切一段出来。
 
 ```bash
 node tools/import_nfs5_geometry.mjs \
-    --obj assets/nfs/NFS5/alps/geometry.obj \
-    --out assets/nfs/nfs5_alps --name nfs5_alps \
-    --auto --length 1900 --min-sep 0
+	--obj assets/nfs/NFS5/alps/geometry.obj \
+	--out assets/nfs/nfs5_alps --name nfs5_alps \
+	--auto --length 1900 --min-sep 0
 ```
 
 做法是「距离变换 + 中轴行走」：
@@ -1714,15 +1710,15 @@ EA 的资产 + 那个目录有 `.gdignore`，Godot 整目录跳过）。
 ```bash
 # 1) 先从几何体提取中心线（会同时写出 source_transform.json）
 node tools/import_nfs5_geometry.mjs \
-    --obj assets/nfs/NFS5/alps/geometry.obj \
-    --out assets/nfs/nfs5_alps --name nfs5_alps --auto --length 1900 --min-sep 0
+	--obj assets/nfs/NFS5/alps/geometry.obj \
+	--out assets/nfs/nfs5_alps --name nfs5_alps --auto --length 1900 --min-sep 0
 
 # 2) 烘焙模型（裁剪到世界方框内、转到 Godot 坐标、按材质分组）
 node tools/bake_nfs5_model.mjs \
-    --obj assets/nfs/NFS5/alps/geometry.obj \
-    --mtl assets/nfs/NFS5/alps/material.mtl \
-    --transform assets/nfs/nfs5_alps/source_transform.json \
-    --out assets/nfs/nfs5_alps/model --half 850 --name nfs5_alps
+	--obj assets/nfs/NFS5/alps/geometry.obj \
+	--mtl assets/nfs/NFS5/alps/material.mtl \
+	--transform assets/nfs/nfs5_alps/source_transform.json \
+	--out assets/nfs/nfs5_alps/model --half 850 --name nfs5_alps
 ```
 
 产物：`model.bin`（1.4 MB，13,686 三角 / 76 材质 / 88 面片组）+ `textures/`（75 张贴图）。
@@ -1990,10 +1986,11 @@ region 必须盖住整个世界，也必须盖住整条赛道（连路面余量�
 | [SynthForge](https://synthforge-sfx.itch.io/) | Vehicles & Engines SFX FREE Lite（34 个）+ Arcade & UI SFX FREE Lite（56 个），全部 WAV | 可商用 / 免署名 / 可修改，不能把音效包本身转卖或再分发 | `assets/sounds/`，各自目录里带 `LICENSE.txt`；游戏里用到 5 个文件（引擎两层 / 胎噪 / 撞击 / 过门） |
 | [TailsLab](https://github.com/AndyGura/tailslab) | NFS 1–9 文件格式逆向 + 转换器（赛道 / 车模 / 贴图 → glb / obj / json / collision.json） | Apache-2.0（**只覆盖它自己的代码**） | `tools/tailslab/`（**submodule**，跟着上游走），本地补丁在 `tools/tailslab_patches/`；`make update_tailslab` 更新 + 重放补丁 |
 
-⚠️ **NFS4 Alpine 赛段（`maps/nfs_alpine.tres`）的赛道几何来自 EA 的《Need for Speed 4》**，
+⚠️ **两张 NFS5 赛段（`maps/nfs5_autobahn.tres` / `maps/nfs5_alps.tres`）来自 EA 的《Need for Speed 5》**，
 经 TailsLab 提取。TailsLab 的 Apache-2.0 只覆盖它自己的代码，不覆盖 EA 的赛道设计。
-本项目只提取了**道路中心线**，没有用 EA 的贴图 / 模型 / 网格；
-来源写在 `assets/nfs/nfs4_alpine/NOTICE.md`。
+Autobahn 那张只用了**道路中心线与路宽**；Alps 那张用了赛道几何与贴图
+（模型走的是转换后的自定义二进制，见 `assets/nfs/nfs5_alps/model/README.md`）。
+来源写在 `assets/nfs/nfs5_autobahn/NOTICE.md` 和 `assets/nfs/nfs5_alps/NOTICE.md`。
 
 素材授权都查过：车模与地形贴图都是 CC0（公有领域），三个代码库是 MIT，
 两个音效包是 SynthForge 的免费版授权（见各自目录的 `LICENSE.txt`）。

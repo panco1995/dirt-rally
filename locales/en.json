@@ -44,8 +44,6 @@
   "map.snow.desc": "610 m square · 1242 m loop · 10 checkpoints · 3 laps",
   "map.forest": "Meadow",
   "map.forest.desc": "560 m square · 1155 m loop · 10 checkpoints · 3 laps",
-  "map.nfs_alpine": "Alpine (real track)",
-  "map.nfs_alpine.desc": "860 m square · 1432 m point-to-point · real NFS4 Alpine stage · 1 run",
   "map.nfs5_autobahn": "Autobahn (real track)",
   "map.nfs5_autobahn.desc": "1100 m square · 1212 m point-to-point · real NFS5 Autobahn stage · 1 run",
   "map.nfs5_alps": "Alps Climb (real track)",

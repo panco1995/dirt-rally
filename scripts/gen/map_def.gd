@@ -61,8 +61,10 @@ extends Resource
 ##
 ## 留空 = 走程序化生成那条路（老规矩）。
 ##
-## 现有的一张：maps/nfs_alpine.tres（NFS4 的 Alpine 山道），
-## 数据在 assets/nfs/nfs4_alpine/，来源见那个目录的 NOTICE.md。
+## 现有的两张：maps/nfs5_autobahn.tres（NFS5 的高速公路赛段）、
+## maps/nfs5_alps.tres（NFS5 的阿尔卑斯山路），
+## 数据在 assets/nfs/nfs5_autobahn/、assets/nfs/nfs5_alps/，
+## 来源见那两个目录的 NOTICE.md。
 @export var external_route := ""
 ## **外置几何体**目录（res:// 下）。非空 = 这张图有**真实模型**：
 ## 地形、路面、景物都用模型里的那份，程序化地形和路面 ribbon 让位。

@@ -33,8 +33,8 @@ NFS 用**左手系**（x 右、y 上、z 前），Godot 是右手系（x 右、y
 ----
     python3 tools/import_nfs_track.py \
         --export /path/to/NFS4_GT1.FRD \
-        --out assets/nfs/nfs4_alpine \
-        --name nfs4_alpine \
+        --out assets/nfs/<新图 id> \
+        --name <新图 id> \
         --start 300 --slices 240
 
 产物
@@ -240,7 +240,7 @@ def main():
     ap = argparse.ArgumentParser(description="NFS 赛道 → 本项目外置赛道数据")
     ap.add_argument("--export", required=True,
                     help="TailsLab 导出的赛道目录（里面要有 vroad.json）")
-    ap.add_argument("--out", required=True, help="输出目录，例如 assets/nfs/nfs4_alpine")
+    ap.add_argument("--out", required=True, help="输出目录，例如 assets/nfs/<新图 id>")
     ap.add_argument("--name", required=True, help="这张图的名字（写进 route.json 和 NOTICE）")
     ap.add_argument("--start", type=int, default=0, help="从第几个切片开始")
     ap.add_argument("--slices", type=int, default=0, help="取多少个切片（0 = 到结尾）")
