@@ -101,7 +101,6 @@ DIAGS := \
 
 .PHONY: help all check gate gate-full gates-list \
         headless run editor import screenshot \
-        update_tailslab check_tailslab \
         bench diag diag-list \
         export export-windows export-macos export-linux \
         clean clean-logs distclean help-godot
@@ -430,15 +429,6 @@ editor:
 
 import:
 	$(GODOT) --headless --import --path .
-
-# 更新 TailsLab（tools/tailslab 的 submodule）并重放本地补丁。
-# 上游有 10 处 Python 2 的 except 语法残留，不打补丁连 import 都过不去。
-update_tailslab:
-	@tools/update_tailslab.sh
-
-# 只看上游有没有更新，不动工作区
-check_tailslab:
-	@tools/update_tailslab.sh --check
 
 # 出一张行驶中的截图。FILE 与 DELAY 可覆盖：
 #   make screenshot FILE=/tmp/play.png DELAY=26

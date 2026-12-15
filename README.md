@@ -1411,15 +1411,11 @@ scripts/
 	road_mesh.gd        路面 ribbon 网格（沿赛道独立生成）
 	road.gdshader       路面着色器：赛道空间 UV + 路肩无缝接地面
 tools/                  门禁与诊断脚本
-  tailslab/             TailsLab（submodule）：NFS 文件格式转换器，本地补丁在 tailslab_patches/
-  import_nfs_track.py   NFS 赛道 → 本项目的路线文件（外部赛道的导入器，从 .crp/.vroad 取）
-  import_nfs5_track.py  NFS5 道路样条 → 路线文件（含逐点半宽 / 赛车线 / 交叉口）
-  import_nfs5_geometry.mjs  没有 .crp 时：从几何体（geometry.obj）反推中心线 + 路宽
   check_route.mjs       路线文件体检（不需要 Godot）：格式 / 统计量 / 居中 / 腿距
-  update_tailslab.sh    更新 submodule + 重放本地补丁
+  check_model.mjs       模型二进制体检（不需要 Godot）：索引基准 / 面片组 / 顶点数
 addons/                 第三方：GEVP（车辆物理内核）/ Sky3D / Terrain3D / BlendKit
 assets/terrain3d/       ambientCG CC0 写实 PBR 地形 / 路面贴图（Terrain3D 通道格式，见 SOURCES.md）
-assets/nfs/             外置赛道的路线数据（NFS5 Autobahn / NFS5 Alps，来源见各目录的 NOTICE.md）
+assets/nfs/             外置赛道的路线数据（NFS5 Alps，来源见该目录的 NOTICE.md）
 bk_assets/models/cars/  BlendKit 下载的开源车模（CC0）：E30 / 911 / RS6
 locales/                en / zh_CN / ja 三份翻译表
 ```
@@ -1443,7 +1439,7 @@ locales/                en / zh_CN / ja 三份翻译表
 | 地面 / 路面贴图 | ambientCG CC0 写实 PBR（`assets/terrain3d/`） | 同左 | ✅ 已换真，`texture_gen.gd` 的地形贴图部分已退休 |
 | 路面 | 独立 ribbon 网格 + 赛道空间 UV 着色器 | 同左 | ✅ 已完成，绕序门禁守着 |
 | 植被 / 障碍道具 | `prop_factory.gd` 程序化 mesh（岩石 / 仙人掌 / 松树 / 灌木 / 铁栅栏 / 跳板） | 开源模型 + Terrain3D Instancer | ⏳ 未开始 |
-| 赛道几何 | 全部程序化合成（`track_path.gd` 的蛇形 / 环线） | 外置路线文件（真实赛段）+ 真实 DEM + OSM 道路 | 🟡 进行中：外置路线那条路已通（NFS5 Autobahn / Alps 两张），真实 DEM + OSM 还没接 |
+| 赛道几何 | 全部程序化合成（`track_path.gd` 的蛇形 / 环线） | 外置路线文件（真实赛段）+ 真实 DEM + OSM 道路 | 🟡 进行中：外置路线那条路已通（NFS5 Alps 一张），真实 DEM + OSM 还没接 |
 | 小地图底图 | `world_gen.build_minimap()` 按高度场着色 | 读 Terrain3D 的高度图 / 颜色图 | ⏳ 未开始 |
 | 音效 | SynthForge 两个免费音效包（`assets/sounds/`）：引擎两层循环 / 胎噪 / 撞击 / 检查点门 | 同左 | ✅ 已换真，运行时合成已删干净；原来的砂砾滚动音那一层去掉了 |
 | 界面 | 全代码生成（仓库里没有任何 `.tscn` UI） | 保持代码生成 | ✅ 刻意保留 |
@@ -1486,22 +1482,21 @@ locales/                en / zh_CN / ja 三份翻译表
 分布跟真实赛道不一样。拿一条真实赛道进来，整条链路（路面 ribbon、AI 速度剖面、
 检查点、路面抓地力、小地图）都能用**真实几何**验证一遍。
 
-**当前这两张图**：
+**当前就这一张图**：
 
-- `maps/nfs5_autobahn.tres` —— NFS5（Porsche Unleashed）的高速公路赛段，
-  2353 m 开放赛段，最小弯道半径 140.3 m，最大纵坡 13.4%，
-  路面宽度逐段变化：36 m（6 车道高速）→ 24 m → 12 m（双向两车道）。
-  数据由 `tools/import_nfs5_track.py` 从 NFS5 游戏文件的道路样条里提取
-  （见下面「NFS5：更完整的道路模型」一节）。
-- `maps/nfs5_alps.tres` —— NFS5 的**阿尔卑斯山路**，1900 m 开放赛段，
-  最小弯道半径 39.9 m（18 m 切线窗口口径），最大纵坡 22.0%，
+- `maps/nfs5_alps.tres` —— NFS5（Porsche Unleashed）的**阿尔卑斯山路**，
+  1900 m 开放赛段，最小弯道半径 39.9 m（18 m 切线窗口口径），最大纵坡 22.0%，
   路面半宽逐点变化：6.7 m → 3.6 m（窄山路），爬升 184 m。
   数据**不是**从道路样条来的 —— 手上只有 TailsLab 导出的几何体，
-  路线是从网格反推的（见下面「只有几何体、没有 .crp 的时候」一节）。
+  路线是从网格反推的；路面 / 地形 / 景物用的是**完整导入的模型**
+  （见下面「模型地图」一节）。
 
-Autobahn 那张只提取了**中心线与路宽**，没有 EA 的贴图 / 模型 / 网格；
-Alps 那张的原始几何体在 `assets/nfs/NFS5/alps/`（不进版本库，见 .gitignore），
-仓库里是烘焙后的几何体 + 贴图 + 中心线。来源写在各自的 `NOTICE.md` 里。
+原始几何体在 `assets/nfs/NFS5/alps/`（游戏本体的位置，不进版本库，见 .gitignore），
+仓库里是转换好的几何体 + EA 贴图 + 中心线。
+来源写在 `assets/nfs/nfs5_alps/NOTICE.md` 里。
+
+> NFS5 曾经还有一张**转换版**（autobahn，只有中心线 + 路宽、路面是引擎拉的
+> ribbon），效果太差已经删掉了 —— 现在 NFS5 只保留**完整导入模型**这一种。
 
 #### 路线文件格式
 
@@ -1509,19 +1504,21 @@ Alps 那张的原始几何体在 `assets/nfs/NFS5/alps/`（不进版本库，见
 
 ```json
 {
-  "name": "nfs5_autobahn",
-  "source": "NFS5 (autobahn) via TailsLab",
+  "name": "nfs5_alps",
+  "source": "NFS5 geometry via TailsLab",
   "closed": false,
-  "length": 2353.063,
-  "bbox": [-751.555, -30.775, -381.261, 751.555, 18.193, 381.261],
-  "min_radius": 140.262,
-  "max_grade": 0.1335,
-  "min_separation": 14.771,
-  "points": [[-12.3, 0.4, 88.1], [ ... ]]
+  "length": 1896.58,
+  "bbox": [-154, 0, -724.118, 154, 184.3, 724.118],
+  "min_radius": 39.87,
+  "max_grade": 0.2203,
+  "min_separation": 91.17,
+  "half_width": [6.0, 5.9, [ ... ]],
+  "points": [[76.942, 0, 724.118], [ ... ]]
 }
 ```
 
-**只有 `points` 是必需的**（其余是给人看的统计信息）。
+**`points` 是必需的**；`half_width` 是**逐点半宽**，引擎拿它画路面边缘
+（缺了就退化成等宽路面）；其余字段都是给人看的统计信息。
 `points` 是**Godot 坐标**（x 右、y 上、-z 前进）、单位米，
 **顺序必须跟行驶方向一致** —— 靠右行驶（`right_of`）、AI 寻线、路面 UV 都依赖这个方向。
 `closed` 决定是闭合环（跑 laps 圈）还是开放赛段（过完最后检查点即完赛）。
@@ -1529,166 +1526,44 @@ Alps 那张的原始几何体在 `assets/nfs/NFS5/alps/`（不进版本库，见
 读的时候按 `SAMPLE_SPACING`（1.34 m）重采样，纵断面**原样用文件里的**。
 所以文件里的高程不需要平滑，但**间距要够密**（NFS 原始切片是 6 m，正好）。
 
-#### 怎么加一张 NFS 赛道
+#### 加一张 NFS 赛道（资产在外部导入）
+
+仓库里**不再包含任何 NFS 导入工具**：赛道资产用 TailsLab 导出、转换好之后
+放进 `assets/nfs/<图 id>/`，仓库只管消费成品。
+
+一个地图目录长这样（现有的例子是 `assets/nfs/nfs5_alps/`）：
+
+```
+assets/nfs/<图 id>/
+  route.json              中心线 + 逐点半宽（external_route 直接能吃）
+  source_transform.json   模型转换用的坐标变换（模型地图才需要）
+  model/
+    model.bin             几何体二进制（external_model 直接能吃）
+    textures/             贴图
+  NOTICE.md               来源与授权声明
+```
+
+`route.json` 的格式见上面「路线文件格式」；`model.bin` 的格式见
+`scripts/gen/model_map.gd` 的注释 —— 那段解析代码就是它的规范。
+
+离线体检（不需要 Godot）：
 
 ```bash
-# 1. 更新 TailsLab（submodule + 补丁）
-#    ⚠️ **新克隆必须先跑这一步**：submodule 拉下来是干净的，
-#    本地补丁还没打上，不跑的话工具会撞回 Python 3 语法错误。
-make update_tailslab
-
-# 2. 建 venv（第一次）
-python3 -m venv tools/tailslab_venv
-tools/tailslab_venv/bin/pip install numpy pillow tqdm
-
-# 3. 导出赛道（TailsLab 的测试语料里就有 NFS2/3/4/5 的赛道文件）
-cd tools/tailslab
-../tailslab_venv/bin/python run.py convert \
-	test/golden_corpus/NFS4_GT1.FRD --out /tmp/nfs_out/nfs4
-cd ../..
-
-# 4. 转成路线文件（--start / --slices 选路段，--closed 是闭合环）
-python3 tools/import_nfs_track.py \
-	--export /tmp/nfs_out/nfs4/NFS4_GT1.FRD \
-	--out assets/nfs/<新图 id> --name <新图 id> \
-	--start 300 --slices 240
-
-# 5. 建地图定义（照抄 maps/nfs5_autobahn.tres，改 id / 路径 / 世界尺寸）
-# 6. 补 i18n（locales/{en,ja,zh_CN}.json 的 map.<id> / map.<id>.desc）
+node tools/check_route.mjs assets/nfs/<图 id>/route.json
+node tools/check_model.mjs assets/nfs/<图 id>/model/model.bin
 ```
 
-第 4 步会打印**这张赛道的体检报告**（长度 / 包围盒 / 最小半径 / 最大纵坡 / 最近腿距），
-其中「最近腿距」小于 10 m 会以退出码 2 报警 —— 那说明两条腿挨太近，
-路面 ribbon（半宽 4 m）会互相压，路面高度取「最近那条路」就会打架。
+接进游戏三步：
 
-**第 4 步的统计口径跟 Godot 完全一致**（重采样到 1.34 m 之后，
-按 18 m 切线窗口取窗口内最小半径），所以打印出来的数字可以直接跟
-`make diag_track_plan` 的输出对照。
+1. **建地图定义**：照抄 `maps/nfs5_alps.tres`，改 `id` / `name_key` / `desc_key` /
+   `external_route` / `external_model` / `world_size`。
+   菜单是运行时扫 `res://maps/*.tres` 的，文件放进 `maps/` 就会自己出现。
+2. **补 i18n**：`locales/{en,ja,zh_CN}.json` 加 `map.<id>` 和 `map.<id>.desc`。
+3. **跑门禁**：`make test_track`（配置体检）、`make test_model_map`（模型地图专用）、
+   `make test_spawn`（放车贴合）。`make diag_track_plan <图 id>` 打印几何指标并出平面图。
 
-#### NFS5：更完整的道路模型
-
-NFS4 的 `vroad.json` 只有中心线 + 几个宽度字段。NFS5（Porsche Unleashed）
-的赛道文件 `GameData/Track/<track>.crp` 里是一整套**完整道路模型**，
-`tools/import_nfs5_track.py` 能把它拆出来：
-
-| 文件 | 内容 | 提取工具 |
-|---|---|---|
-| `<track>.crp` 的 `"DmiS"` | 道路样条：每 6 m 一个切片，带路面中心点 / up / forward / right、**左右车道数**、**左右车道宽**、**左右半路宽**、横坡 | `read_crp()` |
-| `<track>.crp` 的 `"TmiS"` | 道路分段：主路 + 支路 / 近道 | 同上 |
-| 两者一起 | 重建**比赛路线**、**交叉口**、分岔权重（TailsLab 的 `nfs5_road_network.py`，跟游戏同算法） | `read_road_network()` |
-| `<track>.jnc` | 每个交叉口各分支的权重（1.0 / 0.15 / 0.85 …） | `read_junctions()` |
-| `racer/work/<track>{0,1}.lsp` | AI 的**真实赛车线**，与切片索引一一对应（正向 / 反向） | `read_lsp()` |
-| `<track>_fstart.scn` | 起点 / 终点触发器的精确坐标 | `read_triggers()` |
-| `<track>.edg` | 碰撞用护墙边（alps 7694 条） | TailsLab `convert` |
-| `Sky/<Track>.{fsh,txt,bin}` | 天空（能烘成 2048×1024 球面全景图） | TailsLab `convert` |
-| `GameData/Simulation/CarData/*.sim` | 车辆物理（质量 / 轴距 / 齿比 / 轮胎 / 极速 / 红线） | TailsLab `convert` |
-| `GameData/Simulation/AICarData/*.ais` | AI 弯速表（前瞻切片 × 40 档速度） | TailsLab `convert` |
-
-用法：
-
-```bash
-make update_tailslab                      # 先把 TailsLab 拉好、打上补丁
-tools/tailslab_venv/bin/python tools/import_nfs5_track.py \
-	--game assets/nfs/NFS5 --track autobahn \
-	--start 524 --slices 390 \
-	--out assets/nfs/nfs5_autobahn
-```
-
-产物两个文件：
-
-- `route.json` —— 现在的 `external_route` 直接能吃（格式跟上面那张 NFS5 路线文件一样）；
-- `meta.json` —— **引擎还没消费**的富数据：逐切片的路面宽度 / 车道数 / 车道宽 /
-  横坡 / 双向赛车线、支路折线、交叉口权重、起终点。
-
-**坐标系**：同样是镜像 x（`Godot = (-nfs.x, nfs.y, nfs.z)`）。
-脚本每次都自检一遍（NFS5 的车辆坐标系 `right = up × forward`，
-Godot 是 `right = forward × up`，手性相反必须镜像一次），
-判据用点积中位数 —— 镜像搞反的话那个数是 -1。
-
-**⚠️ 一个必须知道的坑**：NFS5 的道路样条是**分段存储**的 ——
-文件里每段是独立的一段切片，段与段靠「交叉口」连接。
-直接首尾相接，接缝处会有 5~16 m 的位置跳变和最多 17.8° 的方向突变，
-那是**存法**的产物，不是路面真的拐弯（AI 赛车线在同一处是平滑的）。
-脚本在接缝处补一段三次 Hermite 过渡把路接顺，**路宽也在接缝处渐变**
-（照抄上一段的宽度的话，路面边缘会在一个采样点里横跳 6 m）。
-
-**⚠️ 第二个坑：接缝处两段路可能几乎重合**。
-NFS5 的「一段路」和下一段之间有时只差 **0.5 ~ 5.7 m**（横向），
-而路宽是 12 ~ 36 m —— 两段的路面带、护栏带会叠在一起：
-路面边缘压到另一条腿上，地形压平取到的是另一条腿的高度，
-路面中间就塌下去（实测 0.45 m），护栏也会横穿对面的路面。
-
-导入器每次都会算一遍**接缝自叠检测**（`seam_overlaps()`）：
-把路面边缘的探针点投影到局部折线上，插值出该点的路面高度，
-跟中线比 —— 预测会塌多少米，并列在输出里：
-
-```
-  接缝 3 处：
-	切片 2101→746  方向差 2.5°  横向间距 0.4 m  路宽 36.0 m  预测塌陷 0.00 m
-	切片 798→2787  方向差 4.9°  横向间距 0.5 m  路宽 24.0 m  预测塌陷 0.01 m
-	切片 2956→939  方向差 5.2°  横向间距 0.5 m  路宽 24.0 m  预测塌陷 0.00 m
-```
-
-**选窗口的原则**：接缝处横向间距 > 路宽（或者说两段是「并排的两条路」而不是
-「同一条路」），否则路面和护栏一定会叠。当前这张图选的是
-`--start 524 --slices 390`：三处接缝的横向间距都 ≤ 0.5 m
-（同一条路的延续），路宽 36 → 24 → 12 m 全程渐变。
-
-**16 条赛道**（`alps / autobahn / canyon / castle / coastal / farmland /
-foothills / forest / industrial / monaco1..5 / skidpad`）都能提，
-但它们比仓库里已有的两张 NFS5 赛段还长一截（3.7 ~ 11.7 km），
-demo 级别的图要靠 `--start / --slices` 切一段出来。
-手上只有几何体、没有 `.crp` 的话，走
-`tools/import_nfs5_geometry.mjs`（见下面「只有几何体、没有 .crp 的时候」）。
-
-**引擎还差的两样**（数据有了，代码没接）：
-
-1. **AI 赛车线**：`meta.json` 里正反两条都有，
-   接上之后 AI 可以跟 NFS 原厂的线走，而不是跟「中线 + 靠右偏移」；
-2. **支路 / 交叉口**：`meta.json` 里有 23 条支路和 35 个交叉口（带权重），
-   接上就是真分岔 —— 现在 `from_external` 一律返回空 `branches`。
-
-#### 只有几何体、没有 .crp 的时候
-
-`import_nfs5_track.py` 要的是游戏本体里的 `.crp`（道路样条）。
-有时候手上只有 TailsLab `convert` 导出的**几何体**
-（`geometry.obj` + `material.mtl` + `textures/`），没有 `.crp` ——
-那就用 `tools/import_nfs5_geometry.mjs`，**从网格本身反推中心线**：
-
-```bash
-node tools/import_nfs5_geometry.mjs \
-	--obj assets/nfs/NFS5/alps/geometry.obj \
-	--out assets/nfs/nfs5_alps --name nfs5_alps \
-	--auto --length 1900 --min-sep 0
-```
-
-做法是「距离变换 + 中轴行走」：
-
-| 步骤 | 做什么 |
-|---|---|
-| 栅格化 | 路面三角（物件名 `RD*`）扫成 1 m/格的占用图，顺带记下每格路面高程 |
-| 距离变换 | 每格到最近**非路面**格子的欧氏距离（精确 EDT，Felzenszwalb） |
-| 中轴行走 | 每步在前方 ±75° 扇区里挑距离最大的邻格 —— 那里就是路最宽处（中线），该格的距离值就是**半路宽** |
-| 高程 | 查高程栅格取；同一格叠着两层路时（回头弯）按上一站的高程选层 |
-| 纵断面 | 滑动平均 + 限坡 22%（网格高程是 1 m 一格取的，陡坡处有单点尖峰） |
-| 居中 | 包围盒中心挪到世界原点（世界是以原点为中心的正方形） |
-
-**为什么不用「把边界闭环拆成左右两条边链」**：
-alps 是条来回折的山路，边界闭环在折返处会互相吞 ——
-拆出来一边 7.5 km、一边 14 km，配不出中线。中轴行走跟拓扑无关，
-回头弯、发卡、支路、宽窄变化都不用特殊处理。
-
-**切段**：`--auto` 会扫描所有候选窗口，按「腿距够大、弯不算太急、纵坡有起伏」挑一段。
-alps 全长约 10.7 km，是条 1900 m 的开放赛段（世界边长上限约 2048 m，整条塞不下）。
-
-**体检**：路线文件里的统计量跟引擎同一套口径
-（重采样到 1.34 m，半径用 18 m 切线窗口，窗口内取最小），
-所以可以直接跟 `make diag_track_plan` 的输出对照。
-`node tools/check_route.mjs <route.json>` 可以在没有 Godot 的机器上先查一遍。
-
-**⚠️ 几何体本身不进版本库**（`.gitignore` 里的 `assets/nfs/NFS5/*`，
-EA 的资产 + 那个目录有 `.gdignore`，Godot 整目录跳过）。
-仓库里只有提取出来的中心线；想换赛段就得自己把游戏 / 导出结果放回那个目录。
+> ⚠️ **模型和中心线必须用同一套坐标变换** —— 否则模型会跟路线错开。
+> 三个偏移量记在资产目录的 `source_transform.json` 里，导入新图时别漏了。
 
 #### 模型地图：把真实几何体渲染出来
 
@@ -1705,23 +1580,10 @@ EA 的资产 + 那个目录有 `.gdignore`，Godot 整目录跳过）。
 | 碰撞 | 高度场碰撞 | **模型路面自己的三角网格**（地形 / 景物不参与碰撞，见下） |
 | 中心线 | 地图配置给的折线 | 同左 —— 检查点 / AI / 小地图 / 抓地力都靠它 |
 
-模型是**离线烘焙**的二进制，运行时只做「读文件 → 建网格 → 建碰撞」：
+模型是**离线准备**好的二进制资产，运行时只做「读文件 → 建网格 → 建碰撞」。
 
-```bash
-# 1) 先从几何体提取中心线（会同时写出 source_transform.json）
-node tools/import_nfs5_geometry.mjs \
-	--obj assets/nfs/NFS5/alps/geometry.obj \
-	--out assets/nfs/nfs5_alps --name nfs5_alps --auto --length 1900 --min-sep 0
-
-# 2) 烘焙模型（裁剪到世界方框内、转到 Godot 坐标、按材质分组）
-node tools/bake_nfs5_model.mjs \
-	--obj assets/nfs/NFS5/alps/geometry.obj \
-	--mtl assets/nfs/NFS5/alps/material.mtl \
-	--transform assets/nfs/nfs5_alps/source_transform.json \
-	--out assets/nfs/nfs5_alps/model --half 850 --name nfs5_alps
-```
-
-产物：`model.bin`（1.4 MB，13,686 三角 / 76 材质 / 88 面片组）+ `textures/`（75 张贴图）。
+现有的资产：`assets/nfs/nfs5_alps/model/model.bin`
+（1.4 MB，13,686 三角 / 76 材质 / 88 面片组）+ `textures/`（75 张贴图）。
 二进制格式见 `scripts/gen/model_map.gd` 的注释；`node tools/check_model.mjs` 可以离线校验。
 
 **为什么不用 Godot 的 OBJ 导入器**：源目录有 `.gdignore`（Godot 整目录跳过），
@@ -1730,7 +1592,7 @@ node tools/bake_nfs5_model.mjs \
 
 **坐标对齐**：模型和路线必须用**同一套**变换，否则模型会跟路线错开。
 `source_transform.json` 就是干这个的（`Godot = (-obj.x - cx, obj.z - y0, obj.y - cz)`）——
-烘焙器只拿得到已经居中过的 route.json，反推不出那三个偏移量，所以导入器要把它写下来。
+转换器只拿得到已经居中过的 route.json，反推不出那三个偏移量，所以导入时要把它写下来。
 
 **门禁**：`tools/test_model_map.gd` 沿全线抽样打射线，
 模型路面的高度必须跟路线点的高程一致（±1.5 m）——
@@ -1935,7 +1797,7 @@ region 必须盖住整个世界，也必须盖住整条赛道（连路面余量�
    ⚠️ region **必须盖住整个世界** —— 盖不住的话世界边上那些格子没有高度数据，
    那里渲染出来是一片 y=0 的假平地、碰撞也在 y=0，
    而路面是按地图自己的高度场算的，于是路会浮在地面上十几米，
-   画面上就是「路不见了」（NFS5 autobahn 的世界 1650 m，就是这么炸的）。
+   画面上就是「路不见了」（NFS5 那张外置图的世界有 1650 m，就是这么炸的）。
    门禁：`make test_terrain_cover`
 4. **小地图换源**：现在还是自己按高度场着色，没读 Terrain3D 的颜色图
 5. **柏油抓地力的下一步**：已经做了（轮胎按赛道几何插值摩擦系数，见「抓地力」一节），
@@ -1984,13 +1846,12 @@ region 必须盖住整个世界，也必须盖住整条赛道（连路面余量�
 | BlendKit 素材库 | 宝马 E30 / 保时捷 911 / 奥迪 RS6 Avant | CC0 | `bk_assets/models/cars/`，见该目录的 `LICENSE.txt` |
 | [ambientCG](https://ambientcg.com/) | 7 套写实 PBR 地面 / 路面材质（沙 / 红土 / 雪 / 草 / 岩 / 泥土路 / 沥青路） | CC0 1.0 | `assets/terrain3d/`，清单与打包方式见 [`assets/terrain3d/SOURCES.md`](assets/terrain3d/SOURCES.md) |
 | [SynthForge](https://synthforge-sfx.itch.io/) | Vehicles & Engines SFX FREE Lite（34 个）+ Arcade & UI SFX FREE Lite（56 个），全部 WAV | 可商用 / 免署名 / 可修改，不能把音效包本身转卖或再分发 | `assets/sounds/`，各自目录里带 `LICENSE.txt`；游戏里用到 5 个文件（引擎两层 / 胎噪 / 撞击 / 过门） |
-| [TailsLab](https://github.com/AndyGura/tailslab) | NFS 1–9 文件格式逆向 + 转换器（赛道 / 车模 / 贴图 → glb / obj / json / collision.json） | Apache-2.0（**只覆盖它自己的代码**） | `tools/tailslab/`（**submodule**，跟着上游走），本地补丁在 `tools/tailslab_patches/`；`make update_tailslab` 更新 + 重放补丁 |
+| [TailsLab](https://github.com/AndyGura/tailslab) | NFS 1–9 文件格式逆向 + 转换器（赛道 / 车模 / 贴图 → glb / obj / json / collision.json） | Apache-2.0（**只覆盖它自己的代码**） | **不再随仓库分发** —— 只作为外部导出赛道资产的工具；`assets/nfs/nfs5_alps/` 就是用它导出的 |
 
-⚠️ **两张 NFS5 赛段（`maps/nfs5_autobahn.tres` / `maps/nfs5_alps.tres`）来自 EA 的《Need for Speed 5》**，
+⚠️ **NFS5 阿尔卑斯赛段（`maps/nfs5_alps.tres`）来自 EA 的《Need for Speed 5》**，
 经 TailsLab 提取。TailsLab 的 Apache-2.0 只覆盖它自己的代码，不覆盖 EA 的赛道设计。
-Autobahn 那张只用了**道路中心线与路宽**；Alps 那张用了赛道几何与贴图
-（模型走的是转换后的自定义二进制，见 `assets/nfs/nfs5_alps/model/README.md`）。
-来源写在 `assets/nfs/nfs5_autobahn/NOTICE.md` 和 `assets/nfs/nfs5_alps/NOTICE.md`。
+这张图用了赛道的**几何体与贴图**（模型走的是转换后的自定义二进制，
+见 `assets/nfs/nfs5_alps/model/README.md`）；来源写在 `assets/nfs/nfs5_alps/NOTICE.md`。
 
 素材授权都查过：车模与地形贴图都是 CC0（公有领域），三个代码库是 MIT，
 两个音效包是 SynthForge 的免费版授权（见各自目录的 `LICENSE.txt`）。

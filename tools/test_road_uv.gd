@@ -372,7 +372,7 @@ func _check_asphalt(arrays: Array, path: TrackPath, lib: MaterialLib, fails: Arr
 ## 7) **逐点路宽**（外置赛道 / NFS5）
 ##
 ## 程序化合成的赛道全线 8 m 宽；NFS5 的真实路宽是逐点变的
-## （高速 4 车道 24 m 宽，进城 2 车道 12 m 宽）。
+## （alps 那段山路半宽 3.6 ~ 6.7 m，总宽 7.2 ~ 13.4 m）。
 ## 路宽一变，下面四件事必须跟着变，否则**看着是柏油、踩着不是**：
 ##   1) 路面 ribbon 的横截面 —— 边缘落在 ±当地半宽
 ##   2) 地形压平的范围   —— 宽路段的中间不能塌下去
@@ -380,13 +380,13 @@ func _check_asphalt(arrays: Array, path: TrackPath, lib: MaterialLib, fails: Arr
 ##   4) 护栏的位置       —— 护栏在路面边缘外，不能戳进柏油里
 func _check_variable_width(fails: Array[String]) -> void:
 	print("--- 逐点路宽（NFS5 外置赛道）---")
-	var md := MapLibrary.by_id("nfs5_autobahn")
+	var md := MapLibrary.by_id("nfs5_alps")
 	if md == null:
-		print("  （没有 nfs5_autobahn 这张图，跳过）")
+		print("  （没有 nfs5_alps 这张图，跳过）")
 		return
 	var path := TrackPath.generate(md.spec())
 	if path.half_width_profile.is_empty():
-		fails.append("nfs5_autobahn 没有逐点路宽 —— 外置赛道的真实路宽没接进来")
+		fails.append("nfs5_alps 没有逐点路宽 —— 外置赛道的真实路宽没接进来")
 		return
 	var lo := 1e9
 	var hi := -1e9

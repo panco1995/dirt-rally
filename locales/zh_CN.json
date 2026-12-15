@@ -44,8 +44,6 @@
   "map.snow.desc": "610 m 见方 · 环形 1242 m · 10 个检查点 · 3 圈",
   "map.forest": "草原",
   "map.forest.desc": "560 m 见方 · 环形 1155 m · 10 个检查点 · 3 圈",
-  "map.nfs5_autobahn": "高速公路（实装）",
-  "map.nfs5_autobahn.desc": "1100 m 见方 · 开放赛段 1212 m · 真实 NFS5 高速公路赛段 · 1 段",
   "map.nfs5_alps": "阿尔卑斯爬坡（实装）",
   "map.nfs5_alps.desc": "1700 m 见方 · 开放赛段 1897 m · 真实 NFS5 阿尔卑斯山路 · 1 段",
   "map.preview_len": "赛道长度 %d m",

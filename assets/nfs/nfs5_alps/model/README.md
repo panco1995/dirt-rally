@@ -1,7 +1,7 @@
 # nfs5_alps —— 烘焙后的 NFS5 几何体
 
-由 `tools/bake_nfs5_model.mjs` 从 TailsLab 导出的 `geometry.obj` 烘焙而来。
-**不是手工编辑的文件**，改赛道要改源几何体再重新烘焙。
+由 TailsLab 导出的 `geometry.obj` 转换而来（转换工具已移出仓库，资产在外部导入）。
+**不是手工编辑的文件**，改赛道要改源几何体再重新导入。
 
 | 项 | 值 |
 |---|---|

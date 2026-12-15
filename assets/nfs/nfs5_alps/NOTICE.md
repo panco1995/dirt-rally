@@ -6,14 +6,12 @@
 |---|---|
 | 源游戏 | NFS5 — Porsche Unleashed，赛道 `alps` |
 | 原始素材 | EA Canada / EA Games |
-| 几何来源 | `assets/nfs/NFS5/alps/geometry.obj`（TailsLab `convert` 导出的赛道网格）+ `material.mtl` + `textures/` |
-| 提取脚本 | `tools/import_nfs5_geometry.mjs` |
-| 本目录内容 | **只有赛道中心线和逐点半宽**。没有贴图、模型、网格、音频 |
+| 几何来源 | TailsLab `convert` 导出的赛道网格（`geometry.obj` + `material.mtl` + `textures/`） |
+| 本目录内容 | 赛道中心线（`route.json`）+ 逐点半宽 + 烘焙好的模型（`model/`） |
 
-## 为什么用几何体而不是道路样条
+## 中心线是怎么来的
 
-`tools/import_nfs5_track.py` 从 NFS5 的道路样条（`.crp`）里提取路线，
-前提是手上有游戏本体。这里手上只有 TailsLab 导出的**几何体**，
+手上只有 TailsLab 导出的**几何体**，没有 NFS5 的道路样条（`.crp`），
 所以路线是从网格本身反推出来的：
 
 1. 把路面三角（物件名以 `RD` 开头）栅格化成平面占用图（1 m/格），顺手记下每格路面高程；
@@ -21,6 +19,10 @@
 3. 沿路走中轴 —— 每步挑距离最大的邻格，那里就是路最宽处（中线），
    该格的距离值就是半路宽；
 4. 高程查栅格取，纵断面做滑动平均 + 限坡（22%），最后居中到世界原点。
+
+模型（`model/model.bin` + `model/textures/`）是同一份几何体按引擎格式转换出来的，
+转换时用的坐标变换记在 `source_transform.json` 里 —— 模型和中心线必须用**同一套**变换，
+否则模型会跟路线错开。
 
 ## 统计
 
@@ -35,14 +37,8 @@
 | 最近腿距 | 15.9 m |
 | 路面半宽 | 3.6 ~ 6.7 m（中位 4.1 m） |
 
-## 重新生成
+## 重新导入
 
-```bash
-node tools/import_nfs5_geometry.mjs \
-    --obj assets/nfs/NFS5/alps/geometry.obj \
-    --out assets/nfs/nfs5_alps --name nfs5_alps \
-    --auto --length 1900 --min-sep 0
-```
-
-`--auto` 会扫描所有候选窗口，挑「腿距够大、弯不算太急、纵坡有起伏」的一段；
-`--scan` 只打印体检报告、不写文件。
+导入工具（几何体 → 中心线 / 模型）已经移出仓库，资产在外部准备好后放进本目录即可。
+仓库里只保留成品，格式说明见 `scripts/gen/model_map.gd`，
+离线校验用 `node tools/check_route.mjs route.json` 和 `node tools/check_model.mjs model/model.bin`。

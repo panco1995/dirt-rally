@@ -84,7 +84,7 @@ function radiusWindow(pts) {
   return worst;
 }
 function radiusCircum(pts) {
-  // 三点外接圆（旧 import_nfs5_track.py 的口径）
+  // 三点外接圆（18 m 切线窗口口径，跟引擎一致）
   let worst = Infinity;
   for (let i = 1; i + 1 < pts.length; i++) {
     const a = pts[i - 1], b = pts[i], c = pts[i + 1];
@@ -126,7 +126,7 @@ function minSeparation(pts, minArc = MIN_ARC) {
   return worst === Infinity ? 0 : worst;
 }
 function minSeparationIndex(pts) {
-  // 另一种口径（旧的 import_nfs5_track.py）：任意两个不相邻点之间的最近平面距离，
+  // 另一种口径（任意两个不相邻点之间的最近平面距离），
   // 不管它们沿赛道隔多远 —— 发卡弯的两条腿就靠这个量出来。
   let worst = Infinity;
   const n = pts.length;
